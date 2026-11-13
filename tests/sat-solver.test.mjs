@@ -7,7 +7,8 @@ import {
   solveSatAssignment,
   resolveXspecSatState,
   evaluateOptionCandidate,
-  canLockDecision
+  canLockDecision,
+  formatConstraintExpr
 } from "../src/sat-solver.mjs";
 
 function makeBaseMetadata() {
@@ -234,4 +235,25 @@ test("canLockDecision blocks locking when locked choices + candidate have no val
   // Failure paths: unknown decision or unknown option
   assert.throws(() => canLockDecision(meta, "unknown_dec", "sqlite"), /Unknown decision/);
   assert.throws(() => canLockDecision(meta, "state_store", "unknown_opt"), /Unknown option/);
+});
+
+test("formatConstraintExpr renders human-readable labels and fails fast on invalid inputs", () => {
+  const meta = makeBaseMetadata();
+  assert.equal(
+    formatConstraintExpr("lang == cpp => state_store == rocksdb", meta.decisions),
+    "Language = C++20 implies Local Store = RocksDB LSM"
+  );
+  assert.equal(
+    formatConstraintExpr("(lang == python || lang == cpp) => packaging != deb", meta.decisions),
+    "(Language = Python 3.12 or Language = C++20) implies Packaging ≠ Debian Package"
+  );
+  assert.equal(
+    formatConstraintExpr("lang == cpp <=> state_store == rocksdb", meta.decisions),
+    "Language = C++20 if and only if Local Store = RocksDB LSM"
+  );
+
+  // Failure paths
+  assert.throws(() => formatConstraintExpr("", meta.decisions), /non-empty string/);
+  // @ts-expect-error testing runtime check
+  assert.throws(() => formatConstraintExpr("lang == cpp", null), /decisions must be a plain object/);
 });

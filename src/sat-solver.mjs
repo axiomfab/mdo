@@ -229,6 +229,64 @@ export function parseConstraintExpr(expr, decisions) {
 }
 
 /**
+ * Formats a boolean constraint expression into human-readable prose using decision and option labels.
+ * @param {string} expr
+ * @param {Record<string, { label?: string, options: Record<string, { label?: string }> }>} decisions
+ * @returns {string}
+ */
+export function formatConstraintExpr(expr, decisions) {
+  if (!satIsPlainObject(decisions)) {
+    throw new TypeError("CRITICAL: decisions must be a plain object in formatConstraintExpr.");
+  }
+  const ast = parseConstraintExpr(expr, decisions);
+
+  /**
+   * @param {Record<string, unknown>} node
+   * @param {string | null} parentType
+   * @returns {string}
+   */
+  function fmt(node, parentType) {
+    if (node.type === "atom") {
+      const decId = /** @type {string} */ (node.decisionId);
+      const optId = /** @type {string} */ (node.optionId);
+      const d = decisions[decId];
+      const o = d && d.options ? d.options[optId] : null;
+      const dLabel = d && typeof d.label === "string" && d.label.trim() ? d.label.trim() : decId;
+      const oLabel = o && typeof o.label === "string" && o.label.trim() ? o.label.trim() : optId;
+      return `${dLabel} = ${oLabel}`;
+    }
+    if (node.type === "not") {
+      const child = /** @type {Record<string, unknown>} */ (node.child);
+      if (child.type === "atom") {
+        const decId = /** @type {string} */ (child.decisionId);
+        const optId = /** @type {string} */ (child.optionId);
+        const d = decisions[decId];
+        const o = d && d.options ? d.options[optId] : null;
+        const dLabel = d && typeof d.label === "string" && d.label.trim() ? d.label.trim() : decId;
+        const oLabel = o && typeof o.label === "string" && o.label.trim() ? o.label.trim() : optId;
+        return `${dLabel} ≠ ${oLabel}`;
+      }
+      return `not (${fmt(child, "not")})`;
+    }
+    /** @type {Record<string, string>} */
+    const opWords = {
+      and: "and",
+      or: "or",
+      implies: "implies",
+      iff: "if and only if",
+    };
+    const nodeType = /** @type {string} */ (node.type);
+    const word = opWords[nodeType];
+    const left = fmt(/** @type {Record<string, unknown>} */ (node.left), nodeType);
+    const right = fmt(/** @type {Record<string, unknown>} */ (node.right), nodeType);
+    const text = `${left} ${word} ${right}`;
+    return parentType !== null && parentType !== nodeType ? `(${text})` : text;
+  }
+
+  return fmt(ast, null);
+}
+
+/**
  * Converts a boolean AST into Negation Normal Form (NNF), then distributes OR over AND to produce CNF clauses.
  * @param {Record<string, unknown>} ast
  * @returns {Array<Array<{ decisionId: string, optionId: string, negated: boolean }>>}
@@ -393,12 +451,13 @@ export function compileXspecClauses(metadata) {
   for (let idx = 0; idx < exprList.length; idx += 1) {
     const expr = exprList[idx];
     const ast = parseConstraintExpr(expr, decisions);
+    const readable = formatConstraintExpr(expr, decisions);
     const clauses = astToCnfClauses(ast);
     for (let cIdx = 0; cIdx < clauses.length; cIdx += 1) {
       constraintRules.push({
         id: `constraint:${idx}:${cIdx}`,
         kind: "constraint",
-        message: `Constraint violated: ${expr}`,
+        message: readable,
         literals: clauses[cIdx],
       });
     }

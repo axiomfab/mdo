@@ -215,10 +215,32 @@ test("renderInteractiveHtml — happy path generates self-contained HTML artifac
   assert.match(html, /resolveXspecSatState/);
   assert.match(html, /evaluateOptionCandidate/);
   assert.match(html, /canLockDecision/);
+  assert.match(html, /formatConstraintExpr/);
   assert.doesNotMatch(html, /id="conflict-banner"/);
   assert.match(html, /id="menu-backdrop"/);
   assert.match(html, /id="decision-menu"/);
   assert.match(html, /id="option-hover-card"/);
+  assert.match(html, /id="comments-panel"/);
+  assert.match(html, /id="btn-toggle-comments"/);
+
+  const webviewHtml = renderInteractiveHtml(SAMPLE_XSPEC, { vscodeWebview: true });
+  assert.match(webviewHtml, /syncDocument/);
+  assert.match(webviewHtml, /externalUpdate/);
+  assert.match(webviewHtml, /id="btn-open-source"/);
+  const wvScripts = Array.from(webviewHtml.matchAll(/<script>([\s\S]*?)<\/script>/g));
+  assert.equal(wvScripts.length, 1);
+  assert.doesNotThrow(() => new vm.Script(wvScripts[0][1]));
+
+  const sidecarHtml = renderInteractiveHtml(SAMPLE_XSPEC, {
+    sidecarMode: true,
+    activeFile: "examples/telemetry-engine.xspec.mdx",
+    sidecarFiles: ["examples/telemetry-engine.xspec.mdx"]
+  });
+  assert.match(sidecarHtml, /id="sidecar-file-select"/);
+  assert.match(sidecarHtml, /\/api\/save/);
+  const scScripts = Array.from(sidecarHtml.matchAll(/<script>([\s\S]*?)<\/script>/g));
+  assert.equal(scScripts.length, 1);
+  assert.doesNotThrow(() => new vm.Script(scScripts[0][1]));
 
   const scriptBlocks = Array.from(html.matchAll(/<script>([\s\S]*?)<\/script>/g));
   assert.equal(scriptBlocks.length, 1);

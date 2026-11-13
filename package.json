@@ -7,7 +7,11 @@
   "scripts": {
     "test": "node --test tests/*.test.mjs",
     "validate:example": "node scripts/xspec-cli.mjs validate examples/telemetry-engine.xspec.mdx",
-    "compile:example": "node scripts/xspec-cli.mjs compile examples/telemetry-engine.xspec.mdx"
+    "compile:example": "node scripts/xspec-cli.mjs compile examples/telemetry-engine.xspec.mdx",
+    "ext:build": "node scripts/build-extension.mjs",
+    "ext:install": "node scripts/build-extension.mjs --install",
+    "plugin:install": "node scripts/install-plugin.mjs",
+    "hooks:install": "node scripts/install-git-hooks.mjs"
   },
   "engines": {
     "node": ">=20.0.0"

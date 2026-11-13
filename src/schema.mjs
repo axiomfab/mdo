@@ -262,11 +262,45 @@ export function validateXspecMetadata(rawMetadata) {
     }
   }
 
+  /** @type {Array<{ id: string, target: string, text: string, quote?: string, author?: string, resolved: boolean, created_at?: string }>} */
+  const comments = [];
+  if (rawMetadata.comments !== undefined) {
+    if (!Array.isArray(rawMetadata.comments)) {
+      throw new TypeError("CRITICAL: metadata.comments must be an array of comment objects.");
+    }
+    for (let i = 0; i < rawMetadata.comments.length; i += 1) {
+      const c = rawMetadata.comments[i];
+      if (!isPlainObject(c)) {
+        throw new TypeError(`CRITICAL: metadata.comments[${i}] must be a plain object.`);
+      }
+      if (typeof c.id !== "string" || !c.id.trim()) {
+        throw new TypeError(`CRITICAL: metadata.comments[${i}].id must be a non-empty string.`);
+      }
+      if (typeof c.target !== "string" || !c.target.trim()) {
+        throw new TypeError(`CRITICAL: metadata.comments[${i}].target must be a non-empty string.`);
+      }
+      if (typeof c.text !== "string" || !c.text.trim()) {
+        throw new TypeError(`CRITICAL: metadata.comments[${i}].text must be a non-empty string.`);
+      }
+      const entry = {
+        id: c.id.trim(),
+        target: c.target.trim(),
+        text: c.text.trim(),
+        resolved: typeof c.resolved === "boolean" ? c.resolved : false,
+      };
+      if (typeof c.quote === "string" && c.quote.trim()) entry.quote = c.quote.trim();
+      if (typeof c.author === "string" && c.author.trim()) entry.author = c.author.trim();
+      if (typeof c.created_at === "string" && c.created_at.trim()) entry.created_at = c.created_at.trim();
+      comments.push(entry);
+    }
+  }
+
   return {
     title: rawMetadata.title.trim(),
     version,
     decisions,
     constraints,
+    ...(comments.length > 0 ? { comments } : {}),
   };
 }
 

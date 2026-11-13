@@ -1,0 +1,12 @@
+{
+  "name": "xspec",
+  "displayName": "xspec Interactive Specs",
+  "version": "0.1.0",
+  "description": "Interactive .xspec.mdx specification explorer with inline decision dropdowns, SAT constraint checking, and inline review comments.",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "Open the .xspec.mdx spec in xspec Explorer",
+    "Create a new .xspec.mdx specification with decisions and constraints",
+    "Review comments in the .xspec.mdx file and update the spec"
+  ]
+}

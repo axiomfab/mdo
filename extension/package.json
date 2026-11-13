@@ -1,0 +1,41 @@
+{
+  "name": "xspec-editor",
+  "displayName": "xspec Interactive Specification Editor",
+  "description": "Interactive inline-decision specification editor for *.xspec.mdx files with SAT constraint checking and inline review comments.",
+  "version": "0.1.0",
+  "publisher": "axiomfab",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/axiomfab/xspec"
+  },
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "activationEvents": [
+    "onCustomEditor:xspec.mdxEditor"
+  ],
+  "main": "./extension.js",
+  "contributes": {
+    "customEditors": [
+      {
+        "viewType": "xspec.mdxEditor",
+        "displayName": "xspec Interactive Spec",
+        "selector": [
+          {
+            "filenamePattern": "*.xspec.mdx"
+          }
+        ],
+        "priority": "default"
+      }
+    ],
+    "commands": [
+      {
+        "command": "xspec.openSource",
+        "title": "xspec: Open Raw Source"
+      }
+    ]
+  }
+}

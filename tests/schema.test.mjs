@@ -137,6 +137,25 @@ test("validateXspecMetadata — validates boolean constraints array", () => {
   assert.throws(() => validateXspecMetadata(invalidConstraints), /unknown option 'unknown_option'/);
 });
 
+test("validateXspecMetadata — validates optional comments array", () => {
+  const withComments = makeValidMetadata();
+  withComments.comments = [
+    { id: "c1", target: "lang", text: "Check ARM64 latency", resolved: false }
+  ];
+  const validated = validateXspecMetadata(withComments);
+  assert.equal(validated.comments.length, 1);
+  assert.equal(validated.comments[0].id, "c1");
+
+  const nonArrayComments = makeValidMetadata();
+  // @ts-expect-error testing runtime check
+  nonArrayComments.comments = "bad";
+  assert.throws(() => validateXspecMetadata(nonArrayComments), /metadata\.comments must be an array/);
+
+  const missingText = makeValidMetadata();
+  missingText.comments = [{ id: "c1", target: "lang", text: "" }];
+  assert.throws(() => validateXspecMetadata(missingText), /metadata\.comments\[0\]\.text must be a non-empty string/);
+});
+
 test("resolveDecisionState — failure path 1: rejects non-object overrides", () => {
   const meta = validateXspecMetadata(makeValidMetadata());
   // @ts-expect-error testing runtime check

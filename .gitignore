@@ -5,3 +5,6 @@ tmp/
 *.log
 .env
 .env.*
+dist/
+extension/src/
+plugin/sidecars/panel/src/

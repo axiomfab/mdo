@@ -1,0 +1,163 @@
+const path = require("node:path");
+const { pathToFileURL } = require("node:url");
+const vscode = require("vscode");
+
+/**
+ * Dynamically loads the bundled ESM xspec core modules from `./src`.
+ * @param {string} extensionPath
+ * @returns {Promise<{
+ *   parseXspecDocument: Function,
+ *   validateXspecMetadata: Function,
+ *   validateXspecBody: Function,
+ *   renderInteractiveHtml: Function
+ * }>}
+ */
+async function loadXspecModules(extensionPath) {
+  const srcDir = path.join(extensionPath, "src");
+  const [frontmatter, schema, compiler, htmlRenderer] = await Promise.all([
+    import(pathToFileURL(path.join(srcDir, "frontmatter.mjs")).href),
+    import(pathToFileURL(path.join(srcDir, "schema.mjs")).href),
+    import(pathToFileURL(path.join(srcDir, "compiler.mjs")).href),
+    import(pathToFileURL(path.join(srcDir, "html-renderer.mjs")).href)
+  ]);
+
+  return {
+    parseXspecDocument: frontmatter.parseXspecDocument,
+    validateXspecMetadata: schema.validateXspecMetadata,
+    validateXspecBody: compiler.validateXspecBody,
+    renderInteractiveHtml: htmlRenderer.renderInteractiveHtml
+  };
+}
+
+/**
+ * Renders a fallback error page when `.xspec.mdx` fails validation while editing.
+ * @param {string} message
+ * @returns {string}
+ */
+function renderErrorHtml(message) {
+  const escaped = String(message)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;");
+  return `<!DOCTYPE html>
+<html lang="en">
+<body style="font-family: system-ui, sans-serif; padding: 24px; color: var(--vscode-editor-foreground, #e6edf3); background: var(--vscode-editor-background, #0d1117);">
+  <h2 style="margin-top:0; color: var(--vscode-errorForeground, #ef4444);">Invalid .xspec.mdx Document</h2>
+  <pre style="white-space: pre-wrap; padding: 12px; border-radius: 6px; border: 1px solid #30363d; background: #161b22;">${escaped}</pre>
+  <button id="open-raw" style="margin-top: 12px; padding: 6px 12px; border-radius: 6px; border: 1px solid #30363d; background: #2563eb; color: #fff; cursor: pointer;">Open Raw Source</button>
+  <script>
+    const vscode = acquireVsCodeApi();
+    document.getElementById("open-raw").addEventListener("click", () => vscode.postMessage({ type: "openSource" }));
+  </script>
+</body>
+</html>`;
+}
+
+/**
+ * Custom text editor provider for `*.xspec.mdx` files.
+ */
+class XspecCustomEditorProvider {
+  /**
+   * @param {vscode.ExtensionContext} context
+   */
+  constructor(context) {
+    this.context = context;
+  }
+
+  /**
+   * @param {vscode.TextDocument} document
+   * @param {vscode.WebviewPanel} webviewPanel
+   */
+  async resolveCustomTextEditor(document, webviewPanel) {
+    webviewPanel.webview.options = { enableScripts: true };
+    const mods = await loadXspecModules(this.context.extensionPath);
+
+    let isApplyingEdit = false;
+    let inErrorState = false;
+
+    const renderFull = () => {
+      try {
+        webviewPanel.webview.html = mods.renderInteractiveHtml(document.getText(), {
+          vscodeWebview: true
+        });
+        inErrorState = false;
+      } catch (err) {
+        inErrorState = true;
+        webviewPanel.webview.html = renderErrorHtml(err instanceof Error ? err.message : String(err));
+      }
+    };
+
+    renderFull();
+
+    const msgSub = webviewPanel.webview.onDidReceiveMessage(async (msg) => {
+      if (!msg || typeof msg !== "object") return;
+      if (msg.type === "openSource") {
+        await vscode.commands.executeCommand("vscode.openWith", document.uri, "default");
+        return;
+      }
+      if (msg.type === "syncDocument" && typeof msg.content === "string") {
+        if (msg.content === document.getText()) return;
+        isApplyingEdit = true;
+        try {
+          const edit = new vscode.WorkspaceEdit();
+          const fullRange = new vscode.Range(
+            document.positionAt(0),
+            document.positionAt(document.getText().length)
+          );
+          edit.replace(document.uri, fullRange, msg.content);
+          await vscode.workspace.applyEdit(edit);
+        } finally {
+          isApplyingEdit = false;
+        }
+      }
+    });
+
+    const docSub = vscode.workspace.onDidChangeTextDocument((e) => {
+      if (e.document.uri.toString() !== document.uri.toString() || isApplyingEdit) {
+        return;
+      }
+      try {
+        const { metadata: rawMeta, body } = mods.parseXspecDocument(document.getText());
+        const metadata = mods.validateXspecMetadata(rawMeta);
+        const ast = mods.validateXspecBody(body, metadata);
+        if (inErrorState) {
+          renderFull();
+        } else {
+          webviewPanel.webview.postMessage({ type: "externalUpdate", metadata, ast });
+        }
+      } catch (err) {
+        inErrorState = true;
+        webviewPanel.webview.html = renderErrorHtml(err instanceof Error ? err.message : String(err));
+      }
+    });
+
+    webviewPanel.onDidDispose(() => {
+      msgSub.dispose();
+      docSub.dispose();
+    });
+  }
+}
+
+/**
+ * @param {vscode.ExtensionContext} context
+ */
+function activate(context) {
+  const provider = new XspecCustomEditorProvider(context);
+  context.subscriptions.push(
+    vscode.window.registerCustomEditorProvider("xspec.mdxEditor", provider, {
+      webviewOptions: { retainContextWhenHidden: true }
+    })
+  );
+  context.subscriptions.push(
+    vscode.commands.registerCommand("xspec.openSource", async (uri) => {
+      const target = uri || vscode.window.activeTextEditor?.document.uri;
+      if (target) {
+        await vscode.commands.executeCommand("vscode.openWith", target, "default");
+      }
+    })
+  );
+}
+
+function deactivate() {}
+
+module.exports = { activate, deactivate };

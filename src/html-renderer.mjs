@@ -51,7 +51,13 @@ function safeJsonEmbed(payload) {
 /**
  * Renders a validated `.xspec.mdx` document into a standalone interactive HTML prototype.
  * @param {string} rawSource
- * @param {{ highlightReactiveDefault?: boolean }} [options={}]
+ * @param {{
+ *   highlightReactiveDefault?: boolean,
+ *   vscodeWebview?: boolean,
+ *   sidecarMode?: boolean,
+ *   activeFile?: string,
+ *   sidecarFiles?: string[]
+ * }} [options={}]
  * @returns {string}
  */
 export function renderInteractiveHtml(rawSource, options = {}) {
@@ -66,10 +72,20 @@ export function renderInteractiveHtml(rawSource, options = {}) {
       "CRITICAL: options.highlightReactiveDefault must be a boolean when provided."
     );
   }
+  if (options.vscodeWebview !== undefined && typeof options.vscodeWebview !== "boolean") {
+    throw new TypeError("CRITICAL: options.vscodeWebview must be a boolean when provided.");
+  }
+  if (options.sidecarMode !== undefined && typeof options.sidecarMode !== "boolean") {
+    throw new TypeError("CRITICAL: options.sidecarMode must be a boolean when provided.");
+  }
 
   const { metadata: rawMeta, body } = parseXspecDocument(rawSource);
   const metadata = validateXspecMetadata(rawMeta);
   const ast = validateXspecBody(body, metadata);
+  const vscodeWebview = options.vscodeWebview === true;
+  const sidecarMode = options.sidecarMode === true;
+  const activeFile = typeof options.activeFile === "string" ? options.activeFile : "";
+  const sidecarFiles = Array.isArray(options.sidecarFiles) ? options.sidecarFiles : [];
 
   const initialPayload = {
     metadata,
@@ -78,6 +94,9 @@ export function renderInteractiveHtml(rawSource, options = {}) {
       options.highlightReactiveDefault !== undefined
         ? options.highlightReactiveDefault
         : false,
+    vscodeWebview,
+    sidecarMode,
+    activeFile,
   };
 
   return `<!DOCTYPE html>
@@ -86,8 +105,26 @@ export function renderInteractiveHtml(rawSource, options = {}) {
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>${escapeHtmlText(metadata.title)} — xspec</title>
+  ${sidecarMode ? '<script src="/preload.js"></script>' : ""}
   <script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
   <style>
+    ${vscodeWebview || sidecarMode ? `
+    body {
+      --background: var(--vscode-editor-background, #0d1117);
+      --foreground: var(--vscode-editor-foreground, #e6edf3);
+      --card: var(--vscode-editorWidget-background, #161b22);
+      --border: var(--vscode-widget-border, #30363d);
+      --card-border: var(--vscode-editorGroup-border, #262c36);
+      --muted-foreground: var(--vscode-descriptionForeground, #8b949e);
+      --primary: var(--vscode-button-background, #2563eb);
+      --primary-foreground: var(--vscode-button-foreground, #ffffff);
+      --accent: var(--vscode-textLink-foreground, #38bdf8);
+      --success: var(--vscode-testing-iconPassed, #22c55e);
+      --warning: var(--vscode-editorWarning-foreground, #eab308);
+      --error: var(--vscode-errorForeground, #ef4444);
+      --code-foreground: var(--vscode-textPreformat-foreground, #93c5fd);
+    }
+    ` : ""}
     .xspec-pill-open {
       background: color-mix(in srgb, var(--success) 20%, var(--card));
       border: 1.5px solid var(--success);
@@ -168,6 +205,9 @@ export function renderInteractiveHtml(rawSource, options = {}) {
             .xspec.mdx
           </button>
         </nav>
+        ${sidecarMode && sidecarFiles.length > 0
+          ? `<select id="sidecar-file-select" class="px-2 py-1 rounded border border-[var(--border)] bg-[var(--background)] text-[var(--foreground)] max-w-[200px] truncate">${sidecarFiles.map((f) => `<option value="${escapeHtmlText(f)}"${f === activeFile ? " selected" : ""}>${escapeHtmlText(f)}</option>`).join("")}</select>`
+          : ""}
         <span id="maturity-badge" class="text-[var(--muted-foreground)] font-mono"></span>
       </div>
 
@@ -176,6 +216,10 @@ export function renderInteractiveHtml(rawSource, options = {}) {
           <input id="toggle-reactive" type="checkbox" class="accent-[var(--primary)]" />
           Show reactive bounds
         </label>
+        <button id="btn-toggle-comments" type="button" class="px-2 py-1 rounded border border-[var(--border)] bg-[var(--background)] text-[var(--muted-foreground)] hover:text-[var(--foreground)] transition">
+          Comments (<span id="comments-count">0</span>)
+        </button>
+        ${vscodeWebview ? '<button id="btn-open-source" type="button" class="px-2 py-1 rounded border border-[var(--border)] bg-[var(--background)] text-[var(--muted-foreground)] hover:text-[var(--foreground)] transition">Raw Source</button>' : ""}
         <button id="btn-reset" type="button" class="px-2 py-1 rounded border border-[var(--border)] bg-[var(--background)] text-[var(--muted-foreground)] hover:text-[var(--foreground)] transition">
           Reset
         </button>
@@ -184,6 +228,20 @@ export function renderInteractiveHtml(rawSource, options = {}) {
 
     <!-- Clean Document Surface -->
     <main id="pane-interactive" class="bg-[var(--card)] border border-[var(--border)] rounded-lg px-7 py-6 space-y-3.5 leading-relaxed"></main>
+
+    <!-- Inline Comments Panel -->
+    <section id="comments-panel" class="hidden bg-[var(--card)] border border-[var(--border)] rounded-lg p-5 space-y-3 text-xs">
+      <div class="flex items-center justify-between pb-2 border-b border-[var(--card-border)]">
+        <span class="font-semibold text-[var(--foreground)]">Spec Review Comments</span>
+        <span class="text-[var(--muted-foreground)]">Saved in <code class="text-[var(--code-foreground)]">comments:</code> frontmatter</span>
+      </div>
+      <div id="comments-list" class="space-y-2"></div>
+      <form id="comment-form" class="flex flex-wrap items-center gap-2 pt-2 border-t border-[var(--card-border)]">
+        <select id="comment-target" class="px-2 py-1.5 rounded border border-[var(--border)] bg-[var(--background)] text-[var(--foreground)]"></select>
+        <input id="comment-input" type="text" placeholder="Add a review comment or question…" class="flex-1 min-w-[200px] px-2.5 py-1.5 rounded border border-[var(--border)] bg-[var(--background)] text-[var(--foreground)]" />
+        <button type="submit" class="px-3 py-1.5 rounded bg-[var(--primary)] text-[var(--primary-foreground)] font-medium">Add Comment</button>
+      </form>
+    </section>
 
     <!-- Compiled Plain Markdown Pane -->
     <section id="pane-markdown" class="hidden bg-[var(--card)] border border-[var(--border)] rounded-lg p-5 space-y-3">
@@ -226,11 +284,15 @@ ${SAT_SOLVER_SOURCE}
       return JSON.parse(JSON.stringify(v));
     }
 
+    const vscode = INITIAL.vscodeWebview && typeof acquireVsCodeApi === "function" ? acquireVsCodeApi() : null;
+    let currentAst = deepClone(INITIAL.ast);
+
     let state = {
       metadata: deepClone(INITIAL.metadata),
       materializedSet: new Set(),
       highlightReactive: INITIAL.highlightReactiveDefault,
       activeTab: "interactive",
+      showComments: Array.isArray(INITIAL.metadata.comments) && INITIAL.metadata.comments.length > 0,
       openMenuDecisionId: null,
       openTriggerEl: null,
       hoveredOptionId: null
@@ -570,7 +632,9 @@ ${SAT_SOLVER_SOURCE}
       const candidateCheck = evaluateOptionCandidate(state.metadata, resolved.effective, decisionId, optId);
 
       const atomRe = new RegExp("\\b" + decisionId + "\\s*[!=]=\\s*" + optId + "\\b");
-      const effects = (state.metadata.constraints || []).filter((expr) => atomRe.test(expr));
+      const effects = (state.metadata.constraints || [])
+        .filter((expr) => atomRe.test(expr))
+        .map((expr) => formatConstraintExpr(expr, state.metadata.decisions));
 
       const conflictReasons = candidateCheck.reasons || [];
 
@@ -697,9 +761,12 @@ ${SAT_SOLVER_SOURCE}
             'class="px-2.5 py-1 rounded border border-[var(--border)] bg-[var(--card)] font-medium text-[var(--foreground)] disabled:opacity-40 disabled:cursor-not-allowed hover:border-[var(--success)]">' +
             (isLocked ? "Unlock choice" : "Lock choice") +
           "</button>" +
-          (isLocked
-            ? '<button type="button" data-materialize-one="' + escapeHtml(decisionId) + '" class="px-2.5 py-1 rounded bg-[var(--primary)] text-[var(--primary-foreground)] font-medium">Materialize → .md</button>'
-            : '<span class="text-[var(--muted-foreground)]">Hover option for pros/cons</span>') +
+          '<div class="flex items-center gap-1.5">' +
+            '<button type="button" data-comment-decision="' + escapeHtml(decisionId) + '" class="px-2 py-1 rounded border border-[var(--border)] bg-[var(--card)] text-[var(--muted-foreground)] hover:text-[var(--foreground)]" title="Comment on this decision">Comment</button>' +
+            (isLocked
+              ? '<button type="button" data-materialize-one="' + escapeHtml(decisionId) + '" class="px-2.5 py-1 rounded bg-[var(--primary)] text-[var(--primary-foreground)] font-medium">Materialize → .md</button>'
+              : "") +
+          "</div>" +
         "</div>";
 
       const menu = document.getElementById("decision-menu");
@@ -824,7 +891,7 @@ ${SAT_SOLVER_SOURCE}
 
     function generateCompiledMarkdown(resolved) {
       const allIds = Object.keys(state.metadata.decisions);
-      let body = renderAstPlain(INITIAL.ast, new Set(allIds), resolved).trim();
+      let body = renderAstPlain(currentAst, new Set(allIds), resolved).trim();
       const adr = buildAdrMarkdown(allIds, resolved);
       if (adr) {
         body += "\\n\\n---\\n\\n## Architecture Decision Records\\n\\n" + adr;
@@ -834,7 +901,7 @@ ${SAT_SOLVER_SOURCE}
 
     function generateLiveXspec(resolved) {
       const matIds = Array.from(state.materializedSet);
-      let body = renderAstPlain(INITIAL.ast, state.materializedSet, resolved).trim();
+      let body = renderAstPlain(currentAst, state.materializedSet, resolved).trim();
       if (matIds.length > 0) {
         const adr = buildAdrMarkdown(matIds, resolved);
         if (adr) body += "\\n\\n---\\n\\n## Architecture Decision Records\\n\\n" + adr;
@@ -865,12 +932,104 @@ ${SAT_SOLVER_SOURCE}
       if (Object.keys(remaining).length === 0) {
         return body + "\\n";
       }
+      const remainingConstraints = (state.metadata.constraints || []).filter(
+        (expr) => !matIds.some((id) => new RegExp("\\\\b" + id + "\\\\s*[!=]=").test(expr))
+      );
+      const comments = Array.isArray(state.metadata.comments) ? state.metadata.comments : [];
       const yaml = serializeSimpleYaml({
         title: state.metadata.title,
         version: state.metadata.version,
-        decisions: remaining
+        decisions: remaining,
+        ...(remainingConstraints.length > 0 ? { constraints: remainingConstraints } : {}),
+        ...(comments.length > 0 ? { comments } : {})
       }, 0).join("\\n");
       return "---\\n" + yaml + "\\n---\\n\\n" + body + "\\n";
+    }
+
+    async function getSidecarWorkspaceUri() {
+      const search = new URLSearchParams(window.location.search);
+      const fromUrl = search.get("workspaceUri");
+      if (fromUrl) return fromUrl;
+      if (window.sidecar && typeof window.sidecar.getWorkspaceUris === "function") {
+        try {
+          const uris = await window.sidecar.getWorkspaceUris();
+          if (uris && uris.length > 0) return uris[0];
+        } catch {}
+      }
+      return "";
+    }
+
+    async function notifyHostSync() {
+      const resolved = resolveState();
+      const content = generateLiveXspec(resolved);
+      if (vscode) {
+        vscode.postMessage({ type: "syncDocument", content });
+      } else if (INITIAL.sidecarMode && INITIAL.activeFile) {
+        const search = new URLSearchParams(window.location.search);
+        const wsUri = await getSidecarWorkspaceUri();
+        const token = search.get("token") || "";
+        const saveParams = new URLSearchParams();
+        if (wsUri) saveParams.set("workspaceUri", wsUri);
+        if (token) saveParams.set("token", token);
+        const saveUrl = "/api/save" + (saveParams.toString() ? "?" + saveParams.toString() : "");
+        const fetchFn = window.sidecar && typeof window.sidecar.fetch === "function"
+          ? window.sidecar.fetch.bind(window.sidecar)
+          : fetch;
+        fetchFn(saveUrl, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ file: INITIAL.activeFile, content, workspaceUri: wsUri || undefined })
+        }).catch((err) => console.error("[xspec] save failed:", err));
+      }
+    }
+
+    function renderCommentsPanel() {
+      const comments = Array.isArray(state.metadata.comments) ? state.metadata.comments : [];
+      const openCount = comments.filter((c) => !c.resolved).length;
+      document.getElementById("comments-count").textContent = String(openCount);
+      const panel = document.getElementById("comments-panel");
+      panel.classList.toggle("hidden", !state.showComments);
+
+      const selectEl = document.getElementById("comment-target");
+      const prevTarget = selectEl.value;
+      const targets = [
+        '<option value="general">General Spec</option>',
+        ...Object.entries(state.metadata.decisions).map(
+          ([id, d]) => '<option value="' + escapeHtml(id) + '">' + escapeHtml(d.label) + "</option>"
+        )
+      ];
+      selectEl.innerHTML = targets.join("");
+      if (prevTarget && (prevTarget === "general" || state.metadata.decisions[prevTarget])) {
+        selectEl.value = prevTarget;
+      }
+
+      const listEl = document.getElementById("comments-list");
+      if (comments.length === 0) {
+        listEl.innerHTML = '<div class="text-[var(--muted-foreground)]">No comments yet. Click "Comment" in any decision menu or add one below.</div>';
+        return;
+      }
+      listEl.innerHTML = comments.map((c) => {
+        const targetLabel = c.target === "general"
+          ? "General Spec"
+          : (state.metadata.decisions[c.target] ? state.metadata.decisions[c.target].label : c.target);
+        return (
+          '<div class="rounded border border-[var(--border)] bg-[var(--background)] px-3 py-2 flex items-start justify-between gap-3 ' + (c.resolved ? "opacity-60" : "") + '">' +
+            '<div class="space-y-1 min-w-0">' +
+              '<div class="flex items-center gap-2 text-[var(--muted-foreground)]">' +
+                '<span class="px-1.5 py-0.5 rounded bg-[var(--card)] border border-[var(--border)] text-[var(--foreground)] font-medium">' + escapeHtml(targetLabel) + "</span>" +
+                (c.resolved ? '<span class="text-[var(--success)]">Resolved</span>' : "") +
+              "</div>" +
+              '<div class="text-[var(--foreground)] break-words">' + escapeHtml(c.text) + "</div>" +
+            "</div>" +
+            '<div class="flex items-center gap-1.5 shrink-0">' +
+              '<button type="button" data-toggle-comment="' + escapeHtml(c.id) + '" class="px-2 py-0.5 rounded border border-[var(--border)] text-[var(--muted-foreground)] hover:text-[var(--foreground)]">' +
+                (c.resolved ? "Reopen" : "Resolve") +
+              "</button>" +
+              '<button type="button" data-delete-comment="' + escapeHtml(c.id) + '" class="px-2 py-0.5 rounded border border-[var(--border)] text-[var(--error)] hover:bg-[var(--card)]">Delete</button>' +
+            "</div>" +
+          "</div>"
+        );
+      }).join("");
     }
 
     function renderAll() {
@@ -880,6 +1039,7 @@ ${SAT_SOLVER_SOURCE}
 
       document.getElementById("toggle-reactive").checked = state.highlightReactive;
       document.getElementById("maturity-badge").textContent = lockedCount + "/" + allIds.length + " locked";
+      renderCommentsPanel();
 
       document.querySelectorAll(".tab-btn").forEach((btn) => {
         const isCurrent = btn.getAttribute("data-tab") === state.activeTab;
@@ -893,7 +1053,7 @@ ${SAT_SOLVER_SOURCE}
 
       if (state.activeTab === "interactive") {
         const placeholders = [];
-        let html = renderAstInteractive(INITIAL.ast, resolved, placeholders);
+        let html = renderAstInteractive(currentAst, resolved, placeholders);
         if (state.materializedSet.size > 0) {
           const adrPlaceholders = [];
           const adrMd = "## Architecture Decision Records\\n\\n" + buildAdrMarkdown(Array.from(state.materializedSet), resolved);
@@ -941,6 +1101,7 @@ ${SAT_SOLVER_SOURCE}
           state.metadata.decisions[decId].selected = optId;
           closeDecisionMenu();
           renderAll();
+          notifyHostSync();
         }
         return;
       }
@@ -952,17 +1113,29 @@ ${SAT_SOLVER_SOURCE}
           state.metadata.decisions[decId].selected = null;
           closeDecisionMenu();
           renderAll();
+          notifyHostSync();
         }
         return;
       }
 
       const btn = e.target.closest("button");
       if (btn) {
+        if (btn.id === "btn-toggle-comments") {
+          state.showComments = !state.showComments;
+          renderAll();
+          return;
+        }
+        if (btn.id === "btn-open-source") {
+          if (vscode) vscode.postMessage({ type: "openSource" });
+          return;
+        }
         if (btn.id === "btn-reset") {
           state.metadata = deepClone(INITIAL.metadata);
+          currentAst = deepClone(INITIAL.ast);
           state.materializedSet = new Set();
           closeDecisionMenu();
           renderAll();
+          notifyHostSync();
           return;
         }
         if (btn.id === "btn-copy-md") {
@@ -998,8 +1171,37 @@ ${SAT_SOLVER_SOURCE}
             d.status = "open";
           }
           renderAll();
+          notifyHostSync();
           const freshTrigger = document.querySelector('[data-decision-trigger="' + lockId + '"]');
           if (freshTrigger) openDecisionMenu(lockId, freshTrigger);
+          return;
+        }
+        const commentDec = btn.getAttribute("data-comment-decision");
+        if (commentDec) {
+          state.showComments = true;
+          closeDecisionMenu();
+          renderAll();
+          const targetEl = document.getElementById("comment-target");
+          if (targetEl) targetEl.value = commentDec;
+          const inputEl = document.getElementById("comment-input");
+          if (inputEl) inputEl.focus();
+          return;
+        }
+        const toggleCommentId = btn.getAttribute("data-toggle-comment");
+        if (toggleCommentId) {
+          const list = Array.isArray(state.metadata.comments) ? state.metadata.comments : [];
+          const found = list.find((c) => c.id === toggleCommentId);
+          if (found) found.resolved = !found.resolved;
+          renderAll();
+          notifyHostSync();
+          return;
+        }
+        const deleteCommentId = btn.getAttribute("data-delete-comment");
+        if (deleteCommentId) {
+          const list = Array.isArray(state.metadata.comments) ? state.metadata.comments : [];
+          state.metadata.comments = list.filter((c) => c.id !== deleteCommentId);
+          renderAll();
+          notifyHostSync();
           return;
         }
         const matOne = btn.getAttribute("data-materialize-one");
@@ -1007,6 +1209,7 @@ ${SAT_SOLVER_SOURCE}
           state.materializedSet.add(matOne);
           closeDecisionMenu();
           renderAll();
+          notifyHostSync();
           return;
         }
         const unmat = btn.getAttribute("data-unmaterialize");
@@ -1014,6 +1217,7 @@ ${SAT_SOLVER_SOURCE}
           state.materializedSet.delete(unmat);
           closeDecisionMenu();
           renderAll();
+          notifyHostSync();
           return;
         }
       }
@@ -1042,6 +1246,56 @@ ${SAT_SOLVER_SOURCE}
         hideHoverCard();
       }
     }, { passive: true });
+
+    document.getElementById("comment-form").addEventListener("submit", (e) => {
+      e.preventDefault();
+      const inputEl = document.getElementById("comment-input");
+      const targetEl = document.getElementById("comment-target");
+      const text = inputEl.value.trim();
+      if (!text) return;
+      if (!Array.isArray(state.metadata.comments)) state.metadata.comments = [];
+      state.metadata.comments.push({
+        id: "c" + Date.now().toString(36),
+        target: targetEl.value || "general",
+        text,
+        resolved: false,
+        created_at: new Date().toISOString()
+      });
+      inputEl.value = "";
+      state.showComments = true;
+      renderAll();
+      notifyHostSync();
+    });
+
+    window.addEventListener("message", (event) => {
+      const msg = event.data;
+      if (msg && msg.type === "externalUpdate" && msg.metadata && msg.ast) {
+        state.metadata = msg.metadata;
+        currentAst = msg.ast;
+        closeDecisionMenu();
+        renderAll();
+      }
+    });
+
+    if (INITIAL.sidecarMode) {
+      const fileSel = document.getElementById("sidecar-file-select");
+      if (fileSel) {
+        fileSel.addEventListener("change", async () => {
+          const params = new URLSearchParams(window.location.search);
+          const wsUri = await getSidecarWorkspaceUri();
+          if (wsUri) params.set("workspaceUri", wsUri);
+          params.set("file", fileSel.value);
+          const fetchFn = window.sidecar && typeof window.sidecar.fetch === "function"
+            ? window.sidecar.fetch.bind(window.sidecar)
+            : fetch;
+          const res = await fetchFn("/api/render?" + params.toString());
+          const html = await res.text();
+          document.open();
+          document.write(html);
+          document.close();
+        });
+      }
+    }
 
     renderAll();
   </script>
