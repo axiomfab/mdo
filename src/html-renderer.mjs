@@ -1,0 +1,1048 @@
+/**
+ * Self-contained interactive HTML explorer generator for .xspec.mdx specifications.
+ * Renders <Decision id="..." /> inline inside prose sentences as compact dropdown pills;
+ * clicking opens the options menu, and hovering an option reveals its Pros, Cons, and implications.
+ */
+
+import fs from "node:fs";
+import { parseXspecDocument } from "./frontmatter.mjs";
+import { validateXspecMetadata } from "./schema.mjs";
+import { validateXspecBody } from "./compiler.mjs";
+
+const SAT_SOLVER_SOURCE = fs
+  .readFileSync(new URL("./sat-solver.mjs", import.meta.url), "utf8")
+  .replace(/^export\s+/gm, "")
+  .replace(/<\/script>/gi, "<\\/script>");
+
+/**
+ * Checks whether a value is a non-null plain object.
+ * @param {unknown} value
+ * @returns {value is Record<string, unknown>}
+ */
+function isPlainObject(value) {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/**
+ * Escapes HTML text for safe embedding inside `<title>`.
+ * @param {string} str
+ * @returns {string}
+ */
+function escapeHtmlText(str) {
+  return str
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+/**
+ * Safely serializes JSON payload for embedding in an inline `<script>` block.
+ * @param {unknown} payload
+ * @returns {string}
+ */
+function safeJsonEmbed(payload) {
+  return JSON.stringify(payload)
+    .replace(/</g, "\\u003c")
+    .replace(/>/g, "\\u003e")
+    .replace(/&/g, "\\u0026");
+}
+
+/**
+ * Renders a validated `.xspec.mdx` document into a standalone interactive HTML prototype.
+ * @param {string} rawSource
+ * @param {{ highlightReactiveDefault?: boolean }} [options={}]
+ * @returns {string}
+ */
+export function renderInteractiveHtml(rawSource, options = {}) {
+  if (!isPlainObject(options)) {
+    throw new TypeError("CRITICAL: options must be a plain object.");
+  }
+  if (
+    options.highlightReactiveDefault !== undefined &&
+    typeof options.highlightReactiveDefault !== "boolean"
+  ) {
+    throw new TypeError(
+      "CRITICAL: options.highlightReactiveDefault must be a boolean when provided."
+    );
+  }
+
+  const { metadata: rawMeta, body } = parseXspecDocument(rawSource);
+  const metadata = validateXspecMetadata(rawMeta);
+  const ast = validateXspecBody(body, metadata);
+
+  const initialPayload = {
+    metadata,
+    ast,
+    highlightReactiveDefault:
+      options.highlightReactiveDefault !== undefined
+        ? options.highlightReactiveDefault
+        : false,
+  };
+
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>${escapeHtmlText(metadata.title)} — xspec</title>
+  <script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
+  <style>
+    .xspec-pill-open {
+      background: color-mix(in srgb, var(--success) 20%, var(--card));
+      border: 1.5px solid var(--success);
+      color: color-mix(in srgb, var(--success) 65%, var(--foreground));
+      box-shadow: 0 1px 6px color-mix(in srgb, var(--success) 18%, transparent);
+    }
+    .xspec-pill-open:hover {
+      background: color-mix(in srgb, var(--success) 28%, var(--card));
+    }
+    .xspec-pill-undecided {
+      background: color-mix(in srgb, var(--warning) 20%, var(--card));
+      border: 1.5px dashed var(--warning);
+      color: color-mix(in srgb, var(--warning) 70%, var(--foreground));
+    }
+    .xspec-pill-locked {
+      background: color-mix(in srgb, var(--foreground) 7%, var(--card));
+      border: 1px solid color-mix(in srgb, var(--foreground) 22%, var(--border));
+      color: var(--foreground);
+    }
+    .xspec-pill-conflict {
+      background: color-mix(in srgb, var(--error) 22%, var(--card));
+      border: 1.5px solid var(--error);
+      color: color-mix(in srgb, var(--error) 75%, var(--foreground));
+      box-shadow: 0 1px 6px color-mix(in srgb, var(--error) 22%, transparent);
+    }
+    .xspec-pill-conflict:hover {
+      background: color-mix(in srgb, var(--error) 30%, var(--card));
+    }
+    .xspec-pill-active-trigger {
+      position: relative;
+      z-index: 45;
+    }
+    .xspec-popover-surface {
+      background: color-mix(in srgb, var(--foreground) 9%, var(--card));
+      border: 1.5px solid color-mix(in srgb, var(--foreground) 26%, var(--border));
+      box-shadow: 0 18px 40px rgba(0, 0, 0, 0.65), 0 4px 12px rgba(0, 0, 0, 0.35);
+    }
+    .xspec-popover-header {
+      background: color-mix(in srgb, var(--foreground) 13%, var(--card));
+      border-bottom: 1px solid color-mix(in srgb, var(--foreground) 18%, var(--border));
+    }
+    .xspec-option-row:hover {
+      background: color-mix(in srgb, var(--foreground) 15%, var(--card));
+    }
+    .xspec-option-selected {
+      background: color-mix(in srgb, var(--success) 16%, var(--card));
+    }
+    .xspec-option-conflict {
+      background: color-mix(in srgb, var(--error) 18%, var(--card));
+    }
+    .xspec-menu-conflict-banner {
+      background: color-mix(in srgb, var(--error) 16%, var(--card));
+      border-bottom: 1px solid color-mix(in srgb, var(--error) 45%, var(--border));
+      color: color-mix(in srgb, var(--error) 75%, var(--foreground));
+    }
+    .xspec-backdrop {
+      background: color-mix(in srgb, var(--background) 62%, transparent);
+      backdrop-filter: blur(1.5px);
+    }
+  </style>
+</head>
+<body class="bg-[var(--background)] text-[var(--foreground)] antialiased min-h-screen">
+  <div class="max-w-4xl mx-auto px-5 py-5 space-y-4">
+    <!-- Minimal Document Toolbar -->
+    <header class="sticky top-0 z-20 bg-[var(--card)] border border-[var(--border)] rounded-md px-3.5 py-2 flex flex-wrap items-center justify-between gap-3 shadow-sm text-xs">
+      <div class="flex items-center gap-2.5">
+        <nav class="flex items-center gap-1 bg-[var(--background)] p-0.5 rounded border border-[var(--border)]" role="tablist">
+          <button data-tab="interactive" type="button" class="tab-btn px-2.5 py-1 rounded font-medium">
+            Specification
+          </button>
+          <button data-tab="markdown" type="button" class="tab-btn px-2.5 py-1 rounded font-medium">
+            .md Preview
+          </button>
+          <button data-tab="source" type="button" class="tab-btn px-2.5 py-1 rounded font-medium">
+            .xspec.mdx
+          </button>
+        </nav>
+        <span id="maturity-badge" class="text-[var(--muted-foreground)] font-mono"></span>
+      </div>
+
+      <div class="flex items-center gap-2">
+        <label class="flex items-center gap-1.5 text-[var(--muted-foreground)] cursor-pointer select-none hover:text-[var(--foreground)]">
+          <input id="toggle-reactive" type="checkbox" class="accent-[var(--primary)]" />
+          Show reactive bounds
+        </label>
+        <button id="btn-reset" type="button" class="px-2 py-1 rounded border border-[var(--border)] bg-[var(--background)] text-[var(--muted-foreground)] hover:text-[var(--foreground)] transition">
+          Reset
+        </button>
+      </div>
+    </header>
+
+    <!-- Clean Document Surface -->
+    <main id="pane-interactive" class="bg-[var(--card)] border border-[var(--border)] rounded-lg px-7 py-6 space-y-3.5 leading-relaxed"></main>
+
+    <!-- Compiled Plain Markdown Pane -->
+    <section id="pane-markdown" class="hidden bg-[var(--card)] border border-[var(--border)] rounded-lg p-5 space-y-3">
+      <div class="flex items-center justify-between pb-2.5 border-b border-[var(--card-border)] text-xs">
+        <span class="text-[var(--muted-foreground)]">Compiled <code class="text-[var(--code-foreground)]">SPEC.md</code> + Architecture Decision Records</span>
+        <button id="btn-copy-md" type="button" class="px-2.5 py-1 rounded font-medium border border-[var(--border)] bg-[var(--background)] text-[var(--foreground)]">
+          Copy .md
+        </button>
+      </div>
+      <pre id="md-output" class="text-xs font-mono whitespace-pre-wrap leading-relaxed bg-[var(--background)] border border-[var(--border)] rounded p-4 overflow-x-auto text-[var(--code-foreground)]"></pre>
+    </section>
+
+    <!-- Live .xspec.mdx Source Pane -->
+    <section id="pane-source" class="hidden bg-[var(--card)] border border-[var(--border)] rounded-lg p-5 space-y-3">
+      <div class="flex items-center justify-between pb-2.5 border-b border-[var(--card-border)] text-xs">
+        <span class="text-[var(--muted-foreground)]">Live <code class="text-[var(--code-foreground)]">.xspec.mdx</code> source</span>
+        <button id="btn-copy-xspec" type="button" class="px-2.5 py-1 rounded font-medium border border-[var(--border)] bg-[var(--background)] text-[var(--foreground)]">
+          Copy .xspec.mdx
+        </button>
+      </div>
+      <pre id="xspec-output" class="text-xs font-mono whitespace-pre-wrap leading-relaxed bg-[var(--background)] border border-[var(--border)] rounded p-4 overflow-x-auto text-[var(--code-foreground)]"></pre>
+    </section>
+  </div>
+
+  <!-- Backdrop Scrim to Separate Open Menu from Background Prose -->
+  <div id="menu-backdrop" class="hidden fixed inset-0 z-40 xspec-backdrop"></div>
+
+  <!-- Floating Inline Dropdown Menu Portal -->
+  <div id="decision-menu" class="hidden fixed z-50 w-64 rounded-lg xspec-popover-surface overflow-hidden text-xs"></div>
+
+  <!-- Floating Option Hover Pros/Cons Card Portal -->
+  <div id="option-hover-card" class="hidden fixed z-50 w-80 rounded-lg xspec-popover-surface p-3.5 space-y-2.5 text-xs pointer-events-none"></div>
+
+  <script>
+    const INITIAL = ${safeJsonEmbed(initialPayload)};
+
+${SAT_SOLVER_SOURCE}
+
+    function deepClone(v) {
+      return JSON.parse(JSON.stringify(v));
+    }
+
+    let state = {
+      metadata: deepClone(INITIAL.metadata),
+      materializedSet: new Set(),
+      highlightReactive: INITIAL.highlightReactiveDefault,
+      activeTab: "interactive",
+      openMenuDecisionId: null,
+      openTriggerEl: null,
+      hoveredOptionId: null
+    };
+
+    function escapeHtml(str) {
+      return String(str)
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+    }
+
+    function resolveState() {
+      const sat = resolveXspecSatState(state.metadata);
+      return {
+        effective: sat.effectiveSelections,
+        impliedBy: sat.impliedBy,
+        disabledOptions: sat.disabledOptions,
+        conflicts: sat.conflicts,
+        decisionConflicts: sat.decisionConflicts,
+        isSatisfiable: sat.isSatisfiable,
+        validCompletion: sat.validCompletion
+      };
+    }
+
+    function matchesWhen(node, selectedOpt) {
+      if (!selectedOpt) return false;
+      if (node.operator === "is") return selectedOpt === node.values[0];
+      if (node.operator === "in") return node.values.includes(selectedOpt);
+      return !node.values.includes(selectedOpt);
+    }
+
+    function resolveChoice(decision, selectedOpt, field) {
+      if (!selectedOpt) return "[TBD: " + decision.label + "]";
+      const opt = decision.options[selectedOpt];
+      if (field === "label") return opt.label;
+      if (field === "summary") return opt.summary;
+      return opt.tokens[field];
+    }
+
+    function buildInlineDecisionTrigger(id, resolved) {
+      const d = state.metadata.decisions[id];
+      const activeOptId = resolved.effective[id];
+
+      if (state.materializedSet.has(id) && activeOptId) {
+        return (
+          '<span class="inline-flex items-baseline gap-1 font-semibold text-[var(--foreground)] border-b border-dotted border-[var(--success)]" title="Materialized to Markdown (click to re-open)">' +
+            '<button type="button" data-unmaterialize="' + escapeHtml(id) + '" class="inline font-semibold text-[var(--foreground)] hover:text-[var(--primary)]">' +
+              escapeHtml(d.options[activeOptId].label) +
+            '</button>' +
+          '</span>'
+        );
+      }
+
+      const isLocked = d.status === "locked";
+      const isImplied = d.selected === null && activeOptId !== null;
+      const isOpenMenu = state.openMenuDecisionId === id;
+      const decConflicts = resolved.decisionConflicts[id] || [];
+      const hasConflict = decConflicts.length > 0;
+      const labelText = activeOptId ? d.options[activeOptId].label : "Select " + d.label + "…";
+
+      let pillStyle = "xspec-pill-open font-semibold";
+      if (hasConflict) {
+        pillStyle = "xspec-pill-conflict font-semibold";
+      } else if (!activeOptId) {
+        pillStyle = "xspec-pill-undecided font-semibold";
+      } else if (isLocked) {
+        pillStyle = "xspec-pill-locked font-medium";
+      }
+      if (isOpenMenu) {
+        pillStyle += " xspec-pill-active-trigger";
+      }
+
+      const conflictIcon = hasConflict
+        ? '<span class="text-[var(--error)] leading-none" title="' + escapeHtml(decConflicts.join(" ")) + '">⚠</span>'
+        : "";
+      const statusIcon = isLocked
+        ? '<span class="text-[var(--muted-foreground)]" title="Locked decision">🔒</span>'
+        : "";
+      const impliedDot = !hasConflict && isImplied
+        ? '<span class="w-1.5 h-1.5 rounded-full bg-[var(--accent)]" title="Implied by upstream decision"></span>'
+        : "";
+
+      return (
+        '<button type="button" data-decision-trigger="' + escapeHtml(id) + '" aria-haspopup="listbox" aria-expanded="' + (isOpenMenu ? "true" : "false") + '" ' +
+          (hasConflict ? 'title="' + escapeHtml(decConflicts.join(" ")) + '" ' : "") +
+          'class="inline-flex items-center gap-1.5 px-2.5 py-0.5 mx-0.5 rounded-md text-xs align-baseline cursor-pointer transition ' + pillStyle + '">' +
+          conflictIcon +
+          statusIcon +
+          impliedDot +
+          '<span>' + escapeHtml(labelText) + '</span>' +
+          '<span class="opacity-80 text-xs leading-none">▾</span>' +
+        '</button>'
+      );
+    }
+
+    function buildInlineChoiceSpan(node, resolved) {
+      const d = state.metadata.decisions[node.id];
+      const val = resolveChoice(d, resolved.effective[node.id], node.field);
+      const monoClass = node.field !== "label" && node.field !== "summary"
+        ? "px-1.5 py-0.5 rounded bg-[var(--background)] border border-[var(--border)] font-mono text-xs text-[var(--code-foreground)]"
+        : "font-medium text-[var(--foreground)] border-b border-dotted border-[var(--muted-foreground)]";
+      if (state.materializedSet.has(node.id)) {
+        return '<span class="' + monoClass + '">' + escapeHtml(val) + "</span>";
+      }
+      return (
+        '<span class="' + monoClass + '" title="Bound to ' + escapeHtml(d.label) + '">' +
+          escapeHtml(val) +
+        "</span>"
+      );
+    }
+
+    function injectPlaceholders(escapedHtml, placeholders) {
+      return escapedHtml.replace(/@@XSPEC_TOKEN_(\\d+)@@/g, (_, idxStr) => {
+        const replacement = placeholders[Number(idxStr)];
+        return replacement !== undefined ? replacement : "";
+      });
+    }
+
+    function renderInlineMarkdown(text, placeholders) {
+      let escaped = escapeHtml(text);
+      escaped = escaped.replace(/\`([^\`]+)\`/g, (_, codeContent) => {
+        return '<code class="px-1.5 py-0.5 rounded bg-[var(--background)] border border-[var(--border)] font-mono text-xs text-[var(--code-foreground)]">' + codeContent + '</code>';
+      });
+      escaped = escaped.replace(/\\*\\*([^*]+)\\*\\*/g, '<strong class="font-semibold text-[var(--foreground)]">$1</strong>');
+      escaped = escaped.replace(/\\*([^*]+)\\*/g, '<em>$1</em>');
+      return injectPlaceholders(escaped, placeholders);
+    }
+
+    function renderMarkdownChunkToHtml(md, placeholders) {
+      const lines = md.split("\\n");
+      const html = [];
+      let inCode = false;
+      let codeLang = "";
+      let codeBuf = [];
+      let listBuf = [];
+      let paraBuf = [];
+
+      const flushPara = () => {
+        if (paraBuf.length > 0) {
+          html.push('<p class="text-sm leading-7 text-[var(--foreground)]">' + renderInlineMarkdown(paraBuf.join(" "), placeholders) + "</p>");
+          paraBuf = [];
+        }
+      };
+
+      const flushList = () => {
+        if (listBuf.length > 0) {
+          html.push('<ul class="list-disc pl-5 space-y-1.5 text-sm leading-7">' + listBuf.join("") + "</ul>");
+          listBuf = [];
+        }
+      };
+
+      for (let i = 0; i < lines.length; i++) {
+        const line = lines[i];
+        if (line.trim().startsWith("\`\`\`")) {
+          flushPara();
+          flushList();
+          if (!inCode) {
+            inCode = true;
+            codeLang = line.trim().slice(3).trim();
+            codeBuf = [];
+          } else {
+            inCode = false;
+            const langBadge = codeLang ? '<div class="text-xs font-mono text-[var(--muted-foreground)] pb-1.5 mb-2 border-b border-[var(--card-border)]">' + escapeHtml(codeLang) + "</div>" : "";
+            const codeHtml = injectPlaceholders(escapeHtml(codeBuf.join("\\n")), placeholders);
+            html.push('<div class="bg-[var(--background)] border border-[var(--border)] rounded-md p-3.5 my-2.5 overflow-x-auto">' + langBadge + '<pre class="text-xs font-mono leading-relaxed text-[var(--code-foreground)]">' + codeHtml + "</pre></div>");
+          }
+          continue;
+        }
+        if (inCode) {
+          codeBuf.push(line);
+          continue;
+        }
+        const trimmed = line.trim();
+        if (!trimmed) {
+          flushPara();
+          flushList();
+          continue;
+        }
+        if (trimmed === "---") {
+          flushPara();
+          flushList();
+          html.push('<hr class="border-[var(--card-border)] my-4" />');
+          continue;
+        }
+        if (trimmed.startsWith("# ")) {
+          flushPara();
+          flushList();
+          html.push('<h1 class="text-xl font-bold tracking-tight pb-1 text-[var(--foreground)]">' + renderInlineMarkdown(trimmed.slice(2), placeholders) + "</h1>");
+          continue;
+        }
+        if (trimmed.startsWith("## ")) {
+          flushPara();
+          flushList();
+          html.push('<h2 class="text-base font-semibold pt-3 pb-1 border-b border-[var(--card-border)] text-[var(--foreground)]">' + renderInlineMarkdown(trimmed.slice(3), placeholders) + "</h2>");
+          continue;
+        }
+        if (trimmed.startsWith("### ")) {
+          flushPara();
+          flushList();
+          html.push('<h3 class="text-sm font-semibold pt-2 text-[var(--foreground)]">' + renderInlineMarkdown(trimmed.slice(4), placeholders) + "</h3>");
+          continue;
+        }
+        if (trimmed.startsWith("> ")) {
+          flushPara();
+          flushList();
+          html.push('<blockquote class="border-l-2 border-[var(--primary)] pl-3 py-1 my-2 text-xs text-[var(--muted-foreground)] bg-[var(--background)] rounded-r">' + renderInlineMarkdown(trimmed.slice(2), placeholders) + "</blockquote>");
+          continue;
+        }
+        if (trimmed.startsWith("- ")) {
+          flushPara();
+          listBuf.push("<li>" + renderInlineMarkdown(trimmed.slice(2), placeholders) + "</li>");
+          continue;
+        }
+        flushList();
+        paraBuf.push(trimmed);
+      }
+      flushPara();
+      flushList();
+      return html.join("\\n");
+    }
+
+    function renderAstInteractive(nodes, resolved, placeholders) {
+      let mdBuffer = "";
+      const out = [];
+
+      const flushMd = () => {
+        if (mdBuffer.trim().length > 0) {
+          out.push(renderMarkdownChunkToHtml(mdBuffer, placeholders));
+        }
+        mdBuffer = "";
+      };
+
+      nodes.forEach((node) => {
+        if (node.type === "text") {
+          mdBuffer += node.value;
+          return;
+        }
+        if (node.type === "decision") {
+          const idx = placeholders.length;
+          placeholders.push(buildInlineDecisionTrigger(node.id, resolved));
+          mdBuffer += "@@XSPEC_TOKEN_" + idx + "@@";
+          return;
+        }
+        if (node.type === "choice") {
+          const idx = placeholders.length;
+          placeholders.push(buildInlineChoiceSpan(node, resolved));
+          mdBuffer += "@@XSPEC_TOKEN_" + idx + "@@";
+          return;
+        }
+        if (node.type === "when") {
+          flushMd();
+          const activeOpt = resolved.effective[node.decision];
+          if (matchesWhen(node, activeOpt)) {
+            const innerHtml = renderAstInteractive(node.children, resolved, placeholders);
+            if (state.highlightReactive && !state.materializedSet.has(node.decision)) {
+              const d = state.metadata.decisions[node.decision];
+              const optLabel = activeOpt ? d.options[activeOpt].label : "";
+              out.push(
+                '<div class="border-l-2 border-[var(--accent)] pl-3.5 my-2 space-y-2">' +
+                  '<div class="text-xs font-mono text-[var(--muted-foreground)]">Reactive · ' + escapeHtml(d.label + " = " + optLabel) + "</div>" +
+                  innerHtml +
+                "</div>"
+              );
+            } else {
+              out.push(innerHtml);
+            }
+          }
+        }
+      });
+
+      flushMd();
+      return out.join("\\n");
+    }
+
+    function positionElementNear(el, anchorRect, preferRight) {
+      const margin = 8;
+      const rect = el.getBoundingClientRect();
+      let left = preferRight ? anchorRect.right + 6 : anchorRect.left;
+      let top = preferRight ? anchorRect.top : anchorRect.bottom + 5;
+
+      if (preferRight) {
+        if (left + rect.width > window.innerWidth - margin) {
+          if (anchorRect.left - rect.width - 6 >= margin) {
+            left = anchorRect.left - rect.width - 6;
+          } else {
+            left = Math.max(margin, window.innerWidth - rect.width - margin);
+            top = anchorRect.bottom + 6;
+          }
+        }
+      } else {
+        if (left + rect.width > window.innerWidth - margin) {
+          left = Math.max(margin, window.innerWidth - rect.width - margin);
+        }
+        if (top + rect.height > window.innerHeight - margin && anchorRect.top - rect.height - 5 >= margin) {
+          top = anchorRect.top - rect.height - 5;
+        }
+      }
+
+      if (top + rect.height > window.innerHeight - margin) {
+        top = Math.max(margin, window.innerHeight - rect.height - margin);
+      }
+
+      el.style.left = Math.round(left) + "px";
+      el.style.top = Math.round(top) + "px";
+    }
+
+    function hideHoverCard() {
+      state.hoveredOptionId = null;
+      const hoverCard = document.getElementById("option-hover-card");
+      hoverCard.classList.add("hidden");
+      hoverCard.innerHTML = "";
+    }
+
+    function closeDecisionMenu() {
+      if (state.openTriggerEl) {
+        state.openTriggerEl.classList.remove("xspec-pill-active-trigger");
+      }
+      state.openMenuDecisionId = null;
+      state.openTriggerEl = null;
+      hideHoverCard();
+      document.getElementById("menu-backdrop").classList.add("hidden");
+      const menu = document.getElementById("decision-menu");
+      menu.classList.add("hidden");
+      menu.innerHTML = "";
+    }
+
+    function showOptionHoverCard(decisionId, optId, rowEl) {
+      const d = state.metadata.decisions[decisionId];
+      if (!d || !d.options[optId]) return;
+      state.hoveredOptionId = optId;
+
+      const opt = d.options[optId];
+      const resolved = resolveState();
+      const candidateCheck = evaluateOptionCandidate(state.metadata, resolved.effective, decisionId, optId);
+
+      const effects = [];
+      Object.entries(opt.implies || {}).forEach(([tId, tOpt]) => {
+        const tD = state.metadata.decisions[tId];
+        if (tD) effects.push("Implies " + tD.label + " → " + tD.options[tOpt].label);
+      });
+      Object.entries(opt.disables || {}).forEach(([tId, tOpts]) => {
+        const tD = state.metadata.decisions[tId];
+        if (tD) effects.push("Disables " + tOpts.map((o) => tD.options[o].label).join(", "));
+      });
+
+      const conflictReasons = candidateCheck.reasons || [];
+
+      const blockerBanner = conflictReasons.length > 0
+        ? '<div class="rounded border border-[var(--error)] bg-[var(--background)] px-2 py-1 text-[var(--error)] space-y-0.5">' +
+            conflictReasons.map((r) => "<div>⚠ " + escapeHtml(r) + "</div>").join("") +
+          "</div>"
+        : "";
+
+      const hoverCard = document.getElementById("option-hover-card");
+      hoverCard.innerHTML =
+        '<div class="space-y-0.5 pb-2 border-b border-[var(--card-border)]">' +
+          '<div class="font-semibold text-[var(--foreground)]">' + escapeHtml(opt.label) + "</div>" +
+          (opt.summary ? '<div class="text-[var(--muted-foreground)] leading-snug">' + escapeHtml(opt.summary) + "</div>" : "") +
+        "</div>" +
+        blockerBanner +
+        '<div class="space-y-1">' +
+          '<div class="font-semibold text-[var(--success)]">Pros</div>' +
+          '<ul class="space-y-1 text-[var(--foreground)]">' +
+            opt.pros.map((p) => '<li class="flex gap-1.5 leading-snug"><span class="text-[var(--success)] font-bold">+</span><span>' + escapeHtml(p) + "</span></li>").join("") +
+          "</ul>" +
+        "</div>" +
+        '<div class="space-y-1">' +
+          '<div class="font-semibold text-[var(--warning)]">Cons</div>' +
+          '<ul class="space-y-1 text-[var(--foreground)]">' +
+            opt.cons.map((c) => '<li class="flex gap-1.5 leading-snug"><span class="text-[var(--warning)] font-bold">−</span><span>' + escapeHtml(c) + "</span></li>").join("") +
+          "</ul>" +
+        "</div>" +
+        (effects.length > 0
+          ? '<div class="pt-1.5 border-t border-[var(--card-border)] text-[var(--muted-foreground)]">' +
+              '<span class="font-medium text-[var(--foreground)]">Implications:</span> ' + escapeHtml(effects.join(" · ")) +
+            "</div>"
+          : "");
+
+      hoverCard.classList.remove("hidden");
+      const menuEl = document.getElementById("decision-menu");
+      const menuRect = menuEl.getBoundingClientRect();
+      const rowRect = rowEl.getBoundingClientRect();
+      positionElementNear(hoverCard, {
+        left: menuRect.left,
+        right: menuRect.right,
+        top: rowRect.top,
+        bottom: menuRect.bottom
+      }, true);
+    }
+
+    function openDecisionMenu(decisionId, triggerEl) {
+      const d = state.metadata.decisions[decisionId];
+      if (!d) return;
+      if (state.openTriggerEl) {
+        state.openTriggerEl.classList.remove("xspec-pill-active-trigger");
+      }
+      state.openMenuDecisionId = decisionId;
+      state.openTriggerEl = triggerEl;
+      triggerEl.classList.add("xspec-pill-active-trigger");
+      hideHoverCard();
+
+      const resolved = resolveState();
+      const activeOptId = resolved.effective[decisionId];
+      const decConflicts = resolved.decisionConflicts[decisionId] || [];
+      const hasConflict = decConflicts.length > 0;
+      const impliedTargets = new Set((resolved.impliedBy[decisionId] || []).map((i) => i.targetOptionId));
+      const isLocked = d.status === "locked";
+
+      const rowsHtml = Object.entries(d.options).map(([optId, opt]) => {
+        const isSelected = activeOptId === optId;
+        const candidateCheck = evaluateOptionCandidate(state.metadata, resolved.effective, decisionId, optId);
+        const wouldConflict = candidateCheck.wouldConflict;
+        const isExpectedByImplication = impliedTargets.has(optId);
+        const isRowConflict = isSelected && hasConflict;
+        const isDisabledClick = isLocked;
+        const conflictTooltip = (candidateCheck.reasons || []).join("; ");
+        const rowBgClass = isRowConflict
+          ? "xspec-option-conflict font-semibold text-[var(--error)] "
+          : isSelected
+            ? "xspec-option-selected font-semibold text-[var(--foreground)] "
+            : "text-[var(--foreground)] ";
+        return (
+          '<button type="button" data-pick-decision="' + escapeHtml(decisionId) + '" data-pick-option="' + escapeHtml(optId) + '" ' +
+            (isDisabledClick ? 'data-disabled-opt="true" ' : "") +
+            (conflictTooltip ? 'title="' + escapeHtml(conflictTooltip) + '" ' : "") +
+            'class="option-row xspec-option-row w-full text-left px-3 py-2.5 flex items-center justify-between gap-2 transition ' +
+            rowBgClass + '">' +
+            '<span class="truncate">' + escapeHtml(opt.label) + "</span>" +
+            '<span class="flex items-center gap-1.5 shrink-0">' +
+              (isExpectedByImplication && !isSelected ? '<span class="px-1.5 py-0.5 rounded bg-[var(--background)] border border-[var(--border)] text-[10px] text-[var(--accent)]">Implied</span>' : "") +
+              (wouldConflict && !isSelected
+                ? '<span class="inline-flex items-center justify-center w-4 h-4 rounded-full bg-[var(--warning)]/20 text-[var(--warning)] font-bold text-[11px]" title="' + escapeHtml(conflictTooltip) + '">!</span>'
+                : "") +
+              (isRowConflict
+                ? '<span class="text-[var(--error)] font-bold" title="Conflicts with active constraints">⚠</span>'
+                : isSelected
+                  ? '<span class="text-[var(--success)] font-bold">✓</span>'
+                  : '<span class="text-[var(--muted-foreground)] opacity-75">›</span>') +
+            "</span>" +
+          "</button>"
+        );
+      }).join("");
+
+      const conflictNoticeHtml = hasConflict
+        ? '<div class="px-3 py-2 xspec-menu-conflict-banner space-y-1 leading-snug">' +
+            decConflicts.map((msg) => '<div>⚠ ' + escapeHtml(msg) + "</div>").join("") +
+          "</div>"
+        : "";
+
+      const clearRowHtml = !isLocked && activeOptId !== null
+        ? '<button type="button" data-clear-decision="' + escapeHtml(decisionId) + '" class="xspec-option-row w-full text-left px-3 py-2 text-[var(--muted-foreground)] hover:text-[var(--foreground)] border-t border-[var(--border)]">Leave undecided</button>'
+        : "";
+
+      const footerActions =
+        '<div class="px-3 py-2 xspec-popover-header border-t border-[var(--border)] border-b-0 flex items-center justify-between gap-2">' +
+          '<button type="button" data-lock="' + escapeHtml(decisionId) + '" ' + (!activeOptId ? "disabled " : "") +
+            'class="px-2.5 py-1 rounded border border-[var(--border)] bg-[var(--card)] font-medium text-[var(--foreground)] disabled:opacity-40 hover:border-[var(--success)]">' +
+            (isLocked ? "Unlock choice" : "Lock choice") +
+          "</button>" +
+          (isLocked
+            ? '<button type="button" data-materialize-one="' + escapeHtml(decisionId) + '" class="px-2.5 py-1 rounded bg-[var(--primary)] text-[var(--primary-foreground)] font-medium">Materialize → .md</button>'
+            : '<span class="text-[var(--muted-foreground)]">Hover option for pros/cons</span>') +
+        "</div>";
+
+      const menu = document.getElementById("decision-menu");
+      menu.innerHTML =
+        '<div class="px-3 py-2 xspec-popover-header flex items-center justify-between">' +
+          '<span class="font-semibold text-[var(--foreground)] truncate">' + escapeHtml(d.label) + "</span>" +
+          (hasConflict
+            ? '<span class="text-[var(--error)] font-mono">Conflict</span>'
+            : isLocked
+              ? '<span class="text-[var(--muted-foreground)] font-mono">Locked</span>'
+              : '<span class="text-[var(--success)] font-mono">Open</span>') +
+        "</div>" +
+        conflictNoticeHtml +
+        '<div id="decision-options-list" class="divide-y divide-[var(--border)]">' +
+          rowsHtml +
+        "</div>" +
+        clearRowHtml +
+        footerActions;
+
+      document.getElementById("menu-backdrop").classList.remove("hidden");
+      menu.classList.remove("hidden");
+      positionElementNear(menu, triggerEl.getBoundingClientRect(), false);
+
+      const listEl = document.getElementById("decision-options-list");
+      listEl.addEventListener("mouseleave", () => {
+        hideHoverCard();
+      });
+      menu.querySelectorAll(".option-row").forEach((row) => {
+        row.addEventListener("mouseenter", () => {
+          const optId = row.getAttribute("data-pick-option");
+          if (optId) showOptionHoverCard(decisionId, optId, row);
+        });
+      });
+    }
+
+    function buildAdrMarkdown(ids, resolved) {
+      const blocks = [];
+      ids.forEach((id) => {
+        const d = state.metadata.decisions[id];
+        const sel = resolved.effective[id];
+        if (!sel) return;
+        const chosen = d.options[sel];
+        const rejected = Object.entries(d.options)
+          .filter(([k]) => k !== sel)
+          .map(([, o]) => "  - **" + o.label + "**: Pros: " + o.pros.join("; ") + " | Cons: " + o.cons.join("; "));
+        const lines = [
+          "### ADR — " + d.label + ": " + chosen.label,
+          "- **Status:** " + (state.materializedSet.has(id) ? "Materialized" : d.status === "locked" ? "Locked" : "Tentative"),
+          ...(d.rationale && d.rationale.trim() ? ["- **Rationale:** " + d.rationale.trim()] : []),
+          "- **Accepted Pros:** " + chosen.pros.join("; "),
+          "- **Accepted Trade-offs:** " + chosen.cons.join("; "),
+          ...(rejected.length > 0 ? ["- **Rejected Alternatives:**", ...rejected] : [])
+        ];
+        blocks.push(lines.join("\\n"));
+      });
+      return blocks.join("\\n\\n");
+    }
+
+    function renderAstPlain(nodes, targetSet, resolved) {
+      const parts = [];
+      nodes.forEach((node) => {
+        if (node.type === "text") {
+          parts.push(node.value);
+          return;
+        }
+        if (node.type === "decision") {
+          if (!targetSet.has(node.id)) {
+            parts.push(node.raw);
+            return;
+          }
+          const d = state.metadata.decisions[node.id];
+          const sel = resolved.effective[node.id];
+          parts.push(sel ? "**" + d.options[sel].label + "**" : "**[OPEN: " + d.label + "]**");
+          return;
+        }
+        if (node.type === "choice") {
+          if (!targetSet.has(node.id)) {
+            parts.push(node.raw);
+            return;
+          }
+          parts.push(resolveChoice(state.metadata.decisions[node.id], resolved.effective[node.id], node.field));
+          return;
+        }
+        if (node.type === "when") {
+          if (!targetSet.has(node.decision)) {
+            parts.push(node.openRaw + renderAstPlain(node.children, targetSet, resolved) + "</When>");
+            return;
+          }
+          if (matchesWhen(node, resolved.effective[node.decision])) {
+            parts.push(renderAstPlain(node.children, targetSet, resolved).replace(/^\\n/, "").replace(/\\n$/, ""));
+          }
+        }
+      });
+      return parts.join("").replace(/\\n{3,}/g, "\\n\\n");
+    }
+
+    function serializeSimpleYaml(obj, indent) {
+      const pad = " ".repeat(indent);
+      const lines = [];
+      Object.entries(obj).forEach(([k, v]) => {
+        if (v === undefined) return;
+        if (v === null) lines.push(pad + k + ": null");
+        else if (typeof v === "boolean" || typeof v === "number") lines.push(pad + k + ": " + String(v));
+        else if (typeof v === "string") lines.push(pad + k + ": " + JSON.stringify(v));
+        else if (Array.isArray(v)) {
+          if (v.length === 0) lines.push(pad + k + ": []");
+          else {
+            lines.push(pad + k + ":");
+            v.forEach((item) => lines.push(pad + "  - " + JSON.stringify(item)));
+          }
+        } else if (typeof v === "object") {
+          const keys = Object.keys(v);
+          if (keys.length === 0) lines.push(pad + k + ": {}");
+          else {
+            lines.push(pad + k + ":");
+            lines.push(...serializeSimpleYaml(v, indent + 2));
+          }
+        }
+      });
+      return lines;
+    }
+
+    function generateCompiledMarkdown(resolved) {
+      const allIds = Object.keys(state.metadata.decisions);
+      let body = renderAstPlain(INITIAL.ast, new Set(allIds), resolved).trim();
+      const adr = buildAdrMarkdown(allIds, resolved);
+      if (adr) {
+        body += "\\n\\n---\\n\\n## Architecture Decision Records\\n\\n" + adr;
+      }
+      return body + "\\n";
+    }
+
+    function generateLiveXspec(resolved) {
+      const matIds = Array.from(state.materializedSet);
+      let body = renderAstPlain(INITIAL.ast, state.materializedSet, resolved).trim();
+      if (matIds.length > 0) {
+        const adr = buildAdrMarkdown(matIds, resolved);
+        if (adr) body += "\\n\\n---\\n\\n## Architecture Decision Records\\n\\n" + adr;
+      }
+      const remaining = {};
+      Object.entries(state.metadata.decisions).forEach(([id, d]) => {
+        if (state.materializedSet.has(id)) return;
+        const cleanOpts = {};
+        Object.entries(d.options).forEach(([oId, o]) => {
+          const imp = {};
+          Object.entries(o.implies || {}).forEach(([t, v]) => { if (!state.materializedSet.has(t)) imp[t] = v; });
+          const dis = {};
+          Object.entries(o.disables || {}).forEach(([t, v]) => { if (!state.materializedSet.has(t)) dis[t] = v; });
+          cleanOpts[oId] = {
+            label: o.label,
+            ...(o.summary ? { summary: o.summary } : {}),
+            pros: o.pros,
+            cons: o.cons,
+            ...(Object.keys(o.tokens || {}).length ? { tokens: o.tokens } : {}),
+            ...(Object.keys(imp).length ? { implies: imp } : {}),
+            ...(Object.keys(dis).length ? { disables: dis } : {})
+          };
+        });
+        remaining[id] = {
+          label: d.label,
+          category: d.category,
+          status: d.status,
+          selected: d.selected !== null ? d.selected : resolved.effective[id],
+          rationale: d.rationale || "",
+          options: cleanOpts
+        };
+      });
+
+      if (Object.keys(remaining).length === 0) {
+        return body + "\\n";
+      }
+      const yaml = serializeSimpleYaml({
+        title: state.metadata.title,
+        version: state.metadata.version,
+        decisions: remaining
+      }, 0).join("\\n");
+      return "---\\n" + yaml + "\\n---\\n\\n" + body + "\\n";
+    }
+
+    function renderAll() {
+      const resolved = resolveState();
+      const allIds = Object.keys(state.metadata.decisions);
+      const lockedCount = allIds.filter((id) => state.metadata.decisions[id].status === "locked" || state.materializedSet.has(id)).length;
+
+      document.getElementById("toggle-reactive").checked = state.highlightReactive;
+      document.getElementById("maturity-badge").textContent = lockedCount + "/" + allIds.length + " locked";
+
+      document.querySelectorAll(".tab-btn").forEach((btn) => {
+        const isCurrent = btn.getAttribute("data-tab") === state.activeTab;
+        btn.className = "tab-btn px-2.5 py-1 rounded font-medium transition " +
+          (isCurrent ? "bg-[var(--primary)] text-[var(--primary-foreground)]" : "text-[var(--muted-foreground)] hover:text-[var(--foreground)]");
+      });
+
+      document.getElementById("pane-interactive").classList.toggle("hidden", state.activeTab !== "interactive");
+      document.getElementById("pane-markdown").classList.toggle("hidden", state.activeTab !== "markdown");
+      document.getElementById("pane-source").classList.toggle("hidden", state.activeTab !== "source");
+
+      if (state.activeTab === "interactive") {
+        const placeholders = [];
+        let html = renderAstInteractive(INITIAL.ast, resolved, placeholders);
+        if (state.materializedSet.size > 0) {
+          const adrPlaceholders = [];
+          const adrMd = "## Architecture Decision Records\\n\\n" + buildAdrMarkdown(Array.from(state.materializedSet), resolved);
+          html += '<hr class="border-[var(--card-border)] my-5" />' + renderMarkdownChunkToHtml(adrMd, adrPlaceholders);
+        }
+        document.getElementById("pane-interactive").innerHTML = html;
+      } else if (state.activeTab === "markdown") {
+        document.getElementById("md-output").textContent = generateCompiledMarkdown(resolved);
+      } else {
+        document.getElementById("xspec-output").textContent = generateLiveXspec(resolved);
+      }
+    }
+
+    document.addEventListener("change", (e) => {
+      if (e.target.id === "toggle-reactive") {
+        state.highlightReactive = e.target.checked;
+        closeDecisionMenu();
+        renderAll();
+      }
+    });
+
+    document.addEventListener("click", (e) => {
+      const triggerBtn = e.target.closest("[data-decision-trigger]");
+      if (triggerBtn) {
+        const id = triggerBtn.getAttribute("data-decision-trigger");
+        if (state.openMenuDecisionId === id) {
+          closeDecisionMenu();
+          renderAll();
+        } else {
+          renderAll();
+          const freshTrigger = document.querySelector('[data-decision-trigger="' + id + '"]') || triggerBtn;
+          openDecisionMenu(id, freshTrigger);
+        }
+        return;
+      }
+
+      const pickBtn = e.target.closest("[data-pick-option]");
+      if (pickBtn) {
+        if (pickBtn.getAttribute("data-disabled-opt") === "true") {
+          return;
+        }
+        const decId = pickBtn.getAttribute("data-pick-decision");
+        const optId = pickBtn.getAttribute("data-pick-option");
+        if (decId && optId) {
+          state.metadata.decisions[decId].selected = optId;
+          closeDecisionMenu();
+          renderAll();
+        }
+        return;
+      }
+
+      const clearBtn = e.target.closest("[data-clear-decision]");
+      if (clearBtn) {
+        const decId = clearBtn.getAttribute("data-clear-decision");
+        if (decId) {
+          state.metadata.decisions[decId].selected = null;
+          closeDecisionMenu();
+          renderAll();
+        }
+        return;
+      }
+
+      const btn = e.target.closest("button");
+      if (btn) {
+        if (btn.id === "btn-reset") {
+          state.metadata = deepClone(INITIAL.metadata);
+          state.materializedSet = new Set();
+          closeDecisionMenu();
+          renderAll();
+          return;
+        }
+        if (btn.id === "btn-copy-md") {
+          navigator.clipboard.writeText(document.getElementById("md-output").textContent || "");
+          btn.textContent = "Copied!";
+          setTimeout(() => { btn.textContent = "Copy .md"; }, 1200);
+          return;
+        }
+        if (btn.id === "btn-copy-xspec") {
+          navigator.clipboard.writeText(document.getElementById("xspec-output").textContent || "");
+          btn.textContent = "Copied!";
+          setTimeout(() => { btn.textContent = "Copy .xspec.mdx"; }, 1200);
+          return;
+        }
+        const tab = btn.getAttribute("data-tab");
+        if (tab) {
+          state.activeTab = tab;
+          closeDecisionMenu();
+          renderAll();
+          return;
+        }
+        const lockId = btn.getAttribute("data-lock");
+        if (lockId) {
+          const d = state.metadata.decisions[lockId];
+          const resolved = resolveState();
+          if (d.status === "open") {
+            const eff = resolved.effective[lockId];
+            if (eff) {
+              d.selected = eff;
+              d.status = "locked";
+            }
+          } else {
+            d.status = "open";
+          }
+          renderAll();
+          const freshTrigger = document.querySelector('[data-decision-trigger="' + lockId + '"]');
+          if (freshTrigger) openDecisionMenu(lockId, freshTrigger);
+          return;
+        }
+        const matOne = btn.getAttribute("data-materialize-one");
+        if (matOne) {
+          state.materializedSet.add(matOne);
+          closeDecisionMenu();
+          renderAll();
+          return;
+        }
+        const unmat = btn.getAttribute("data-unmaterialize");
+        if (unmat) {
+          state.materializedSet.delete(unmat);
+          closeDecisionMenu();
+          renderAll();
+          return;
+        }
+      }
+
+      if (!e.target.closest("#decision-menu")) {
+        if (state.openMenuDecisionId !== null) {
+          closeDecisionMenu();
+          renderAll();
+        }
+      }
+    });
+
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && state.openMenuDecisionId !== null) {
+        closeDecisionMenu();
+        renderAll();
+      }
+    });
+
+    window.addEventListener("scroll", () => {
+      if (state.openMenuDecisionId && state.openTriggerEl) {
+        const menu = document.getElementById("decision-menu");
+        if (!menu.classList.contains("hidden")) {
+          positionElementNear(menu, state.openTriggerEl.getBoundingClientRect(), false);
+        }
+        hideHoverCard();
+      }
+    }, { passive: true });
+
+    renderAll();
+  </script>
+</body>
+</html>`;
+}

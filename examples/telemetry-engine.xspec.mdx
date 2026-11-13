@@ -1,0 +1,241 @@
+---
+title: "Edge Telemetry & Anomaly Engine"
+version: "0.2.0"
+decisions:
+  lang:
+    label: "Programming Language"
+    category: "Runtime"
+    status: "open"
+    selected: "python"
+    rationale: ""
+    options:
+      python:
+        label: "Python 3.12"
+        summary: "Rapid iteration with native async I/O and first-class ML/statistical libraries."
+        pros:
+          - "Fastest iteration velocity and direct access to NumPy/SciPy anomaly detectors"
+          - "Compact codebase with minimal schema and pipeline boilerplate"
+          - "Broad team familiarity for rapid spec-to-prototype validation"
+        cons:
+          - "GIL and interpreter overhead raise p99 tail latency above 8ms under burst load"
+          - "Higher baseline RSS (~85 MB) and container runtime packaging footprint"
+        tokens:
+          toolchain: "uv + ruff + pytest"
+          memory_budget: "120 MB RSS"
+        disables:
+          packaging:
+            - "single_static_binary"
+      cpp:
+        label: "C++20"
+        summary: "Zero-overhead deterministic execution tailored for constrained edge gateways."
+        pros:
+          - "Sub-millisecond p99 ingestion latency and deterministic SIMD windowing"
+          - "Minimal memory footprint (< 15 MB RSS) suitable for constrained ARM64 edge nodes"
+          - "Compiles to a self-contained static binary with zero runtime dependencies"
+        cons:
+          - "Slower feature velocity and higher memory-safety review burden"
+          - "Cross-compilation and CMake/vcpkg dependency management complexity"
+        tokens:
+          toolchain: "CMake + clang-tidy + CTest"
+          memory_budget: "16 MB RSS"
+        implies:
+          state_store: "rocksdb"
+      java:
+        label: "Java 21"
+        summary: "High-throughput virtual-thread concurrency with mature JVM observability."
+        pros:
+          - "Project Loom virtual threads handle 50k+ concurrent sensor streams cleanly"
+          - "Strong static type safety and mature JFR/OpenTelemetry production profiling"
+        cons:
+          - "JVM warmup curve and higher baseline heap footprint (~180 MB)"
+          - "Cannot ship as a tiny dependency-free static binary without GraalVM native trade-offs"
+        tokens:
+          toolchain: "Gradle + ErrorProne + JUnit 5"
+          memory_budget: "220 MB RSS"
+        disables:
+          packaging:
+            - "single_static_binary"
+  protocol:
+    label: "Wire Protocol"
+    category: "Networking"
+    status: "locked"
+    selected: "grpc"
+    rationale: "Strict Protobuf contracts and HTTP/2 multiplexing already validated with gateway firmware."
+    options:
+      grpc:
+        label: "gRPC (Protobuf over HTTP/2)"
+        summary: "Strongly typed binary framing with bidirectional streaming backpressure."
+        pros:
+          - "Compact binary payloads (3-5x smaller than JSON) and generated client stubs"
+          - "Native bidirectional flow control for gateway backpressure"
+        cons:
+          - "Requires Protobuf build step and L7-aware load balancers"
+        tokens:
+          port: "4317/tcp"
+      http_json:
+        label: "HTTP/1.1 + NDJSON"
+        summary: "Zero-tooling human-readable newline-delimited JSON batches."
+        pros:
+          - "Debuggable with curl and universally supported through legacy proxies"
+          - "Zero IDL code generation required"
+        cons:
+          - "Higher CPU serialization cost and weaker schema evolution guarantees"
+        tokens:
+          port: "8080/tcp"
+  state_store:
+    label: "Local Store"
+    category: "Storage"
+    status: "open"
+    selected: "sqlite_wal"
+    rationale: ""
+    options:
+      sqlite_wal:
+        label: "SQLite 3 (WAL)"
+        summary: "Single-file transactional store with SQL window queries."
+        pros:
+          - "Zero configuration single-file durability and rich ad-hoc SQL inspection"
+          - "Rock-solid crash recovery in Write-Ahead Logging mode"
+        cons:
+          - "Single-writer lock contention above ~25k inserts/sec"
+        tokens:
+          retention_driver: "sqlite3-wal"
+      rocksdb:
+        label: "RocksDB LSM"
+        summary: "Write-optimized Log-Structured Merge tree for sustained high-ingest streams."
+        pros:
+          - "Sustains 150k+ writes/sec on flash storage via LSM append batching"
+          - "Built-in TTL compaction automatically expires stale telemetry windows"
+        cons:
+          - "Native C++ library bindings and compaction tuning overhead"
+        tokens:
+          retention_driver: "rocksdb-ttl"
+      duckdb:
+        label: "DuckDB Columnar"
+        summary: "Vectorized in-process OLAP engine optimized for rolling percentile math."
+        pros:
+          - "10x faster vectorized z-score and rolling quantile scans over sensor windows"
+          - "Seamless zero-copy Arrow integration"
+        cons:
+          - "Optimized for micro-batches rather than tiny single-row point inserts"
+        tokens:
+          retention_driver: "duckdb-columnar"
+  packaging:
+    label: "Release Artifact"
+    category: "Operations"
+    status: "open"
+    selected: "distroless_oci"
+    rationale: ""
+    options:
+      distroless_oci:
+        label: "Distroless OCI Container"
+        summary: "Minimal rootless OCI image deployed via k3s or Podman systemd quadlets."
+        pros:
+          - "Uniform rollout, rollback, and cgroup resource isolation across runtimes"
+          - "Stripped shell/package manager minimizes CVE surface"
+        cons:
+          - "Requires OCI runtime daemon or Podman on target gateway"
+      single_static_binary:
+        label: "Single Static Binary (musl)"
+        summary: "Zero-dependency statically linked executable dropped onto bare Linux."
+        pros:
+          - "Atomic single-file SCP/OTA update with zero container daemon overhead"
+          - "Instant cold start (< 10 ms)"
+        cons:
+          - "Only viable with ahead-of-time native languages (incompatible with Python/JVM)"
+---
+
+# Edge Telemetry & Anomaly Engine
+
+## 1. Overview & Runtime
+
+For the core anomaly-engine implementation we use the <Decision id="lang" /> programming language, built and verified via <Choice id="lang" field="toolchain" /> within a steady-state memory budget of <Choice id="lang" field="memory_budget" />.
+
+<When decision="lang" is="python">
+- **Concurrency Model:** Single-process `asyncio` event loop paired with pre-allocated `numpy.ndarray` ring buffers for vectorized rolling z-score evaluation.
+- **Hot-Path Mitigation:** Protobuf decoding uses the C-backed `upb` extension to keep per-batch CPU overhead predictable.
+
+```python
+from dataclasses import dataclass
+import numpy as np
+
+@dataclass(frozen=True)
+class SensorBatch:
+    stream_id: str
+    values: np.ndarray
+
+def detect_outliers(batch: SensorBatch, z_threshold: float) -> np.ndarray:
+    mean = float(np.mean(batch.values))
+    std = float(np.std(batch.values)) or 1e-9
+    return np.abs((batch.values - mean) / std) > z_threshold
+```
+</When>
+
+<When decision="lang" is="cpp">
+- **Concurrency Model:** Thread-per-core reactor using lock-free SPSC ring buffers (`std::atomic<size_t>`) with zero heap allocations on the ingestion hot path.
+- **Downstream Effect:** Choosing C++20 enables zero-dependency static linking and pairs directly with embedded LSM storage.
+
+```cpp
+#include <span>
+#include <vector>
+
+struct AnomalyResult {
+  std::vector<std::size_t> outlier_indices;
+};
+
+AnomalyResult detect_outliers(std::span<const double> samples, double z_threshold) {
+  AnomalyResult out{};
+  return out;
+}
+```
+</When>
+
+<When decision="lang" is="java">
+- **Concurrency Model:** JDK 21 virtual threads (`Executors.newVirtualThreadPerTaskExecutor()`) isolating per-sensor stream backpressure without async callback overhead.
+- **Observability:** Continuous JDK Flight Recorder (JFR) ring buffer dumps exposed on anomalous GC or tail-latency spikes.
+
+```java
+public record SensorBatch(String streamId, double[] values) {}
+
+public final class AnomalyDetector {
+  public boolean[] detectOutliers(SensorBatch batch, double zThreshold) {
+    return new boolean[batch.values().length];
+  }
+}
+```
+</When>
+
+## 2. Ingestion & Local Window Storage
+
+Field sensors push telemetry batches over <Decision id="protocol" /> on port <Choice id="protocol" field="port" />, while each gateway buffers 24-hour sliding windows on disk using <Decision id="state_store" /> (<Choice id="state_store" field="retention_driver" />).
+
+<When decision="protocol" is="grpc">
+- **Wire Contract:** Sensors authenticate via mTLS and stream `TelemetryFrame` messages over persistent HTTP/2 connections; window-update frames throttle senders automatically when disk lag exceeds 5,000 frames.
+</When>
+
+<When decision="protocol" is="http_json">
+- **Wire Contract:** Sensors `POST /v1/frames` with `Content-Type: application/x-ndjson` in batches of up to 500 readings, receiving `429 Too Many Requests` with `Retry-After` when buffer saturation exceeds 80%.
+</When>
+
+<When decision="state_store" is="rocksdb">
+- **Storage Profile:** FIFO/TTL column families (`ttl = 86400s`) expire stale 24-hour sensor windows during background compaction without read-modify-write tombstones.
+</When>
+
+<When decision="state_store" is="sqlite_wal">
+- **Storage Profile:** Runs with `PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;` and batched 50 ms write transactions.
+</When>
+
+<When decision="state_store" is="duckdb">
+- **Storage Profile:** Appends micro-batches every 250 ms via the native `Appender` API and evaluates rolling `QUANTILE_CONT` window queries in-process.
+</When>
+
+## 3. Edge Packaging & Rollout
+
+Production builds are distributed to gateway hosts as a <Decision id="packaging" />.
+
+<When decision="packaging" is="distroless_oci">
+- **Rollout Mechanics:** Multi-arch (`linux/amd64`, `linux/arm64`) signed OCI image managed by systemd quadlets with cgroup memory hard-capped above <Choice id="lang" field="memory_budget" />.
+</When>
+
+<When decision="packaging" is="single_static_binary">
+- **Rollout Mechanics:** Statically linked `musl` executable verified via Ed25519 signature and swapped atomically on target nodes via `renameat2` + systemd socket activation.
+</When>

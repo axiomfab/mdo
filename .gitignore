@@ -1,0 +1,7 @@
+.solony/
+node_modules/
+logs/
+tmp/
+*.log
+.env
+.env.*
