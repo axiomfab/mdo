@@ -13,8 +13,6 @@ const ID_PATTERN = /^[a-z][a-z0-9_]*$/;
  * @property {string[]} pros
  * @property {string[]} cons
  * @property {Record<string, string>} tokens
- * @property {Record<string, string>} implies
- * @property {Record<string, string[]>} disables
  */
 
 /**
@@ -207,48 +205,12 @@ export function validateXspecMetadata(rawMetadata) {
         }
       }
 
-      /** @type {Record<string, string>} */
-      const implies = {};
-      if (rawOption.implies !== undefined) {
-        if (!isPlainObject(rawOption.implies)) {
-          throw new TypeError(
-            `CRITICAL: decisions.${decisionId}.options.${optionId}.implies must be a plain object.`
-          );
-        }
-        for (const [targetId, targetOpt] of Object.entries(rawOption.implies)) {
-          if (typeof targetOpt !== "string" || !targetOpt.trim()) {
-            throw new TypeError(
-              `CRITICAL: decisions.${decisionId}.options.${optionId}.implies.${targetId} must be a non-empty option ID string.`
-            );
-          }
-          implies[targetId] = targetOpt.trim();
-        }
-      }
-
-      /** @type {Record<string, string[]>} */
-      const disables = {};
-      if (rawOption.disables !== undefined) {
-        if (!isPlainObject(rawOption.disables)) {
-          throw new TypeError(
-            `CRITICAL: decisions.${decisionId}.options.${optionId}.disables must be a plain object.`
-          );
-        }
-        for (const [targetId, disabledList] of Object.entries(rawOption.disables)) {
-          disables[targetId] = requireNonEmptyStringList(
-            disabledList,
-            `decisions.${decisionId}.options.${optionId}.disables.${targetId}`
-          );
-        }
-      }
-
       options[optionId] = {
         label: rawOption.label.trim(),
         summary,
         pros,
         cons,
         tokens,
-        implies,
-        disables,
       };
     }
 
@@ -282,51 +244,6 @@ export function validateXspecMetadata(rawMetadata) {
       rationale,
       options,
     };
-  }
-
-  // Cross-decision reference validation for implies / disables
-  for (const [decisionId, decision] of Object.entries(decisions)) {
-    for (const [optionId, option] of Object.entries(decision.options)) {
-      for (const [targetDecisionId, targetOptionId] of Object.entries(option.implies)) {
-        if (targetDecisionId === decisionId) {
-          throw new Error(
-            `CRITICAL: decisions.${decisionId}.options.${optionId}.implies cannot reference itself.`
-          );
-        }
-        const targetDecision = decisions[targetDecisionId];
-        if (!targetDecision) {
-          throw new Error(
-            `CRITICAL: decisions.${decisionId}.options.${optionId}.implies references unknown decision '${targetDecisionId}'.`
-          );
-        }
-        if (!Object.prototype.hasOwnProperty.call(targetDecision.options, targetOptionId)) {
-          throw new Error(
-            `CRITICAL: decisions.${decisionId}.options.${optionId}.implies['${targetDecisionId}'] references unknown option '${targetOptionId}'.`
-          );
-        }
-      }
-
-      for (const [targetDecisionId, targetOptionIds] of Object.entries(option.disables)) {
-        if (targetDecisionId === decisionId) {
-          throw new Error(
-            `CRITICAL: decisions.${decisionId}.options.${optionId}.disables cannot reference itself.`
-          );
-        }
-        const targetDecision = decisions[targetDecisionId];
-        if (!targetDecision) {
-          throw new Error(
-            `CRITICAL: decisions.${decisionId}.options.${optionId}.disables references unknown decision '${targetDecisionId}'.`
-          );
-        }
-        for (const disabledOptId of targetOptionIds) {
-          if (!Object.prototype.hasOwnProperty.call(targetDecision.options, disabledOptId)) {
-            throw new Error(
-              `CRITICAL: decisions.${decisionId}.options.${optionId}.disables['${targetDecisionId}'] references unknown option '${disabledOptId}'.`
-            );
-          }
-        }
-      }
-    }
   }
 
   /** @type {string[]} */

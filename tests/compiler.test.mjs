@@ -207,10 +207,14 @@ test("renderInteractiveHtml — happy path generates self-contained HTML artifac
   assert.match(html, /Compiler Test Spec/);
   assert.match(html, /data-decision-trigger/);
   assert.match(html, /xspec-pill-open/);
+  assert.match(html, /xspec-pill-locked[\s\S]*border:\s*1\.5px solid/);
+  assert.doesNotMatch(html, /🔒/);
+  assert.match(html, /aria-label="Locked"/);
   assert.match(html, /xspec-pill-conflict/);
   assert.match(html, /xspec-option-conflict/);
   assert.match(html, /resolveXspecSatState/);
   assert.match(html, /evaluateOptionCandidate/);
+  assert.match(html, /canLockDecision/);
   assert.doesNotMatch(html, /id="conflict-banner"/);
   assert.match(html, /id="menu-backdrop"/);
   assert.match(html, /id="decision-menu"/);

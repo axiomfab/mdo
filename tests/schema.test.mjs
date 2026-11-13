@@ -17,17 +17,11 @@ function makeValidMetadata() {
             label: "Python",
             pros: ["Fast dev"],
             cons: ["Slower runtime"],
-            disables: {
-              packaging: ["static_bin"],
-            },
           },
           cpp: {
             label: "C++20",
             pros: ["Low latency"],
             cons: ["Manual memory complexity"],
-            implies: {
-              store: "rocksdb",
-            },
           },
         },
       },
@@ -66,14 +60,21 @@ function makeValidMetadata() {
         },
       },
     },
+    constraints: [
+      "lang == cpp => store == rocksdb",
+      "lang == python => packaging != static_bin",
+    ],
   };
 }
 
-test("validateXspecMetadata — happy path validates complete schema with implies and disables", () => {
+test("validateXspecMetadata — happy path validates complete schema with constraints", () => {
   const validated = validateXspecMetadata(makeValidMetadata());
   assert.equal(validated.title, "Service Spec");
   assert.equal(Object.keys(validated.decisions).length, 3);
-  assert.equal(validated.decisions.lang.options.cpp.implies.store, "rocksdb");
+  assert.deepEqual(validated.constraints, [
+    "lang == cpp => store == rocksdb",
+    "lang == python => packaging != static_bin",
+  ]);
 });
 
 test("validateXspecMetadata — failure path 1: rejects locked decision with null selected or < 2 options", () => {
@@ -91,11 +92,11 @@ test("validateXspecMetadata — failure path 1: rejects locked decision with nul
   });
 });
 
-test("validateXspecMetadata — failure path 2: rejects dangling cross-decision implies or missing pros/cons", () => {
-  const badImplies = makeValidMetadata();
-  badImplies.decisions.lang.options.cpp.implies = { unknown_decision: "foo" };
-  assert.throws(() => validateXspecMetadata(badImplies), {
-    message: /implies references unknown decision 'unknown_decision'/,
+test("validateXspecMetadata — failure path 2: rejects invalid constraint references or missing pros/cons", () => {
+  const badConstraint = makeValidMetadata();
+  badConstraint.constraints = ["unknown_decision == foo"];
+  assert.throws(() => validateXspecMetadata(badConstraint), {
+    message: /unknown decision 'unknown_decision'/,
   });
 
   const emptyPros = makeValidMetadata();

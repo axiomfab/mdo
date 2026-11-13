@@ -103,9 +103,12 @@ export function renderInteractiveHtml(rawSource, options = {}) {
       color: color-mix(in srgb, var(--warning) 70%, var(--foreground));
     }
     .xspec-pill-locked {
-      background: color-mix(in srgb, var(--foreground) 7%, var(--card));
-      border: 1px solid color-mix(in srgb, var(--foreground) 22%, var(--border));
+      background: color-mix(in srgb, var(--foreground) 10%, var(--card));
+      border: 1.5px solid color-mix(in srgb, var(--foreground) 38%, var(--border));
       color: var(--foreground);
+    }
+    .xspec-pill-locked:hover {
+      background: color-mix(in srgb, var(--foreground) 15%, var(--card));
     }
     .xspec-pill-conflict {
       background: color-mix(in srgb, var(--error) 22%, var(--card));
@@ -269,6 +272,8 @@ ${SAT_SOLVER_SOURCE}
       return opt.tokens[field];
     }
 
+    const LOCK_SVG_HTML = '<svg class="w-3 h-3 text-[var(--foreground)] opacity-75 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-label="Locked"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>';
+
     function buildInlineDecisionTrigger(id, resolved) {
       const d = state.metadata.decisions[id];
       const activeOptId = resolved.effective[id];
@@ -305,9 +310,7 @@ ${SAT_SOLVER_SOURCE}
       const conflictIcon = hasConflict
         ? '<span class="text-[var(--error)] leading-none" title="' + escapeHtml(decConflicts.join(" ")) + '">⚠</span>'
         : "";
-      const statusIcon = isLocked
-        ? '<span class="text-[var(--muted-foreground)]" title="Locked decision">🔒</span>'
-        : "";
+      const lockIcon = !hasConflict && isLocked ? LOCK_SVG_HTML : "";
       const impliedDot = !hasConflict && isImplied
         ? '<span class="w-1.5 h-1.5 rounded-full bg-[var(--accent)]" title="Implied by upstream decision"></span>'
         : "";
@@ -315,9 +318,10 @@ ${SAT_SOLVER_SOURCE}
       return (
         '<button type="button" data-decision-trigger="' + escapeHtml(id) + '" aria-haspopup="listbox" aria-expanded="' + (isOpenMenu ? "true" : "false") + '" ' +
           (hasConflict ? 'title="' + escapeHtml(decConflicts.join(" ")) + '" ' : "") +
+          (isLocked && !hasConflict ? 'title="Locked decision" ' : "") +
           'class="inline-flex items-center gap-1.5 px-2.5 py-0.5 mx-0.5 rounded-md text-xs align-baseline cursor-pointer transition ' + pillStyle + '">' +
           conflictIcon +
-          statusIcon +
+          lockIcon +
           impliedDot +
           '<span>' + escapeHtml(labelText) + '</span>' +
           '<span class="opacity-80 text-xs leading-none">▾</span>' +
@@ -565,15 +569,8 @@ ${SAT_SOLVER_SOURCE}
       const resolved = resolveState();
       const candidateCheck = evaluateOptionCandidate(state.metadata, resolved.effective, decisionId, optId);
 
-      const effects = [];
-      Object.entries(opt.implies || {}).forEach(([tId, tOpt]) => {
-        const tD = state.metadata.decisions[tId];
-        if (tD) effects.push("Implies " + tD.label + " → " + tD.options[tOpt].label);
-      });
-      Object.entries(opt.disables || {}).forEach(([tId, tOpts]) => {
-        const tD = state.metadata.decisions[tId];
-        if (tD) effects.push("Disables " + tOpts.map((o) => tD.options[o].label).join(", "));
-      });
+      const atomRe = new RegExp("\\b" + decisionId + "\\s*[!=]=\\s*" + optId + "\\b");
+      const effects = (state.metadata.constraints || []).filter((expr) => atomRe.test(expr));
 
       const conflictReasons = candidateCheck.reasons || [];
 
@@ -604,7 +601,7 @@ ${SAT_SOLVER_SOURCE}
         "</div>" +
         (effects.length > 0
           ? '<div class="pt-1.5 border-t border-[var(--card-border)] text-[var(--muted-foreground)]">' +
-              '<span class="font-medium text-[var(--foreground)]">Implications:</span> ' + escapeHtml(effects.join(" · ")) +
+              '<span class="font-medium text-[var(--foreground)]">Constraints:</span> ' + escapeHtml(effects.join(" · ")) +
             "</div>"
           : "");
 
@@ -651,23 +648,26 @@ ${SAT_SOLVER_SOURCE}
           : isSelected
             ? "xspec-option-selected font-semibold text-[var(--foreground)] "
             : "text-[var(--foreground)] ";
+        const leftSymbol = isRowConflict
+          ? '<span class="text-[var(--error)] font-bold" title="Conflicts with active constraints">⚠</span>'
+          : isSelected
+            ? (isLocked ? LOCK_SVG_HTML : '<span class="text-[var(--success)] font-bold">✓</span>')
+            : wouldConflict
+              ? '<span class="inline-flex items-center justify-center w-4 h-4 rounded-full bg-[var(--warning)]/20 text-[var(--warning)] font-bold text-[11px]" title="' + escapeHtml(conflictTooltip) + '">!</span>'
+              : "";
         return (
           '<button type="button" data-pick-decision="' + escapeHtml(decisionId) + '" data-pick-option="' + escapeHtml(optId) + '" ' +
             (isDisabledClick ? 'data-disabled-opt="true" ' : "") +
             (conflictTooltip ? 'title="' + escapeHtml(conflictTooltip) + '" ' : "") +
             'class="option-row xspec-option-row w-full text-left px-3 py-2.5 flex items-center justify-between gap-2 transition ' +
             rowBgClass + '">' +
-            '<span class="truncate">' + escapeHtml(opt.label) + "</span>" +
+            '<span class="flex items-center gap-2 min-w-0">' +
+              '<span class="inline-flex items-center justify-center w-4 shrink-0">' + leftSymbol + "</span>" +
+              '<span class="truncate">' + escapeHtml(opt.label) + "</span>" +
+            "</span>" +
             '<span class="flex items-center gap-1.5 shrink-0">' +
               (isExpectedByImplication && !isSelected ? '<span class="px-1.5 py-0.5 rounded bg-[var(--background)] border border-[var(--border)] text-[10px] text-[var(--accent)]">Implied</span>' : "") +
-              (wouldConflict && !isSelected
-                ? '<span class="inline-flex items-center justify-center w-4 h-4 rounded-full bg-[var(--warning)]/20 text-[var(--warning)] font-bold text-[11px]" title="' + escapeHtml(conflictTooltip) + '">!</span>'
-                : "") +
-              (isRowConflict
-                ? '<span class="text-[var(--error)] font-bold" title="Conflicts with active constraints">⚠</span>'
-                : isSelected
-                  ? '<span class="text-[var(--success)] font-bold">✓</span>'
-                  : '<span class="text-[var(--muted-foreground)] opacity-75">›</span>') +
+              '<span class="text-[var(--muted-foreground)] opacity-75">›</span>' +
             "</span>" +
           "</button>"
         );
@@ -683,10 +683,18 @@ ${SAT_SOLVER_SOURCE}
         ? '<button type="button" data-clear-decision="' + escapeHtml(decisionId) + '" class="xspec-option-row w-full text-left px-3 py-2 text-[var(--muted-foreground)] hover:text-[var(--foreground)] border-t border-[var(--border)]">Leave undecided</button>'
         : "";
 
+      const lockCheck = isLocked
+        ? { canLock: true, reason: null }
+        : activeOptId
+          ? canLockDecision(state.metadata, decisionId, activeOptId)
+          : { canLock: false, reason: "Select an option before locking." };
+      const lockDisabled = !isLocked && !lockCheck.canLock;
+
       const footerActions =
         '<div class="px-3 py-2 xspec-popover-header border-t border-[var(--border)] border-b-0 flex items-center justify-between gap-2">' +
-          '<button type="button" data-lock="' + escapeHtml(decisionId) + '" ' + (!activeOptId ? "disabled " : "") +
-            'class="px-2.5 py-1 rounded border border-[var(--border)] bg-[var(--card)] font-medium text-[var(--foreground)] disabled:opacity-40 hover:border-[var(--success)]">' +
+          '<button type="button" data-lock="' + escapeHtml(decisionId) + '" ' +
+            (lockDisabled ? 'disabled title="' + escapeHtml(lockCheck.reason || "Cannot lock") + '" ' : "") +
+            'class="px-2.5 py-1 rounded border border-[var(--border)] bg-[var(--card)] font-medium text-[var(--foreground)] disabled:opacity-40 disabled:cursor-not-allowed hover:border-[var(--success)]">' +
             (isLocked ? "Unlock choice" : "Lock choice") +
           "</button>" +
           (isLocked
@@ -836,18 +844,12 @@ ${SAT_SOLVER_SOURCE}
         if (state.materializedSet.has(id)) return;
         const cleanOpts = {};
         Object.entries(d.options).forEach(([oId, o]) => {
-          const imp = {};
-          Object.entries(o.implies || {}).forEach(([t, v]) => { if (!state.materializedSet.has(t)) imp[t] = v; });
-          const dis = {};
-          Object.entries(o.disables || {}).forEach(([t, v]) => { if (!state.materializedSet.has(t)) dis[t] = v; });
           cleanOpts[oId] = {
             label: o.label,
             ...(o.summary ? { summary: o.summary } : {}),
             pros: o.pros,
             cons: o.cons,
-            ...(Object.keys(o.tokens || {}).length ? { tokens: o.tokens } : {}),
-            ...(Object.keys(imp).length ? { implies: imp } : {}),
-            ...(Object.keys(dis).length ? { disables: dis } : {})
+            ...(Object.keys(o.tokens || {}).length ? { tokens: o.tokens } : {})
           };
         });
         remaining[id] = {
@@ -988,7 +990,7 @@ ${SAT_SOLVER_SOURCE}
           const resolved = resolveState();
           if (d.status === "open") {
             const eff = resolved.effective[lockId];
-            if (eff) {
+            if (eff && canLockDecision(state.metadata, lockId, eff).canLock) {
               d.selected = eff;
               d.status = "locked";
             }

@@ -6,7 +6,8 @@ import {
   compileXspecClauses,
   solveSatAssignment,
   resolveXspecSatState,
-  evaluateOptionCandidate
+  evaluateOptionCandidate,
+  canLockDecision
 } from "../src/sat-solver.mjs";
 
 function makeBaseMetadata() {
@@ -24,16 +25,12 @@ function makeBaseMetadata() {
             label: "C++20",
             pros: ["Fast"],
             cons: ["Slow build"],
-            implies: { state_store: "rocksdb" },
-            disables: { state_store: ["sqlite", "duckdb"] }
           },
           python: {
             label: "Python 3.12",
             pros: ["Fast iteration"],
             cons: ["GIL"],
-            implies: {},
-            disables: {}
-          }
+          },
         }
       },
       state_store: {
@@ -45,23 +42,17 @@ function makeBaseMetadata() {
             label: "RocksDB LSM",
             pros: ["High write throughput"],
             cons: ["Tuning"],
-            implies: {},
-            disables: {}
           },
           sqlite: {
             label: "SQLite 3",
             pros: ["Simple"],
             cons: ["Single writer"],
-            implies: {},
-            disables: {}
           },
           duckdb: {
             label: "DuckDB",
             pros: ["OLAP"],
             cons: ["RAM"],
-            implies: {},
-            disables: {}
-          }
+          },
         }
       },
       packaging: {
@@ -73,19 +64,18 @@ function makeBaseMetadata() {
             label: "OCI Container",
             pros: ["Portable"],
             cons: ["Daemon"],
-            implies: {},
-            disables: {}
           },
           deb: {
             label: "Debian Package",
             pros: ["Native"],
             cons: ["Ubuntu only"],
-            implies: {},
-            disables: {}
-          }
+          },
         }
       }
-    }
+    },
+    constraints: [
+      "lang == cpp => state_store == rocksdb"
+    ]
   };
 }
 
@@ -184,8 +174,6 @@ test("resolveXspecSatState highlights both open conflicting sides symmetrically 
 
 test("resolveXspecSatState detects 3-way boolean deadlocks and fails fast on bad overrides", () => {
   const meta = makeBaseMetadata();
-  meta.decisions.lang.options.cpp.implies = {};
-  meta.decisions.lang.options.cpp.disables = {};
   meta.decisions.lang.selected = "cpp";
   meta.decisions.state_store.selected = "sqlite";
   meta.decisions.packaging.selected = "deb";
@@ -220,4 +208,30 @@ test("evaluateOptionCandidate warns on conflicting options and validates inputs"
   const badMeta = makeBaseMetadata();
   badMeta.constraints = ["lang == unknown_opt"];
   assert.throws(() => evaluateOptionCandidate(badMeta, current, "lang", "cpp"), /unknown option 'unknown_opt'/);
+});
+
+test("canLockDecision blocks locking when locked choices + candidate have no valid SAT solution", () => {
+  const meta = makeBaseMetadata();
+  meta.decisions.lang.status = "locked";
+  meta.decisions.lang.selected = "cpp";
+  meta.decisions.state_store.selected = "sqlite";
+
+  // Cannot lock sqlite while lang is locked to cpp (UNSAT)
+  const blocked = canLockDecision(meta, "state_store", "sqlite");
+  assert.equal(blocked.canLock, false);
+  assert.match(blocked.reason, /Cannot lock/);
+
+  // Can lock rocksdb while lang is locked to cpp (SAT)
+  const allowed = canLockDecision(meta, "state_store", "rocksdb");
+  assert.equal(allowed.canLock, true);
+  assert.equal(allowed.reason, null);
+
+  // If lang is open (not locked), locking sqlite IS allowed because lang can change to python
+  meta.decisions.lang.status = "open";
+  const openOther = canLockDecision(meta, "state_store", "sqlite");
+  assert.equal(openOther.canLock, true);
+
+  // Failure paths: unknown decision or unknown option
+  assert.throws(() => canLockDecision(meta, "unknown_dec", "sqlite"), /Unknown decision/);
+  assert.throws(() => canLockDecision(meta, "state_store", "unknown_opt"), /Unknown option/);
 });

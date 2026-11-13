@@ -22,9 +22,6 @@ decisions:
         tokens:
           toolchain: "uv + ruff + pytest"
           memory_budget: "120 MB RSS"
-        disables:
-          packaging:
-            - "single_static_binary"
       cpp:
         label: "C++20"
         summary: "Zero-overhead deterministic execution tailored for constrained edge gateways."
@@ -38,8 +35,6 @@ decisions:
         tokens:
           toolchain: "CMake + clang-tidy + CTest"
           memory_budget: "16 MB RSS"
-        implies:
-          state_store: "rocksdb"
       java:
         label: "Java 21"
         summary: "High-throughput virtual-thread concurrency with mature JVM observability."
@@ -52,9 +47,6 @@ decisions:
         tokens:
           toolchain: "Gradle + ErrorProne + JUnit 5"
           memory_budget: "220 MB RSS"
-        disables:
-          packaging:
-            - "single_static_binary"
   protocol:
     label: "Wire Protocol"
     category: "Networking"
@@ -142,6 +134,9 @@ decisions:
           - "Instant cold start (< 10 ms)"
         cons:
           - "Only viable with ahead-of-time native languages (incompatible with Python/JVM)"
+constraints:
+  - "lang == cpp => state_store == rocksdb"
+  - "(lang == python || lang == java) => packaging != single_static_binary"
 ---
 
 # Edge Telemetry & Anomaly Engine

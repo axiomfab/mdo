@@ -671,21 +671,6 @@ export function materializeDecisions(rawSource, options = {}) {
     /** @type {Record<string, unknown>} */
     const cleanedOptions = {};
     for (const [optId, opt] of Object.entries(decision.options)) {
-      /** @type {Record<string, string>} */
-      const nextImplies = {};
-      for (const [targetId, targetOpt] of Object.entries(opt.implies)) {
-        if (!targetSet.has(targetId)) {
-          nextImplies[targetId] = targetOpt;
-        }
-      }
-      /** @type {Record<string, string[]>} */
-      const nextDisables = {};
-      for (const [targetId, disabledOpts] of Object.entries(opt.disables)) {
-        if (!targetSet.has(targetId)) {
-          nextDisables[targetId] = disabledOpts;
-        }
-      }
-
       /** @type {Record<string, unknown>} */
       const serializedOpt = {
         label: opt.label,
@@ -693,8 +678,6 @@ export function materializeDecisions(rawSource, options = {}) {
         pros: opt.pros,
         cons: opt.cons,
         ...(Object.keys(opt.tokens).length > 0 ? { tokens: opt.tokens } : {}),
-        ...(Object.keys(nextImplies).length > 0 ? { implies: nextImplies } : {}),
-        ...(Object.keys(nextDisables).length > 0 ? { disables: nextDisables } : {}),
       };
       cleanedOptions[optId] = serializedOpt;
     }
@@ -723,11 +706,16 @@ export function materializeDecisions(rawSource, options = {}) {
     };
   }
 
+  const remainingConstraints = (metadata.constraints || []).filter(
+    (expr) => !targetIds.some((id) => new RegExp(`\\b${id}\\s*[!=]=`).test(expr))
+  );
+
   const nextDoc = serializeXspecDocument(
     {
       title: metadata.title,
       version: metadata.version,
       decisions: remainingDecisions,
+      ...(remainingConstraints.length > 0 ? { constraints: remainingConstraints } : {}),
     },
     `${updatedBody}\n`
   );

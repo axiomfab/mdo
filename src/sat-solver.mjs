@@ -357,9 +357,9 @@ function astToCnfClauses(ast) {
 }
 
 /**
- * Compiles all `implies`, `disables`, and top-level `constraints` into tagged CNF clauses.
+ * Compiles top-level `constraints` and per-decision domain axioms into tagged CNF clauses.
  * @param {{ decisions: Record<string, any>, constraints?: string[] }} metadata
- * @returns {{ domainClauses: Array<Array<{ decisionId: string, optionId: string, negated: boolean }>>, constraintRules: Array<{ id: string, kind: "implies" | "disables" | "constraint", message: string, literals: Array<{ decisionId: string, optionId: string, negated: boolean }> }> }}
+ * @returns {{ domainClauses: Array<Array<{ decisionId: string, optionId: string, negated: boolean }>>, constraintRules: Array<{ id: string, kind: "constraint", message: string, literals: Array<{ decisionId: string, optionId: string, negated: boolean }> }> }}
  */
 export function compileXspecClauses(metadata) {
   if (!satIsPlainObject(metadata) || !satIsPlainObject(metadata.decisions)) {
@@ -369,7 +369,7 @@ export function compileXspecClauses(metadata) {
   const decisions = metadata.decisions;
   /** @type {Array<Array<{ decisionId: string, optionId: string, negated: boolean }>>} */
   const domainClauses = [];
-  /** @type {Array<{ id: string, kind: "implies" | "disables" | "constraint", message: string, literals: Array<{ decisionId: string, optionId: string, negated: boolean }> }>} */
+  /** @type {Array<{ id: string, kind: "constraint", message: string, literals: Array<{ decisionId: string, optionId: string, negated: boolean }> }>} */
   const constraintRules = [];
 
   for (const [decisionId, decision] of Object.entries(decisions)) {
@@ -385,38 +385,6 @@ export function compileXspecClauses(metadata) {
           { decisionId, optionId: optIds[i], negated: true },
           { decisionId, optionId: optIds[j], negated: true },
         ]);
-      }
-    }
-
-    for (const [optionId, option] of Object.entries(decision.options)) {
-      for (const [targetId, targetOptId] of Object.entries(option.implies || {})) {
-        const targetDecision = decisions[targetId];
-        if (!targetDecision) continue;
-        constraintRules.push({
-          id: `implies:${decisionId}:${optionId}->${targetId}:${targetOptId}`,
-          kind: "implies",
-          message: `${decision.label} = ${option.label} requires ${targetDecision.label} = ${targetDecision.options[targetOptId].label}`,
-          literals: [
-            { decisionId, optionId, negated: true },
-            { decisionId: targetId, optionId: targetOptId, negated: false },
-          ],
-        });
-      }
-
-      for (const [targetId, disabledList] of Object.entries(option.disables || {})) {
-        const targetDecision = decisions[targetId];
-        if (!targetDecision) continue;
-        for (const disabledOptId of disabledList) {
-          constraintRules.push({
-            id: `disables:${decisionId}:${optionId}-x-${targetId}:${disabledOptId}`,
-            kind: "disables",
-            message: `${decision.label} = ${option.label} is incompatible with ${targetDecision.label} = ${targetDecision.options[disabledOptId].label}`,
-            literals: [
-              { decisionId, optionId, negated: true },
-              { decisionId: targetId, optionId: disabledOptId, negated: true },
-            ],
-          });
-        }
       }
     }
   }
@@ -607,33 +575,6 @@ export function resolveXspecSatState(metadata, overrides = {}) {
     decisionConflicts[id] = [];
   }
 
-  for (const srcId of decisionIds) {
-    const sel = effectiveSelections[srcId];
-    if (!sel) continue;
-    const opt = decisions[srcId].options[sel];
-    for (const [targetId, targetOpt] of Object.entries(opt.implies || {})) {
-      if (impliedBy[targetId]) {
-        impliedBy[targetId].push({
-          sourceDecisionId: srcId,
-          sourceOptionId: sel,
-          targetOptionId: targetOpt,
-        });
-      }
-    }
-    for (const [targetId, disabledList] of Object.entries(opt.disables || {})) {
-      if (!disabledOptions[targetId]) continue;
-      for (const disOpt of disabledList) {
-        if (!disabledOptions[targetId][disOpt]) {
-          disabledOptions[targetId][disOpt] = [];
-        }
-        disabledOptions[targetId][disOpt].push({
-          sourceDecisionId: srcId,
-          sourceOptionId: sel,
-        });
-      }
-    }
-  }
-
   /** @type {string[]} */
   const conflicts = [];
   /** @type {Record<string, Set<string>>} */
@@ -728,4 +669,48 @@ export function evaluateOptionCandidate(metadata, currentSelections, decisionId,
     wouldConflict: reasons.length > 0,
     reasons,
   };
+}
+
+/**
+ * Checks whether `decisionId` can be locked to `candidateOptionId` without making
+ * the constraint system unsatisfiable together with all already-locked decisions.
+ * @param {{ decisions: Record<string, any>, constraints?: string[] }} metadata
+ * @param {string} decisionId
+ * @param {string} candidateOptionId
+ * @returns {{ canLock: boolean, reason: string | null }}
+ */
+export function canLockDecision(metadata, decisionId, candidateOptionId) {
+  const { domainClauses, constraintRules } = compileXspecClauses(metadata);
+  const decisionSpec = metadata.decisions[decisionId];
+  if (!decisionSpec) {
+    throw new Error(`CRITICAL: Unknown decision '${decisionId}' in canLockDecision.`);
+  }
+  if (typeof candidateOptionId !== "string" || !Object.prototype.hasOwnProperty.call(decisionSpec.options, candidateOptionId)) {
+    throw new Error(
+      `CRITICAL: Unknown option '${String(candidateOptionId)}' for decision '${decisionId}' in canLockDecision.`
+    );
+  }
+
+  const allClauses = [
+    ...domainClauses,
+    ...constraintRules.map((r) => r.literals),
+  ];
+
+  /** @type {Record<string, string>} */
+  const lockedFixed = {};
+  for (const [id, d] of Object.entries(metadata.decisions)) {
+    if (d.status === "locked" && typeof d.selected === "string") {
+      lockedFixed[id] = d.selected;
+    }
+  }
+  lockedFixed[decisionId] = candidateOptionId;
+
+  const sat = solveSatAssignment(metadata.decisions, allClauses, lockedFixed);
+  if (!sat.satisfiable) {
+    return {
+      canLock: false,
+      reason: "Cannot lock: no valid assignment satisfies all constraints with existing locked choices.",
+    };
+  }
+  return { canLock: true, reason: null };
 }
