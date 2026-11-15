@@ -1,7 +1,7 @@
 // @ts-check
 /**
  * Browser/webview bundle entry point (`browser-runtime-entry.mjs`) compiled by `esbuild`
- * into the standalone `XspecRuntime` global for `src/html-renderer.mjs`, VSIX, and sidecar.
+ * into the standalone `XspecRuntime` global for `src/html-renderer.mjs` and the VS Code VSIX.
  */
 
 export {

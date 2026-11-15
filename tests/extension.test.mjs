@@ -3,10 +3,417 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import vm from "node:vm";
+import { createRequire } from "node:module";
 import { pathToFileURL } from "node:url";
-import { buildVsixPackage, syncExtensionSources } from "../scripts/build-extension.mjs";
+import {
+  buildVsixPackage,
+  syncExtensionSources,
+  installVsixToIdes,
+} from "../scripts/build-extension.mjs";
+import { parseXspecAst } from "../src/compiler.mjs";
+import { renderInteractiveHtml } from "../src/html-renderer.mjs";
 
-test("extension manifest defines xspec.mdoEditor and mdo language for *.mdo and *.opt.md", () => {
+const require = createRequire(import.meta.url);
+const {
+  activate,
+  renderErrorHtml,
+  XspecCustomEditorProvider,
+} = require("../extension/extension.js");
+
+const EDITOR_SAMPLE_MDO = `---
+title: "Extension Custom Editor Spec"
+version: "0.1.0"
+# Top YAML comment preserved across edits and undo
+decisions:
+  lang:
+    label: "Programming Language"
+    category: "Core"
+    status: "open"
+    selected: "cpp"
+    options:
+      python:
+        label: "Python 3.12"
+        pros: ["Fast iteration"]
+        cons: ["Interpreter overhead"]
+      cpp:
+        label: "C++20"
+        pros: ["Deterministic latency"]
+        cons: ["Build complexity"]
+---
+
+# Architecture
+
+Using <Decision id="lang" /> in core pipeline.
+`;
+
+/**
+ * Creates an in-memory VS Code Extension Host harness with real line/offset mapping,
+ * undo/redo stack, live disk snapshot, and `FileSystemWatcher` notifications.
+ * @param {string} filePath
+ * @param {string} initialContent
+ */
+function createMockVscodeHarness(filePath, initialContent) {
+  let docText = initialContent;
+  let diskText = initialContent;
+  let isDirty = false;
+  let saveCalls = 0;
+  let openWithCalls = [];
+  /** @type {string[]} */
+  const undoStack = [];
+  /** @type {string[]} */
+  const redoStack = [];
+
+  /** @type {Array<(e: unknown) => void>} */
+  const docChangeListeners = [];
+  /** @type {Array<(uri: unknown) => void>} */
+  const diskChangeListeners = [];
+  /** @type {Array<(msg: unknown) => Promise<void> | void>} */
+  const webviewMsgListeners = [];
+  /** @type {Array<() => void>} */
+  const disposeListeners = [];
+  /** @type {Array<unknown>} */
+  const postedToWebview = [];
+
+  const uri = {
+    scheme: "file",
+    fsPath: filePath,
+    toString: () => `file://${filePath.replace(/\\/g, "/")}`,
+  };
+
+  function positionAt(offset) {
+    const clamped = Math.max(0, Math.min(offset, docText.length));
+    const slice = docText.slice(0, clamped);
+    const lines = slice.split("\n");
+    return { line: lines.length - 1, character: lines[lines.length - 1].length };
+  }
+
+  function offsetAt(pos) {
+    const lines = docText.split("\n");
+    let offset = 0;
+    for (let i = 0; i < pos.line && i < lines.length; i += 1) {
+      offset += lines[i].length + 1;
+    }
+    return offset + pos.character;
+  }
+
+  const document = {
+    uri,
+    isUntitled: false,
+    get isDirty() {
+      return isDirty;
+    },
+    getText: () => docText,
+    positionAt,
+    async save() {
+      saveCalls += 1;
+      diskText = docText;
+      isDirty = false;
+      return true;
+    },
+  };
+
+  class MockRange {
+    constructor(start, end) {
+      this.start = start;
+      this.end = end;
+    }
+  }
+
+  class MockWorkspaceEdit {
+    constructor() {
+      /** @type {Array<{ range: MockRange, newText: string }>} */
+      this.replacements = [];
+    }
+    replace(_uri, range, newText) {
+      this.replacements.push({ range, newText });
+    }
+  }
+
+  class MockRelativePattern {
+    constructor(base, pattern) {
+      this.base = base;
+      this.pattern = pattern;
+    }
+  }
+
+  /** @type {Array<unknown>} */
+  const appliedEditsHistory = [];
+
+  const vscodeApi = {
+    Range: MockRange,
+    WorkspaceEdit: MockWorkspaceEdit,
+    RelativePattern: MockRelativePattern,
+    TextDocumentChangeReason: { Undo: 1, Redo: 2 },
+    workspace: {
+      async applyEdit(edit) {
+        appliedEditsHistory.push(edit.replacements);
+        undoStack.push(docText);
+        redoStack.length = 0;
+        const sorted = edit.replacements
+          .map((r) => ({
+            start: offsetAt(r.range.start),
+            end: offsetAt(r.range.end),
+            newText: r.newText,
+          }))
+          .sort((a, b) => b.start - a.start || b.end - a.end);
+        let next = docText;
+        for (const item of sorted) {
+          next = next.slice(0, item.start) + item.newText + next.slice(item.end);
+        }
+        docText = next;
+        isDirty = true;
+        for (const fn of docChangeListeners) {
+          fn({ document, reason: undefined, contentChanges: [{ text: "edit" }] });
+        }
+        return true;
+      },
+      onDidChangeTextDocument(fn) {
+        docChangeListeners.push(fn);
+        return { dispose() {} };
+      },
+      createFileSystemWatcher() {
+        return {
+          onDidChange(fn) {
+            diskChangeListeners.push(fn);
+            return { dispose() {} };
+          },
+          onDidCreate() {
+            return { dispose() {} };
+          },
+          dispose() {},
+        };
+      },
+    },
+    commands: {
+      async executeCommand(cmd, ...args) {
+        if (cmd === "vscode.openWith") {
+          openWithCalls.push(args);
+          return;
+        }
+        if (cmd === "undo") {
+          if (undoStack.length === 0) return false;
+          redoStack.push(docText);
+          docText = /** @type {string} */ (undoStack.pop());
+          isDirty = true;
+          for (const fn of docChangeListeners) {
+            fn({ document, reason: 1, contentChanges: [{ text: "undo" }] });
+          }
+          return true;
+        }
+        if (cmd === "redo") {
+          if (redoStack.length === 0) return false;
+          undoStack.push(docText);
+          docText = /** @type {string} */ (redoStack.pop());
+          isDirty = true;
+          for (const fn of docChangeListeners) {
+            fn({ document, reason: 2, contentChanges: [{ text: "redo" }] });
+          }
+          return true;
+        }
+        if (cmd === "rawEdit") {
+          undoStack.push(docText);
+          redoStack.length = 0;
+          docText = String(args[0]);
+          isDirty = true;
+          for (const fn of docChangeListeners) {
+            fn({ document, reason: undefined, contentChanges: [{ text: "raw" }] });
+          }
+        }
+      },
+      registerCommand() {
+        return { dispose() {} };
+      },
+    },
+    window: {
+      registerCustomEditorProvider() {
+        return { dispose() {} };
+      },
+    },
+  };
+
+  let html = "";
+  const webviewPanel = {
+    active: true,
+    webview: {
+      options: {},
+      get html() {
+        return html;
+      },
+      set html(value) {
+        html = value;
+      },
+      onDidReceiveMessage(fn) {
+        webviewMsgListeners.push(fn);
+        return { dispose() {} };
+      },
+      async postMessage(msg) {
+        postedToWebview.push(msg);
+        return true;
+      },
+    },
+    onDidDispose(fn) {
+      disposeListeners.push(fn);
+      return { dispose() {} };
+    },
+  };
+
+  return {
+    vscodeApi,
+    document,
+    webviewPanel,
+    getDocText: () => docText,
+    getDiskText: () => diskText,
+    setDiskText: (text) => {
+      diskText = text;
+    },
+    setDirty: (dirty) => {
+      isDirty = dirty;
+    },
+    getSaveCalls: () => saveCalls,
+    getOpenWithCalls: () => openWithCalls,
+    getAppliedEditsHistory: () => appliedEditsHistory,
+    getPostedToWebview: () => postedToWebview,
+    async sendFromWebview(msg) {
+      for (const fn of webviewMsgListeners) {
+        await fn(msg);
+      }
+    },
+    async triggerDiskWatchChange(newDiskText) {
+      diskText = newDiskText;
+      for (const fn of diskChangeListeners) {
+        await fn(uri);
+      }
+    },
+    disposePanel() {
+      for (const fn of disposeListeners) {
+        fn();
+      }
+    },
+  };
+}
+
+/**
+ * Mounts rendered webview HTML inside `node:vm` wired directly to the host harness.
+ * @param {string} html
+ * @param {(msg: unknown) => Promise<void> | void} onPostToHost
+ */
+function mountWebviewVm(html, onPostToHost) {
+  const scriptMatch = html.match(/<script>([\s\S]*?)<\/script>/);
+  assert.ok(scriptMatch);
+
+  /** @type {Record<string, Array<(event: unknown) => void>>} */
+  const documentListeners = {};
+  /** @type {Record<string, Array<(event: unknown) => void>>} */
+  const windowListeners = {};
+  const elements = new Map();
+  const makeClassList = (initial = []) => {
+    const set = new Set(initial);
+    return {
+      add: (...names) => names.forEach((n) => set.add(n)),
+      remove: (...names) => names.forEach((n) => set.delete(n)),
+      toggle: (name, force) => {
+        if (force === undefined) {
+          if (set.has(name)) {
+            set.delete(name);
+            return false;
+          }
+          set.add(name);
+          return true;
+        }
+        if (force) set.add(name);
+        else set.delete(name);
+        return Boolean(force);
+      },
+      contains: (name) => set.has(name),
+    };
+  };
+  const getEl = (id) => {
+    if (!elements.has(id)) {
+      elements.set(id, {
+        id,
+        textContent: "",
+        innerHTML: "",
+        value: "",
+        checked: false,
+        style: {},
+        listeners: {},
+        classList: makeClassList(["hidden"]),
+        addEventListener(type, fn) {
+          this.listeners[type] = this.listeners[type] || [];
+          this.listeners[type].push(fn);
+        },
+        focus() {},
+        getAttribute: () => null,
+        querySelectorAll: () => [],
+        getBoundingClientRect: () => ({ left: 0, right: 100, top: 0, bottom: 20 }),
+      });
+    }
+    return elements.get(id);
+  };
+
+  /** @type {Array<Promise<void>>} */
+  const inflight = [];
+
+  const ctx = vm.createContext({
+    URLSearchParams,
+    acquireVsCodeApi: () => ({
+      postMessage(msg) {
+        const maybePromise = onPostToHost(msg);
+        if (maybePromise && typeof maybePromise.then === "function") {
+          inflight.push(maybePromise);
+        }
+      },
+    }),
+    navigator: { clipboard: { writeText: async () => {} } },
+    setTimeout,
+    console,
+    document: {
+      title: "",
+      getElementById: getEl,
+      querySelector: () => null,
+      querySelectorAll: () => [],
+      addEventListener(type, fn) {
+        documentListeners[type] = documentListeners[type] || [];
+        documentListeners[type].push(fn);
+      },
+    },
+    window: {
+      innerWidth: 1024,
+      innerHeight: 768,
+      location: { search: "" },
+      addEventListener(type, fn) {
+        windowListeners[type] = windowListeners[type] || [];
+        windowListeners[type].push(fn);
+      },
+    },
+  });
+
+  vm.runInContext(scriptMatch[1], ctx);
+
+  return {
+    ctx,
+    getEl,
+    documentListeners,
+    windowListeners,
+    evalExpr(expr) {
+      return vm.runInContext(expr, ctx);
+    },
+    async flush() {
+      while (inflight.length > 0) {
+        const next = inflight.shift();
+        await next;
+      }
+    },
+    dispatchWindowMessage(msg) {
+      for (const fn of windowListeners.message || []) {
+        fn({ data: msg });
+      }
+    },
+  };
+}
+
+test("extension manifest defines xspec.mdoEditor, mdo language, and editor/title openSource menu", () => {
   const pkg = JSON.parse(fs.readFileSync(path.resolve("extension/package.json"), "utf8"));
   assert.equal(pkg.name, "xspec-editor");
   assert.equal(pkg.publisher, "axiomfab");
@@ -30,6 +437,16 @@ test("extension manifest defines xspec.mdoEditor and mdo language for *.mdo and 
   assert.deepEqual(
     pkg.contributes.customEditors[0].selector.map((s) => s.filenamePattern),
     ["*.mdo", "*.opt.md"]
+  );
+
+  const editorTitleMenu = pkg.contributes.menus["editor/title"];
+  assert.ok(Array.isArray(editorTitleMenu));
+  assert.ok(
+    editorTitleMenu.some(
+      (item) =>
+        item.command === "xspec.openSource" &&
+        item.when === "activeCustomEditorId == xspec.mdoEditor"
+    )
   );
 });
 
@@ -62,6 +479,220 @@ test("synced extension/src executes standalone without node_modules", async () =
     const html = rendererMod.renderInteractiveHtml(sample, { vscodeWebview: true });
     assert.match(html, /window\.XspecRuntime|XspecRuntime/);
     assert.match(html, /Edge Telemetry &amp; Anomaly Engine|Edge Telemetry/);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("XspecCustomEditorProvider — happy path supports direct edit, live disk sync, Ctrl+Z/Ctrl+Y undo/redo, and FileSystemWatcher updates", async () => {
+  const harness = createMockVscodeHarness(path.resolve("examples/demo.mdo"), EDITOR_SAMPLE_MDO);
+  const provider = new XspecCustomEditorProvider(
+    { extensionPath: path.resolve("extension") },
+    {
+      vscodeApi: harness.vscodeApi,
+      moduleLoader: async () => ({ parseXspecAst, renderInteractiveHtml }),
+      readDiskFile: async () => harness.getDiskText(),
+      undoSaveDelayMs: 10,
+    }
+  );
+
+  await provider.resolveCustomTextEditor(harness.document, harness.webviewPanel);
+
+  // Direct editor tab: no file-picker dropdown, native undo/redo + raw source buttons present
+  assert.doesNotMatch(harness.webviewPanel.webview.html, /id="sidecar-file-select"/);
+  assert.doesNotMatch(harness.webviewPanel.webview.html, /id="btn-open-file"/);
+  assert.match(harness.webviewPanel.webview.html, /id="btn-undo"/);
+  assert.match(harness.webviewPanel.webview.html, /id="btn-redo"/);
+  assert.match(harness.webviewPanel.webview.html, /id="btn-open-source"/);
+
+  const vmClient = mountWebviewVm(harness.webviewPanel.webview.html, (msg) =>
+    harness.sendFromWebview(msg)
+  );
+
+  // 1. User selects Python option -> surgical WorkspaceEdit + live auto-save to disk
+  const pickPython = {
+    getAttribute(attr) {
+      if (attr === "data-pick-decision") return "lang";
+      if (attr === "data-pick-option") return "python";
+      return null;
+    },
+  };
+  for (const handler of vmClient.documentListeners.click || []) {
+    handler({
+      target: {
+        closest: (sel) => (sel === "[data-pick-option]" ? pickPython : null),
+      },
+    });
+  }
+  await vmClient.flush();
+
+  assert.equal(harness.getSaveCalls(), 1);
+  assert.match(harness.getDocText(), /selected:\s*python/);
+  assert.match(harness.getDiskText(), /selected:\s*python/);
+  assert.match(harness.getDocText(), /# Top YAML comment preserved/);
+  assert.equal(harness.getAppliedEditsHistory().length, 1);
+  assert.equal(harness.getAppliedEditsHistory()[0].length, 1);
+  assert.ok(harness.getAppliedEditsHistory()[0][0].range.start.line > 5);
+  assert.equal(harness.getPostedToWebview().length, 0);
+
+  // Echo from own save on FileSystemWatcher must NOT trigger redundant externalUpdate
+  await harness.triggerDiskWatchChange(harness.getDiskText());
+  assert.equal(harness.getPostedToWebview().length, 0);
+
+  // 2. Native Ctrl+Z inside webview -> invokes VS Code undo -> externalUpdate -> live disk save
+  for (const handler of vmClient.documentListeners.keydown || []) {
+    handler({
+      key: "z",
+      ctrlKey: true,
+      metaKey: false,
+      shiftKey: false,
+      altKey: false,
+      target: { closest: () => null },
+      preventDefault() {},
+    });
+  }
+  await vmClient.flush();
+
+  assert.match(harness.getDocText(), /selected:\s*"cpp"/);
+  assert.equal(harness.getPostedToWebview().length, 1);
+  assert.equal(harness.getPostedToWebview()[0].type, "externalUpdate");
+  vmClient.dispatchWindowMessage(harness.getPostedToWebview()[0]);
+  assert.match(vmClient.evalExpr("liveSource"), /selected:\s*"cpp"/);
+
+  await new Promise((r) => setTimeout(r, 35));
+  assert.equal(harness.getSaveCalls(), 2);
+  assert.match(harness.getDiskText(), /selected:\s*"cpp"/);
+
+  // 3. Native Ctrl+Y redo restores python + syncs to disk
+  for (const handler of vmClient.documentListeners.keydown || []) {
+    handler({
+      key: "y",
+      ctrlKey: true,
+      metaKey: false,
+      shiftKey: false,
+      altKey: false,
+      target: { closest: () => null },
+      preventDefault() {},
+    });
+  }
+  await vmClient.flush();
+  assert.match(harness.getDocText(), /selected:\s*python/);
+  assert.equal(harness.getPostedToWebview().length, 2);
+  vmClient.dispatchWindowMessage(harness.getPostedToWebview()[1]);
+  assert.match(vmClient.evalExpr("liveSource"), /selected:\s*python/);
+  await new Promise((r) => setTimeout(r, 35));
+  assert.equal(harness.getSaveCalls(), 3);
+
+  // 4. External disk modification by agent -> FileSystemWatcher pushes live externalUpdate
+  const agentUpdated = harness.getDiskText().replace(
+    "\n---\n",
+    '\ncomments:\n  - id: "c_agent"\n    target: "lang"\n    text: "Agent verified python choice"\n    resolved: false\n---\n'
+  );
+  await harness.triggerDiskWatchChange(agentUpdated);
+  assert.equal(harness.getPostedToWebview().length, 3);
+  vmClient.dispatchWindowMessage(harness.getPostedToWebview()[2]);
+  assert.equal(vmClient.evalExpr("state.showComments"), true);
+  assert.match(vmClient.getEl("comments-list").innerHTML, /Agent verified python choice/);
+
+  harness.disposePanel();
+});
+
+test("XspecCustomEditorProvider — failure paths reject invalid arguments and recover cleanly from invalid edits", async () => {
+  const harness = createMockVscodeHarness(path.resolve("examples/broken.mdo"), "not valid frontmatter");
+
+  // Failure path 1: strict input validation
+  // @ts-expect-error testing runtime check
+  assert.throws(() => new XspecCustomEditorProvider(null), {
+    name: "TypeError",
+    message: /requires a context with a non-empty extensionPath/,
+  });
+  assert.throws(
+    () =>
+      new XspecCustomEditorProvider(
+        { extensionPath: path.resolve("extension") },
+        // @ts-expect-error testing runtime check
+        { vscodeApi: harness.vscodeApi, bogusOption: true }
+      ),
+    {
+      name: "TypeError",
+      message: /Unknown option 'bogusOption'/,
+    }
+  );
+  // @ts-expect-error testing runtime check
+  assert.throws(() => renderErrorHtml(42), {
+    name: "TypeError",
+    message: /renderErrorHtml requires a string message/,
+  });
+  // @ts-expect-error testing runtime check
+  assert.throws(() => activate({}), {
+    name: "TypeError",
+    message: /activate requires a valid VS Code ExtensionContext/,
+  });
+
+  // Failure path 2: renders error fallback HTML with Ctrl+Z support and recovers when document becomes valid
+  const provider = new XspecCustomEditorProvider(
+    { extensionPath: path.resolve("extension") },
+    {
+      vscodeApi: harness.vscodeApi,
+      moduleLoader: async () => ({ parseXspecAst, renderInteractiveHtml }),
+      undoSaveDelayMs: 10,
+    }
+  );
+  await provider.resolveCustomTextEditor(harness.document, harness.webviewPanel);
+  assert.match(harness.webviewPanel.webview.html, /Invalid \.mdo \/ \.opt\.md Document/);
+  assert.match(harness.webviewPanel.webview.html, /type:\s*"undo"/);
+
+  await harness.vscodeApi.commands.executeCommand("rawEdit", EDITOR_SAMPLE_MDO);
+  assert.match(harness.webviewPanel.webview.html, /Extension Custom Editor Spec/);
+  assert.match(harness.webviewPanel.webview.html, /id="btn-undo"/);
+  harness.disposePanel();
+});
+
+test("installVsixToIdes — happy path runs Windows/POSIX IDE commands and failure paths validate inputs", () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "xspec-ide-install-"));
+  try {
+    const fakeVsix = path.join(tmpDir, "xspec-editor.vsix");
+    fs.writeFileSync(fakeVsix, "fake-vsix", "utf8");
+
+    // Happy path: explicit candidates via injectable execCommand
+    /** @type {Array<{ bin: string, args: string[] }>} */
+    const recorded = [];
+    const installed = installVsixToIdes(fakeVsix, {
+      candidates: [
+        { name: "Antigravity IDE", bin: "C:\\Programs\\Antigravity IDE\\bin\\antigravity-ide.cmd", shell: true },
+        { name: "VS Code", bin: "code" },
+      ],
+      execCommand(bin, args) {
+        recorded.push({ bin, args });
+      },
+    });
+    assert.deepEqual(installed, ["Antigravity IDE", "VS Code"]);
+    assert.equal(recorded[0].bin, "cmd.exe");
+    assert.deepEqual(recorded[0].args, [
+      "/c",
+      "C:\\Programs\\Antigravity IDE\\bin\\antigravity-ide.cmd",
+      "--install-extension",
+      path.resolve(fakeVsix),
+      "--force",
+    ]);
+    assert.equal(recorded[1].bin, "code");
+    assert.deepEqual(recorded[1].args, ["--install-extension", path.resolve(fakeVsix), "--force"]);
+
+    // Failure path 1: empty vsixPath or unknown option key
+    assert.throws(() => installVsixToIdes(""), {
+      name: "TypeError",
+      message: /vsixPath must be a non-empty string/,
+    });
+    // @ts-expect-error testing runtime check
+    assert.throws(() => installVsixToIdes(fakeVsix, { unknownKey: true }), {
+      name: "TypeError",
+      message: /Unknown option 'unknownKey'/,
+    });
+
+    // Failure path 2: missing .vsix file on disk
+    assert.throws(() => installVsixToIdes(path.join(tmpDir, "missing.vsix")), {
+      message: /VSIX package does not exist/,
+    });
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }

@@ -13,7 +13,7 @@ import { renderMdastToHtml } from "./rehype-xspec.mjs";
 let cachedBrowserRuntime = null;
 
 /**
- * Loads the prebuilt sibling `browser-runtime.bundle.js` (VSIX / sidecar mode) or builds it once
+ * Loads the prebuilt sibling `browser-runtime.bundle.js` (VSIX bundle mode) or builds it once
  * in memory via `esbuild` with pure-JS `decode-named-character-reference` resolution.
  * @returns {string}
  */
@@ -91,14 +91,17 @@ function safeJsonEmbed(payload) {
  * @returns {{
  *   highlightReactiveDefault: boolean,
  *   vscodeWebview: boolean,
- *   sidecarMode: boolean,
- *   activeFile: string,
- *   sidecarFiles: string[]
+ *   activeFile: string
  * }}
  */
 function validateRendererOptions(options) {
   if (!isPlainObject(options)) {
     throw new TypeError("CRITICAL: options must be a plain object.");
+  }
+  for (const key of Object.keys(options)) {
+    if (key !== "highlightReactiveDefault" && key !== "vscodeWebview" && key !== "activeFile") {
+      throw new TypeError(`CRITICAL: Unknown option '${key}' in renderInteractiveHtml.`);
+    }
   }
   if (
     options.highlightReactiveDefault !== undefined &&
@@ -109,21 +112,13 @@ function validateRendererOptions(options) {
   if (options.vscodeWebview !== undefined && typeof options.vscodeWebview !== "boolean") {
     throw new TypeError("CRITICAL: options.vscodeWebview must be a boolean when provided.");
   }
-  if (options.sidecarMode !== undefined && typeof options.sidecarMode !== "boolean") {
-    throw new TypeError("CRITICAL: options.sidecarMode must be a boolean when provided.");
-  }
   if (options.activeFile !== undefined && typeof options.activeFile !== "string") {
     throw new TypeError("CRITICAL: options.activeFile must be a string when provided.");
-  }
-  if (options.sidecarFiles !== undefined && !Array.isArray(options.sidecarFiles)) {
-    throw new TypeError("CRITICAL: options.sidecarFiles must be an array of strings when provided.");
   }
   return {
     highlightReactiveDefault: options.highlightReactiveDefault === true,
     vscodeWebview: options.vscodeWebview === true,
-    sidecarMode: options.sidecarMode === true,
     activeFile: typeof options.activeFile === "string" ? options.activeFile : "",
-    sidecarFiles: Array.isArray(options.sidecarFiles) ? options.sidecarFiles.map(String) : [],
   };
 }
 
@@ -352,55 +347,32 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
       }
     }
 
-    function computeLiveOutput() {
+    function computeLiveOutputWithEdits() {
       if (state.materializedSet.size === 0) {
-        return liveSource;
+        return { content: liveSource, baseSource: null, edits: null };
       }
       const res = spliceMaterializeDecisions(liveSource, {
         parsedAst,
         decisionIds: Array.from(state.materializedSet)
       });
-      return res.output;
+      return { content: res.output, baseSource: liveSource, edits: res.edits };
     }
 
-    async function getSidecarWorkspaceUri() {
-      const search = new URLSearchParams(window.location.search);
-      const fromUrl = search.get("workspaceUri");
-      if (fromUrl) return fromUrl;
-      if (window.sidecar && typeof window.sidecar.getWorkspaceUris === "function") {
-        try {
-          const uris = await window.sidecar.getWorkspaceUris();
-          if (uris && uris.length > 0) return uris[0];
-        } catch {}
-      }
-      return "";
+    function computeLiveOutput() {
+      return computeLiveOutputWithEdits().content;
     }
 
-    async function notifyHostSync(baseSource, edits) {
-      const content = computeLiveOutput();
-      const canSendEdits = state.materializedSet.size === 0 && typeof baseSource === "string" && Array.isArray(edits);
-      if (vscode) {
-        vscode.postMessage({
-          type: "syncDocument",
-          content,
-          ...(canSendEdits ? { baseSource, edits } : {})
-        });
-      } else if (INITIAL.sidecarMode && INITIAL.activeFile) {
-        const search = new URLSearchParams(window.location.search);
-        const wsUri = await getSidecarWorkspaceUri();
-        const token = search.get("token") || "";
-        const saveParams = new URLSearchParams();
-        if (wsUri) saveParams.set("workspaceUri", wsUri);
-        if (token) saveParams.set("token", token);
-        const fetchFn = window.sidecar && typeof window.sidecar.fetch === "function"
-          ? window.sidecar.fetch.bind(window.sidecar)
-          : fetch;
-        fetchFn("/api/save" + (saveParams.toString() ? "?" + saveParams.toString() : ""), {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ file: INITIAL.activeFile, content, workspaceUri: wsUri || undefined })
-        }).catch((err) => console.error("[xspec] save failed:", err));
-      }
+    function notifyHostSync(baseSource, edits) {
+      if (!vscode) return;
+      const resolved = state.materializedSet.size === 0
+        ? { content: liveSource, baseSource, edits }
+        : computeLiveOutputWithEdits();
+      const canSendEdits = typeof resolved.baseSource === "string" && Array.isArray(resolved.edits);
+      vscode.postMessage({
+        type: "syncDocument",
+        content: resolved.content,
+        ...(canSendEdits ? { baseSource: resolved.baseSource, edits: resolved.edits } : {})
+      });
     }
 
     function positionElementNear(el, anchorRect, preferRight) {
@@ -655,6 +627,14 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
         if (btn.id === "btn-dismiss-file-error") { hideViewerFileError(); return; }
         if (btn.id === "btn-toggle-comments") { state.showComments = !state.showComments; renderAll(); return; }
         if (btn.id === "btn-open-source") { if (vscode) vscode.postMessage({ type: "openSource" }); return; }
+        if (btn.id === "btn-undo") {
+          if (vscode) { closeDecisionMenu(); vscode.postMessage({ type: "undo" }); }
+          return;
+        }
+        if (btn.id === "btn-redo") {
+          if (vscode) { closeDecisionMenu(); vscode.postMessage({ type: "redo" }); }
+          return;
+        }
         if (btn.id === "btn-reset") {
           const baseSource = computeLiveOutput();
           liveSource = INITIAL.rawSource;
@@ -705,7 +685,22 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
           renderAll(); notifyHostSync(baseSource, edits); return;
         }
         const matOne = btn.getAttribute("data-materialize-one");
-        if (matOne) { state.materializedSet.add(matOne); closeDecisionMenu(); renderAll(); notifyHostSync(); return; }
+        if (matOne) {
+          if (vscode && Object.keys(parsedAst.metadata.decisions).length > 1) {
+            const { baseSource, edits } = applySourceMutation(
+              spliceMaterializeDecisions(liveSource, { parsedAst, decisionIds: [matOne] })
+            );
+            closeDecisionMenu();
+            renderAll();
+            notifyHostSync(baseSource, edits);
+            return;
+          }
+          state.materializedSet.add(matOne);
+          closeDecisionMenu();
+          renderAll();
+          notifyHostSync();
+          return;
+        }
         const unmat = btn.getAttribute("data-unmaterialize");
         if (unmat) { state.materializedSet.delete(unmat); closeDecisionMenu(); renderAll(); notifyHostSync(); return; }
       }
@@ -717,7 +712,27 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
     });
 
     document.addEventListener("keydown", (e) => {
-      if (e.key === "Escape" && state.openMenuDecisionId !== null) { closeDecisionMenu(); renderAll(); }
+      if (e.key === "Escape" && state.openMenuDecisionId !== null) {
+        closeDecisionMenu();
+        renderAll();
+        return;
+      }
+      if (!vscode) return;
+      const inEditableField = e.target && typeof e.target.closest === "function"
+        && Boolean(e.target.closest("input, textarea, select, [contenteditable='true']"));
+      if (inEditableField) return;
+      const key = typeof e.key === "string" ? e.key.toLowerCase() : "";
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && key === "z") {
+        if (typeof e.preventDefault === "function") e.preventDefault();
+        closeDecisionMenu();
+        vscode.postMessage({ type: "undo" });
+        return;
+      }
+      if (((e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey && key === "z") || (e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey && key === "y")) {
+        if (typeof e.preventDefault === "function") e.preventDefault();
+        closeDecisionMenu();
+        vscode.postMessage({ type: "redo" });
+      }
     });
 
     window.addEventListener("scroll", () => {
@@ -751,27 +766,21 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
     window.addEventListener("message", (event) => {
       const msg = event.data;
       if (msg && msg.type === "externalUpdate" && typeof msg.rawSource === "string") {
+        if (msg.rawSource === liveSource && state.materializedSet.size === 0) {
+          return;
+        }
+        const nextAst = parseXspecAst(msg.rawSource);
         liveSource = msg.rawSource;
-        parsedAst = parseXspecAst(liveSource);
+        parsedAst = nextAst;
+        state.materializedSet = new Set();
+        document.title = nextAst.metadata.title + " — xspec";
+        if (Array.isArray(nextAst.metadata.comments) && nextAst.metadata.comments.some((c) => !c.resolved)) {
+          state.showComments = true;
+        }
         closeDecisionMenu();
         renderAll();
       }
     });
-
-    if (INITIAL.sidecarMode) {
-      const fileSel = document.getElementById("sidecar-file-select");
-      if (fileSel) {
-        fileSel.addEventListener("change", async () => {
-          const params = new URLSearchParams(window.location.search);
-          const wsUri = await getSidecarWorkspaceUri();
-          if (wsUri) params.set("workspaceUri", wsUri);
-          params.set("file", fileSel.value);
-          const fetchFn = window.sidecar && typeof window.sidecar.fetch === "function" ? window.sidecar.fetch.bind(window.sidecar) : fetch;
-          const res = await fetchFn("/api/render?" + params.toString());
-          document.open(); document.write(await res.text()); document.close();
-        });
-      }
-    }
 
     if (!INITIAL.vscodeWebview) {
       const viewerFileInput = document.getElementById("viewer-file-input");
@@ -801,14 +810,13 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
 }
 
 /**
- * Renders a validated `.mdo` or `.opt.md` document into a standalone interactive HTML explorer.
+ * Renders a validated `.mdo` or `.opt.md` document into a standalone interactive HTML explorer
+ * or VS Code / Antigravity IDE Custom Editor webview.
  * @param {string} rawSource
  * @param {{
  *   highlightReactiveDefault?: boolean,
  *   vscodeWebview?: boolean,
- *   sidecarMode?: boolean,
- *   activeFile?: string,
- *   sidecarFiles?: string[]
+ *   activeFile?: string
  * }} [options={}]
  * @returns {string}
  */
@@ -830,9 +838,8 @@ export function renderInteractiveHtml(rawSource, options = {}) {
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>${escapeHtmlText(metadata.title)} — xspec</title>
-  ${opts.sidecarMode ? '<script src="/preload.js"></script>' : ""}
   <script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
-  ${renderStylesheet(opts.vscodeWebview || opts.sidecarMode)}
+  ${renderStylesheet(opts.vscodeWebview)}
 </head>
 <body class="bg-[var(--background)] text-[var(--foreground)] antialiased min-h-screen">
   <div class="max-w-4xl mx-auto px-5 py-5 space-y-4">
@@ -843,9 +850,6 @@ export function renderInteractiveHtml(rawSource, options = {}) {
           <button data-tab="markdown" type="button" class="tab-btn px-2.5 py-1 rounded font-medium">.md Preview</button>
           <button id="tab-btn-source" data-tab="source" type="button" class="tab-btn px-2.5 py-1 rounded font-medium">${initialSourceExt}</button>
         </nav>
-        ${opts.sidecarMode && opts.sidecarFiles.length > 0
-          ? `<select id="sidecar-file-select" class="px-2 py-1 rounded border border-[var(--border)] bg-[var(--background)] text-[var(--foreground)] max-w-[200px] truncate">${opts.sidecarFiles.map((f) => `<option value="${escapeHtmlText(f)}"${f === opts.activeFile ? " selected" : ""}>${escapeHtmlText(f)}</option>`).join("")}</select>`
-          : ""}
         <span id="maturity-badge" class="text-[var(--muted-foreground)] font-mono"></span>
       </div>
       <div class="flex items-center gap-2">
@@ -854,8 +858,9 @@ export function renderInteractiveHtml(rawSource, options = {}) {
         </label>
         ${!opts.vscodeWebview ? '<input id="viewer-file-input" type="file" accept=".mdo,.opt.md" class="hidden" /><button id="btn-open-file" type="button" class="px-2 py-1 rounded border border-[var(--border)] bg-[var(--background)] text-[var(--muted-foreground)] hover:text-[var(--foreground)] transition">Open File</button>' : ""}
         <button id="btn-toggle-comments" type="button" class="px-2 py-1 rounded border border-[var(--border)] bg-[var(--background)] text-[var(--muted-foreground)] hover:text-[var(--foreground)] transition">Comments (<span id="comments-count">0</span>)</button>
-        ${opts.vscodeWebview ? '<button id="btn-open-source" type="button" class="px-2 py-1 rounded border border-[var(--border)] bg-[var(--background)] text-[var(--muted-foreground)] hover:text-[var(--foreground)] transition">Raw Source</button>' : ""}
-        <button id="btn-reset" type="button" class="px-2 py-1 rounded border border-[var(--border)] bg-[var(--background)] text-[var(--muted-foreground)] hover:text-[var(--foreground)] transition">Reset</button>
+        ${opts.vscodeWebview
+          ? '<button id="btn-undo" type="button" title="Undo (Ctrl+Z)" class="px-2 py-1 rounded border border-[var(--border)] bg-[var(--background)] text-[var(--muted-foreground)] hover:text-[var(--foreground)] transition">Undo</button><button id="btn-redo" type="button" title="Redo (Ctrl+Y / Ctrl+Shift+Z)" class="px-2 py-1 rounded border border-[var(--border)] bg-[var(--background)] text-[var(--muted-foreground)] hover:text-[var(--foreground)] transition">Redo</button><button id="btn-open-source" type="button" class="px-2 py-1 rounded border border-[var(--border)] bg-[var(--background)] text-[var(--muted-foreground)] hover:text-[var(--foreground)] transition">Raw Source</button>'
+          : '<button id="btn-reset" type="button" class="px-2 py-1 rounded border border-[var(--border)] bg-[var(--background)] text-[var(--muted-foreground)] hover:text-[var(--foreground)] transition">Reset</button>'}
       </div>
     </header>
     <div id="viewer-file-error" role="alert" class="hidden rounded-md border border-[var(--error)] bg-[var(--card)] px-4 py-2.5 text-xs text-[var(--error)] flex items-center justify-between gap-3">
@@ -894,7 +899,7 @@ export function renderInteractiveHtml(rawSource, options = {}) {
   <div id="menu-backdrop" class="hidden fixed inset-0 z-40 xspec-backdrop"></div>
   <div id="decision-menu" class="hidden fixed z-50 w-64 rounded-lg xspec-popover-surface overflow-hidden text-xs"></div>
   <div id="option-hover-card" class="hidden fixed z-50 w-80 rounded-lg xspec-popover-surface p-3.5 space-y-2.5 text-xs pointer-events-none"></div>
-  ${renderClientScript({ rawSource, highlightReactiveDefault: opts.highlightReactiveDefault, vscodeWebview: opts.vscodeWebview, sidecarMode: opts.sidecarMode, activeFile: opts.activeFile }, browserRuntimeBundle)}
+  ${renderClientScript({ rawSource, highlightReactiveDefault: opts.highlightReactiveDefault, vscodeWebview: opts.vscodeWebview, activeFile: opts.activeFile }, browserRuntimeBundle)}
 </body>
 </html>`;
 }
