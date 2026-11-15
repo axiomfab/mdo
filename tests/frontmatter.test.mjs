@@ -1,6 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { parseXspecDocument, serializeXspecDocument } from "../src/frontmatter.mjs";
+import {
+  parseXspecDocument,
+  parseXspecDocumentWithOffsets,
+  formatCommentsYamlBlock,
+  serializeXspecDocument,
+} from "../src/frontmatter.mjs";
 
 test("parseXspecDocument — happy path parses nested YAML maps, lists, null, booleans, and body", () => {
   const raw = `---
@@ -107,4 +112,124 @@ test("serializeXspecDocument — failure path 2: rejects non-string body or non-
       message: /contains non-scalar element/,
     }
   );
+});
+
+test("parseXspecDocumentWithOffsets — happy path records LF and CRLF offsets including comments", () => {
+  const lfSource = `---
+title: "Offset Spec"
+version: "0.1.0"
+# standalone YAML comment
+decisions:
+  lang:
+    label: "Language #1"
+    status: "open" # inline status note
+    selected: "ts" # inline selection note
+    options:
+      ts:
+        label: "TypeScript"
+        pros: ["Types"]
+        cons: ["Compile"]
+      py:
+        label: "Python"
+        pros: ["Fast"]
+        cons: ["Dynamic"]
+---
+
+Body content.
+`;
+
+  const lfParsed = parseXspecDocumentWithOffsets(lfSource);
+  assert.equal(lfParsed.offsets.eol, "\n");
+  assert.equal(lfParsed.metadata.decisions.lang.label, "Language #1");
+  assert.equal(lfParsed.metadata.decisions.lang.status, "open");
+  assert.equal(lfParsed.metadata.decisions.lang.selected, "ts");
+  assert.equal(
+    lfSource.slice(
+      lfParsed.offsets.decisions.lang.selected.startOffset,
+      lfParsed.offsets.decisions.lang.selected.endOffset
+    ),
+    '"ts"'
+  );
+  assert.equal(
+    lfSource.slice(
+      lfParsed.offsets.decisions.lang.status.startOffset,
+      lfParsed.offsets.decisions.lang.status.endOffset
+    ),
+    '"open"'
+  );
+  assert.equal(
+    lfSource.slice(
+      lfParsed.offsets.closingFenceStartOffset,
+      lfParsed.offsets.fence.endOffset
+    ),
+    "---\n"
+  );
+
+  const crlfSource = lfSource.replace(/\n/g, "\r\n");
+  const crlfParsed = parseXspecDocumentWithOffsets(crlfSource);
+  assert.equal(crlfParsed.offsets.eol, "\r\n");
+  assert.equal(
+    crlfSource.slice(
+      crlfParsed.offsets.decisions.lang.selected.startOffset,
+      crlfParsed.offsets.decisions.lang.selected.endOffset
+    ),
+    '"ts"'
+  );
+  assert.equal(
+    crlfSource.slice(
+      crlfParsed.offsets.closingFenceStartOffset,
+      crlfParsed.offsets.fence.endOffset
+    ),
+    "---\r\n"
+  );
+});
+
+test("parseXspecDocumentWithOffsets — failure path 1 & 2: rejects invalid inputs, missing fences, tabs, and odd indentation", () => {
+  assert.throws(() => parseXspecDocumentWithOffsets(""), {
+    name: "TypeError",
+    message: /rawSource must be a non-empty string/,
+  });
+  // @ts-expect-error testing invalid runtime input
+  assert.throws(() => parseXspecDocumentWithOffsets(42), {
+    name: "TypeError",
+    message: /rawSource must be a non-empty string/,
+  });
+  assert.throws(() => parseXspecDocumentWithOffsets("# Missing frontmatter"), {
+    message: /must start with a '---' YAML frontmatter fence/,
+  });
+  assert.throws(() => parseXspecDocumentWithOffsets("---\n\ttitle: Bad\n---\nBody"), {
+    message: /Tabs are forbidden in YAML frontmatter/,
+  });
+  assert.throws(() => parseXspecDocumentWithOffsets("---\ntitle: \"A\"\n   bad: true\n---\nBody"), {
+    message: /Indentation must be a multiple of 2 spaces/,
+  });
+});
+
+test("formatCommentsYamlBlock — happy path and failure paths", () => {
+  assert.equal(formatCommentsYamlBlock([]), "");
+  const formattedLf = formatCommentsYamlBlock(
+    [{ id: "c1", target: "lang", text: "Check #1", resolved: false }],
+    "\n"
+  );
+  assert.match(formattedLf, /^comments:\n {2}- id: "c1"/);
+  const formattedCrlf = formatCommentsYamlBlock(
+    [{ id: "c2", target: "general", text: "Note", resolved: true }],
+    "\r\n"
+  );
+  assert.ok(formattedCrlf.includes("\r\n"));
+
+  // @ts-expect-error testing runtime check
+  assert.throws(() => formatCommentsYamlBlock("not-an-array"), {
+    name: "TypeError",
+    message: /comments must be an array/,
+  });
+  // @ts-expect-error testing runtime check
+  assert.throws(() => formatCommentsYamlBlock([], "\r"), {
+    name: "TypeError",
+    message: /eol must be/,
+  });
+  assert.throws(() => formatCommentsYamlBlock([{}]), {
+    name: "TypeError",
+    message: /Each comment entry must be a non-empty plain object/,
+  });
 });

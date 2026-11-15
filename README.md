@@ -13,10 +13,11 @@ Plain `.md` files (such as `README.md`) are never treated as interactive specifi
 
 ## Quick Start
 
-Requires Node.js `>= 20.0.0` with zero third-party dependencies.
+Requires Node.js `>= 20.0.0`. Install dependencies with `npm install`.
 
 ```bash
-# Run unit tests
+# Run TypeScript check and unit tests
+npm run typecheck
 npm test
 
 # Validate the flagship .mdo example (or an entire directory)
@@ -27,18 +28,19 @@ node scripts/xspec-cli.mjs validate examples
 # Compile a resolved .mdo / .opt.md specification to plain Markdown
 npm run compile:example
 
-# Generate a standalone interactive HTML viewer
+# Generate a standalone interactive HTML viewer or build the VS Code VSIX
 node scripts/xspec-cli.mjs render-html examples/telemetry-engine.mdo tmp/telemetry-engine.html
+npm run ext:build
 ```
 
 ## CLI Commands
 
 Entrypoint: `scripts/xspec-cli.mjs`
 
-- `validate <input.mdo|input.opt.md|dir>` — Validates YAML frontmatter, decision schemas, boolean SAT constraints, and body tags (`<Decision />`, `<Choice />`, `<When>`). Passing a directory validates all `.mdo` and `.opt.md` files recursively.
+- `validate <input.mdo|input.opt.md|dir>` — Parses documents with the `unified` / `remark` AST pipeline and validates YAML frontmatter, decision schemas, boolean SAT constraints, and body tags (`<Decision />`, `<Choice />`, `<When>`, `<Constraint />`). Passing a directory validates all `.mdo` and `.opt.md` files recursively.
 - `compile <input.mdo|input.opt.md> [output.md] [--allow-open]` — Resolves all decisions and conditional blocks into plain Markdown with an Architecture Decision Records (ADR) appendix.
-- `materialize <input.mdo|input.opt.md> [output.mdo|output.opt.md|output.md] [--ids=id1,id2]` — Progressively replaces locked (or specified) decisions in place while preserving remaining open decisions as `.mdo` / `.opt.md` (or emitting plain `.md` once all decisions are materialized).
-- `render-html <input.mdo|input.opt.md> <output.html>` — Emits a self-contained interactive HTML explorer.
+- `materialize <input.mdo|input.opt.md> [output.mdo|output.opt.md|output.md] [--ids=id1,id2]` — Progressively replaces locked (or specified) decisions in place via exact character offsets (`src/persistence.mjs`), preserving unrelated YAML comments and formatting while keeping remaining open decisions as `.mdo` / `.opt.md` (or emitting plain `.md` once all decisions are materialized).
+- `render-html <input.mdo|input.opt.md> <output.html>` — Renders through `remark-rehype` (`src/rehype-xspec.mjs`) and `rehype-stringify` into a self-contained interactive HTML explorer.
 
 ## Interactive HTML Viewer & Editor Integrations
 

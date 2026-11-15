@@ -4,9 +4,11 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import vm from "node:vm";
+import { visit } from "unist-util-visit";
 import { parseXspecDocument } from "../src/frontmatter.mjs";
 import { validateXspecMetadata } from "../src/schema.mjs";
 import {
+  parseXspecAst,
   validateXspecBody,
   materializeDecisions,
   compileToMarkdown,
@@ -84,9 +86,43 @@ test("validateXspecBody — happy path parses tags while ignoring C++ generics i
   const { metadata: rawMeta, body } = parseXspecDocument(SAMPLE_XSPEC);
   const meta = validateXspecMetadata(rawMeta);
   const ast = validateXspecBody(body, meta);
-  assert.ok(ast.length > 0);
-  assert.ok(ast.some((n) => n.type === "decision" && n.id === "lang"));
-  assert.ok(ast.some((n) => n.type === "when" && n.decision === "lang"));
+  assert.equal(ast.type, "root");
+  assert.ok(Array.isArray(ast.children) && ast.children.length > 0);
+
+  /** @type {Array<{ type: string, id?: string, decision?: string, position?: { start?: { offset?: number }, end?: { offset?: number } } }>} */
+  const customNodes = [];
+  visit(ast, (node) => {
+    if (
+      node.type === "decision" ||
+      node.type === "choice" ||
+      node.type === "when" ||
+      node.type === "constraint"
+    ) {
+      customNodes.push(/** @type {typeof customNodes[number]} */ (node));
+    }
+  });
+
+  const langDecision = customNodes.find((n) => n.type === "decision" && n.id === "lang");
+  const langWhen = customNodes.find((n) => n.type === "when" && n.decision === "lang");
+  assert.ok(langDecision);
+  assert.ok(langWhen);
+  assert.equal(customNodes.filter((n) => n.type === "when").length, 3);
+  assert.equal(customNodes.filter((n) => n.type === "decision").length, 2);
+
+  assert.equal(typeof langDecision.position?.start?.offset, "number");
+  assert.equal(typeof langDecision.position?.end?.offset, "number");
+  assert.equal(
+    body.slice(langDecision.position.start.offset, langDecision.position.end.offset),
+    '<Decision id="lang" />'
+  );
+  assert.ok(
+    body
+      .slice(langWhen.position.start.offset, langWhen.position.end.offset)
+      .startsWith('<When decision="lang" is="cpp">')
+  );
+  assert.ok(
+    body.slice(langWhen.position.start.offset, langWhen.position.end.offset).endsWith("</When>")
+  );
 });
 
 test("validateXspecBody — failure path 1: rejects unclosed <When> or non-self-closing <Decision>", () => {
@@ -447,4 +483,223 @@ test("runCli — failure path 1 & 2: rejects missing args, unknown commands, uns
   } finally {
     fs.rmSync(emptyDir, { recursive: true, force: true });
   }
+});
+
+test("parseXspecAst — happy path returns mdast tree, file.data SAT graph, and exact source offsets", () => {
+  const result = parseXspecAst(SAMPLE_XSPEC);
+  assert.equal(result.tree.type, "root");
+  assert.equal(result.file.data.xspecConstraintGraph, result.constraintGraph);
+  assert.equal(result.file.data.xspecMetadata, result.metadata);
+  assert.equal(result.frontmatterOffsets.eol, "\n");
+  assert.equal(
+    SAMPLE_XSPEC.slice(
+      result.frontmatterOffsets.decisions.lang.selected.startOffset,
+      result.frontmatterOffsets.decisions.lang.selected.endOffset
+    ),
+    '"cpp"'
+  );
+
+  /** @type {Array<{ type: string, id?: string, decision?: string, position?: { start?: { offset?: number }, end?: { offset?: number } } }>} */
+  const astNodes = [];
+  visit(result.tree, (node) => {
+    if (node.type === "decision" || node.type === "choice" || node.type === "when") {
+      astNodes.push(/** @type {typeof astNodes[number]} */ (node));
+    }
+  });
+
+  const decNode = astNodes.find((n) => n.type === "decision" && n.id === "lang");
+  const whenNode = astNodes.find((n) => n.type === "when" && n.decision === "lang");
+  assert.ok(decNode?.position?.start?.offset !== undefined);
+  assert.ok(decNode?.position?.end?.offset !== undefined);
+  assert.equal(
+    SAMPLE_XSPEC.slice(decNode.position.start.offset, decNode.position.end.offset),
+    '<Decision id="lang" />'
+  );
+  assert.ok(whenNode?.position?.start?.offset !== undefined);
+  assert.ok(whenNode?.position?.end?.offset !== undefined);
+  assert.ok(
+    SAMPLE_XSPEC.slice(whenNode.position.start.offset, whenNode.position.end.offset).startsWith(
+      '<When decision="lang" is="cpp">'
+    )
+  );
+});
+
+test("parseXspecAst — failure path 1 & 2: rejects invalid inputs, unknown options, and bad AST references", () => {
+  assert.throws(() => parseXspecAst(""), {
+    name: "TypeError",
+    message: /parseXspecAst requires a non-empty rawSource string/,
+  });
+  // @ts-expect-error testing invalid runtime input
+  assert.throws(() => parseXspecAst(null), {
+    name: "TypeError",
+    message: /parseXspecAst requires a non-empty rawSource string/,
+  });
+  // @ts-expect-error testing unknown option key validation
+  assert.throws(() => parseXspecAst(SAMPLE_XSPEC, { unsupportedFlag: true }), {
+    name: "TypeError",
+  });
+
+  const badRefSource = SAMPLE_XSPEC.replace(
+    '<When decision="db" is="sqlite">',
+    '<When decision="nonexistent" is="sqlite">'
+  );
+  assert.throws(() => parseXspecAst(badRefSource), {
+    message: /nonexistent/,
+  });
+});
+
+test("renderInteractiveHtml vscodeWebview VM — preserves YAML comments and emits incremental syncDocument edits", () => {
+  const commentedSource = `---
+title: "VM Persistence Spec"
+version: "0.1.0"
+# Top YAML comment must stay untouched
+decisions:
+  # Nested YAML comment must stay untouched
+  lang:
+    label: "Programming Language"
+    category: "Core"
+    status: "open"
+    selected: "cpp" # inline comment preserved
+    options:
+      python:
+        label: "Python 3.12"
+        pros: ["Fast iteration"]
+        cons: ["Slower execution"]
+      cpp:
+        label: "C++20"
+        pros: ["Deterministic latency"]
+        cons: ["Longer builds"]
+---
+
+# Decision Demo
+
+Choose <Decision id="lang" />.
+`;
+
+  const html = renderInteractiveHtml(commentedSource, { vscodeWebview: true });
+  const scriptMatch = html.match(/<script>([\s\S]*?)<\/script>/);
+  assert.ok(scriptMatch);
+
+  /** @type {Array<{ type: string, content?: string, baseSource?: string, edits?: Array<{ startOffset: number, endOffset: number, newText: string }> }>} */
+  const postedMessages = [];
+  /** @type {Record<string, Array<(event: unknown) => void>>} */
+  const documentListeners = {};
+  const elements = new Map();
+  const makeClassList = (initial = []) => {
+    const set = new Set(initial);
+    return {
+      add: (...names) => names.forEach((n) => set.add(n)),
+      remove: (...names) => names.forEach((n) => set.delete(n)),
+      toggle: (name, force) => {
+        if (force === undefined) {
+          if (set.has(name)) {
+            set.delete(name);
+            return false;
+          }
+          set.add(name);
+          return true;
+        }
+        if (force) set.add(name);
+        else set.delete(name);
+        return Boolean(force);
+      },
+      contains: (name) => set.has(name),
+    };
+  };
+  const getEl = (id) => {
+    if (!elements.has(id)) {
+      elements.set(id, {
+        id,
+        textContent: "",
+        innerHTML: "",
+        value: "",
+        checked: false,
+        style: {},
+        listeners: {},
+        classList: makeClassList(["hidden"]),
+        addEventListener(type, fn) {
+          this.listeners[type] = this.listeners[type] || [];
+          this.listeners[type].push(fn);
+        },
+        focus() {},
+        getAttribute: () => null,
+        querySelectorAll: () => [],
+        getBoundingClientRect: () => ({ left: 0, right: 100, top: 0, bottom: 20 }),
+      });
+    }
+    return elements.get(id);
+  };
+
+  const ctx = vm.createContext({
+    URLSearchParams,
+    acquireVsCodeApi: () => ({
+      postMessage(msg) {
+        postedMessages.push(msg);
+      },
+    }),
+    navigator: { clipboard: { writeText: async () => {} } },
+    setTimeout,
+    console,
+    document: {
+      title: "",
+      getElementById: getEl,
+      querySelector: () => null,
+      querySelectorAll: () => [],
+      addEventListener(type, fn) {
+        documentListeners[type] = documentListeners[type] || [];
+        documentListeners[type].push(fn);
+      },
+    },
+    window: {
+      innerWidth: 1024,
+      innerHeight: 768,
+      location: { search: "" },
+      addEventListener() {},
+    },
+  });
+
+  vm.runInContext(scriptMatch[1], ctx);
+
+  // Trigger option pick via click listener
+  const pickTarget = {
+    getAttribute(attr) {
+      if (attr === "data-pick-decision") return "lang";
+      if (attr === "data-pick-option") return "python";
+      return null;
+    },
+  };
+  for (const handler of documentListeners.click || []) {
+    handler({
+      target: {
+        closest(selector) {
+          if (selector === "[data-pick-option]") return pickTarget;
+          return null;
+        },
+      },
+    });
+  }
+
+  // Trigger comment submit via form submit listener
+  getEl("comment-target").value = "lang";
+  getEl("comment-input").value = "Verified python tradeoff";
+  for (const handler of getEl("comment-form").listeners.submit || []) {
+    handler({ preventDefault() {} });
+  }
+
+  assert.equal(postedMessages.length, 2);
+  const firstSync = postedMessages[0];
+  const secondSync = postedMessages[1];
+  assert.equal(firstSync.type, "syncDocument");
+  assert.equal(firstSync.baseSource, commentedSource);
+  assert.ok(Array.isArray(firstSync.edits) && firstSync.edits.length > 0);
+  assert.match(firstSync.content, /selected: python # inline comment preserved/);
+  assert.match(firstSync.content, /# Top YAML comment must stay untouched/);
+  assert.match(firstSync.content, /# Nested YAML comment must stay untouched/);
+
+  assert.equal(secondSync.type, "syncDocument");
+  assert.equal(secondSync.baseSource, firstSync.content);
+  assert.ok(Array.isArray(secondSync.edits) && secondSync.edits.length > 0);
+  assert.match(secondSync.content, /Verified python tradeoff/);
+  assert.match(secondSync.content, /# Top YAML comment must stay untouched/);
+  assert.match(secondSync.content, /selected: python # inline comment preserved/);
 });

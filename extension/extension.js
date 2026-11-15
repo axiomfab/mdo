@@ -14,18 +14,14 @@ const vscode = require("vscode");
  */
 async function loadXspecModules(extensionPath) {
   const srcDir = path.join(extensionPath, "src");
-  const [frontmatter, schema, compiler, htmlRenderer] = await Promise.all([
-    import(pathToFileURL(path.join(srcDir, "frontmatter.mjs")).href),
-    import(pathToFileURL(path.join(srcDir, "schema.mjs")).href),
+  const [compiler, htmlRenderer] = await Promise.all([
     import(pathToFileURL(path.join(srcDir, "compiler.mjs")).href),
-    import(pathToFileURL(path.join(srcDir, "html-renderer.mjs")).href)
+    import(pathToFileURL(path.join(srcDir, "html-renderer.mjs")).href),
   ]);
 
   return {
-    parseXspecDocument: frontmatter.parseXspecDocument,
-    validateXspecMetadata: schema.validateXspecMetadata,
-    validateXspecBody: compiler.validateXspecBody,
-    renderInteractiveHtml: htmlRenderer.renderInteractiveHtml
+    parseXspecAst: compiler.parseXspecAst,
+    renderInteractiveHtml: htmlRenderer.renderInteractiveHtml,
   };
 }
 
@@ -77,8 +73,11 @@ class XspecCustomEditorProvider {
 
     const renderFull = () => {
       try {
-        webviewPanel.webview.html = mods.renderInteractiveHtml(document.getText(), {
-          vscodeWebview: true
+        const text = document.getText();
+        mods.parseXspecAst(text);
+        webviewPanel.webview.html = mods.renderInteractiveHtml(text, {
+          vscodeWebview: true,
+          activeFile: path.basename(document.uri.fsPath),
         });
         inErrorState = false;
       } catch (err) {
@@ -96,15 +95,42 @@ class XspecCustomEditorProvider {
         return;
       }
       if (msg.type === "syncDocument" && typeof msg.content === "string") {
-        if (msg.content === document.getText()) return;
+        const currentText = document.getText();
+        if (msg.content === currentText) return;
         isApplyingEdit = true;
         try {
           const edit = new vscode.WorkspaceEdit();
-          const fullRange = new vscode.Range(
-            document.positionAt(0),
-            document.positionAt(document.getText().length)
-          );
-          edit.replace(document.uri, fullRange, msg.content);
+          const hasValidIncrementalEdits =
+            typeof msg.baseSource === "string" &&
+            msg.baseSource === currentText &&
+            Array.isArray(msg.edits) &&
+            msg.edits.length > 0 &&
+            msg.edits.every(
+              (item) =>
+                item &&
+                typeof item.startOffset === "number" &&
+                typeof item.endOffset === "number" &&
+                item.startOffset >= 0 &&
+                item.endOffset >= item.startOffset &&
+                item.endOffset <= currentText.length &&
+                typeof item.newText === "string"
+            );
+
+          if (hasValidIncrementalEdits) {
+            for (const item of msg.edits) {
+              const range = new vscode.Range(
+                document.positionAt(item.startOffset),
+                document.positionAt(item.endOffset)
+              );
+              edit.replace(document.uri, range, item.newText);
+            }
+          } else {
+            const fullRange = new vscode.Range(
+              document.positionAt(0),
+              document.positionAt(currentText.length)
+            );
+            edit.replace(document.uri, fullRange, msg.content);
+          }
           await vscode.workspace.applyEdit(edit);
         } finally {
           isApplyingEdit = false;
@@ -117,13 +143,12 @@ class XspecCustomEditorProvider {
         return;
       }
       try {
-        const { metadata: rawMeta, body } = mods.parseXspecDocument(document.getText());
-        const metadata = mods.validateXspecMetadata(rawMeta);
-        const ast = mods.validateXspecBody(body, metadata);
+        const rawSource = document.getText();
+        mods.parseXspecAst(rawSource);
         if (inErrorState) {
           renderFull();
         } else {
-          webviewPanel.webview.postMessage({ type: "externalUpdate", metadata, ast });
+          webviewPanel.webview.postMessage({ type: "externalUpdate", rawSource });
         }
       } catch (err) {
         inErrorState = true;
