@@ -1,0 +1,229 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { unified } from "unified";
+import remarkParse from "remark-parse";
+import remarkFrontmatter from "remark-frontmatter";
+import remarkGfm from "remark-gfm";
+import { VFile } from "vfile";
+import { visit } from "unist-util-visit";
+import { remarkDecisions, isSupportedContainerType } from "../src/remark-decisions.mjs";
+
+const SAMPLE_DOC_LF = `---
+title: "Remark Decisions Test"
+version: "0.1.0"
+decisions:
+  lang:
+    label: "Language"
+    status: "open"
+    selected: "ts"
+    options:
+      ts:
+        label: "TypeScript"
+        pros: ["Type safe"]
+        cons: ["Build step"]
+      go:
+        label: "Go"
+        pros: ["Fast binary"]
+        cons: ["Verbose errors"]
+  store:
+    label: "Store"
+    status: "open"
+    selected: "sqlite"
+    options:
+      sqlite:
+        label: "SQLite"
+        pros: ["Embedded"]
+        cons: ["Single writer"]
+      pg:
+        label: "Postgres"
+        pros: ["MVCC"]
+        cons: ["Service op"]
+constraints:
+  - "lang == go => store == pg"
+---
+
+# Architecture
+
+Using <Decision id="lang" /> (<Choice id="lang" field="label" />).
+
+<Constraint expr="lang == ts => store == sqlite" />
+
+<When decision="lang" is="ts">
+Paragraph 1 inside When.
+
+<When decision="store" in="sqlite,pg">
+> Quoted <Decision id="store" /> note.
+</When>
+</When>
+
+\`\`\`ts
+const ignored: Array<Decision> = [];
+// <When decision="lang" is="go">ignored
+\`\`\`
+
+And inline \`std::vector<When>\` stays literal.
+`;
+
+function parseWithRemarkDecisions(rawSource) {
+  const processor = unified()
+    .use(remarkParse)
+    .use(remarkFrontmatter, ["yaml"])
+    .use(remarkGfm)
+    .use(remarkDecisions);
+  const file = new VFile(rawSource);
+  const tree = processor.parse(file);
+  const transformed = processor.runSync(tree, file);
+  return { tree: transformed, file };
+}
+
+test("isSupportedContainerType — happy path and failure paths", () => {
+  assert.equal(isSupportedContainerType("root"), true);
+  assert.equal(isSupportedContainerType("paragraph"), true);
+  assert.equal(isSupportedContainerType("blockquote"), true);
+  assert.equal(isSupportedContainerType("listItem"), true);
+  assert.equal(isSupportedContainerType("heading"), true);
+  assert.equal(isSupportedContainerType("code"), false);
+  assert.equal(isSupportedContainerType("inlineCode"), false);
+  assert.equal(isSupportedContainerType(""), false);
+});
+
+test("remarkDecisions — happy path transforms LF & CRLF documents and preserves exact offsets", () => {
+  for (const rawSource of [SAMPLE_DOC_LF, SAMPLE_DOC_LF.replace(/\n/g, "\r\n")]) {
+    const { tree, file } = parseWithRemarkDecisions(rawSource);
+    assert.ok(file.data.xspecFrontmatterOffsets);
+
+    /** @type {Array<{ type: string, source?: string, expression?: string, id?: string, decision?: string, operator?: string, values?: string[], position?: { start: { line: number, column: number, offset?: number }, end: { line: number, column: number, offset?: number } } }>} */
+    const custom = [];
+    visit(tree, (node) => {
+      if (
+        node.type === "decision" ||
+        node.type === "choice" ||
+        node.type === "when" ||
+        node.type === "constraint"
+      ) {
+        custom.push(/** @type {typeof custom[number]} */ (node));
+      }
+    });
+
+    const fmConstraint = custom.find((n) => n.type === "constraint" && n.source === "frontmatter");
+    const bodyConstraint = custom.find((n) => n.type === "constraint" && n.source === "body");
+    const langDecision = custom.find((n) => n.type === "decision" && n.id === "lang");
+    const langChoice = custom.find((n) => n.type === "choice" && n.id === "lang");
+    const whenOuter = custom.find((n) => n.type === "when" && n.decision === "lang");
+    const whenInner = custom.find((n) => n.type === "when" && n.decision === "store");
+
+    assert.ok(fmConstraint);
+    assert.equal(fmConstraint.expression, "lang == go => store == pg");
+    assert.ok(bodyConstraint);
+    assert.equal(bodyConstraint.expression, "lang == ts => store == sqlite");
+    assert.ok(langDecision?.position?.start?.offset !== undefined);
+    assert.equal(
+      rawSource.slice(langDecision.position.start.offset, langDecision.position.end.offset),
+      '<Decision id="lang" />'
+    );
+    assert.ok(langChoice?.position?.start?.offset !== undefined);
+    assert.equal(
+      rawSource.slice(langChoice.position.start.offset, langChoice.position.end.offset),
+      '<Choice id="lang" field="label" />'
+    );
+    assert.ok(whenOuter);
+    assert.equal(whenOuter.operator, "is");
+    assert.deepEqual(whenOuter.values, ["ts"]);
+    assert.ok(whenInner);
+    assert.equal(whenInner.operator, "in");
+    assert.deepEqual(whenInner.values, ["sqlite", "pg"]);
+    assert.equal(custom.filter((n) => n.type === "when").length, 2);
+  }
+});
+
+test("remarkDecisions — happy path lifts paragraph-absorbed </When> cleanly", () => {
+  const tightClose = `---
+title: "Tight Close"
+version: "0.1.0"
+decisions:
+  lang:
+    label: "Lang"
+    status: "open"
+    selected: "ts"
+    options:
+      ts:
+        label: "TS"
+        pros: ["Types"]
+        cons: ["Build"]
+      go:
+        label: "Go"
+        pros: ["Fast"]
+        cons: ["Verbose"]
+---
+
+<When decision="lang" not="go">
+Paragraph without blank line before closing tag.
+</When>
+`;
+  const { tree } = parseWithRemarkDecisions(tightClose);
+  const whenNodes = tree.children.filter((n) => n.type === "when");
+  assert.equal(whenNodes.length, 1);
+  const whenNode = /** @type {import("../src/ast-types.d.ts").WhenNode} */ (whenNodes[0]);
+  assert.equal(whenNode.operator, "not");
+  assert.equal(whenNode.children.length, 1);
+  assert.equal(whenNode.children[0].type, "paragraph");
+  assert.ok(
+    tightClose.slice(whenNode.position.start.offset, whenNode.position.end.offset).endsWith("</When>")
+  );
+});
+
+test("remarkDecisions — failure path 1: rejects invalid options and non-root trees", () => {
+  // @ts-expect-error testing runtime check
+  assert.throws(() => remarkDecisions("bad"), {
+    name: "TypeError",
+    message: /remarkDecisions options must be a plain object/,
+  });
+  const transformer = remarkDecisions();
+  // @ts-expect-error testing runtime check
+  assert.throws(() => transformer({ type: "paragraph", children: [] }, new VFile("hi")), {
+    name: "TypeError",
+    message: /expected a valid mdast Root tree/,
+  });
+});
+
+test("remarkDecisions — failure path 2: rejects malformed xspec JSX tags and mismatched When blocks", () => {
+  const wrap = (body) => `---
+title: "Invalid"
+version: "0.1.0"
+decisions:
+  a:
+    label: "A"
+    status: "open"
+    selected: "x"
+    options:
+      x:
+        label: "X"
+        pros: ["p"]
+        cons: ["c"]
+      y:
+        label: "Y"
+        pros: ["p"]
+        cons: ["c"]
+---
+
+${body}
+`;
+  assert.throws(() => parseWithRemarkDecisions(wrap('<Decision id="a">')), {
+    message: /<Decision \/> must be self-closing/,
+  });
+  assert.throws(() => parseWithRemarkDecisions(wrap('<When decision="a" is="x" />')), {
+    message: /<When> cannot be self-closing/,
+  });
+  assert.throws(() => parseWithRemarkDecisions(wrap('<When decision="a" is="x">\nOpen')), {
+    message: /Unclosed <When decision="a">/,
+  });
+  assert.throws(() => parseWithRemarkDecisions(wrap('Orphan\n</When>')), {
+    message: /Unexpected closing <\/When>/,
+  });
+  assert.throws(() => parseWithRemarkDecisions(wrap('<When decision="a" in="x">\nHi\n</When>')), {
+    message: /<When in="\.\.\."> must specify at least 2/,
+  });
+  assert.throws(() => parseWithRemarkDecisions(wrap('<Decision id="a" id="a" />')), {
+    message: /Duplicate attribute 'id'/,
+  });
+});

@@ -3,6 +3,7 @@ import path from "node:path";
 import os from "node:os";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import esbuild from "esbuild";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = path.resolve(__dirname, "..");
@@ -12,21 +13,75 @@ const EXT_SRC_DIR = path.join(EXT_DIR, "src");
 const DIST_DIR = path.join(ROOT_DIR, "dist");
 
 /**
- * Copies `src/*.mjs` into `extension/src/` so the extension package is self-contained.
- * @returns {void}
+ * Builds the minified browser/webview runtime bundle (`XspecRuntime` global) with
+ * pure-JS `decode-named-character-reference` resolution so it runs in both DOM and `node:vm`.
+ * @returns {string}
  */
-export function syncExtensionSources() {
-  fs.rmSync(EXT_SRC_DIR, { recursive: true, force: true });
-  fs.mkdirSync(EXT_SRC_DIR, { recursive: true });
-  for (const entry of fs.readdirSync(SRC_DIR, { withFileTypes: true })) {
-    if (entry.isFile() && entry.name.endsWith(".mjs")) {
-      fs.copyFileSync(path.join(SRC_DIR, entry.name), path.join(EXT_SRC_DIR, entry.name));
-    }
-  }
+export function buildBrowserRuntimeBundleCode() {
+  const entryPath = path.join(SRC_DIR, "browser-runtime-entry.mjs");
+  const decodePath = fileURLToPath(import.meta.resolve("decode-named-character-reference"));
+  const result = esbuild.buildSync({
+    entryPoints: [entryPath],
+    bundle: true,
+    write: false,
+    format: "iife",
+    globalName: "XspecRuntime",
+    platform: "browser",
+    target: ["es2020"],
+    minify: true,
+    alias: {
+      "decode-named-character-reference": decodePath,
+    },
+  });
+  return result.outputFiles[0].text.replace(/<\/script/gi, "<\\/script");
 }
 
 /**
- * Builds `dist/xspec-editor.vsix` with zero third-party dependencies.
+ * Bundles self-contained `.mjs` modules and `browser-runtime.bundle.js` into `targetDir`
+ * so packaged VSIX and sidecar deployments require zero `node_modules` at runtime.
+ * @param {string} targetDir
+ * @returns {void}
+ */
+export function bundleSourcesToDir(targetDir) {
+  if (typeof targetDir !== "string" || !targetDir.trim()) {
+    throw new TypeError("CRITICAL: bundleSourcesToDir requires a non-empty targetDir path.");
+  }
+
+  fs.rmSync(targetDir, { recursive: true, force: true });
+  fs.mkdirSync(targetDir, { recursive: true });
+
+  const runtimeBundle = buildBrowserRuntimeBundleCode();
+  fs.writeFileSync(path.join(targetDir, "browser-runtime.bundle.js"), runtimeBundle, "utf8");
+
+  const entryPoints = fs
+    .readdirSync(SRC_DIR, { withFileTypes: true })
+    .filter((entry) => entry.isFile() && entry.name.endsWith(".mjs"))
+    .map((entry) => path.join(SRC_DIR, entry.name));
+
+  esbuild.buildSync({
+    entryPoints,
+    outdir: targetDir,
+    bundle: true,
+    splitting: true,
+    chunkNames: "chunks/[name]-[hash]",
+    outExtension: { ".js": ".mjs" },
+    format: "esm",
+    platform: "node",
+    target: ["node20"],
+    external: ["esbuild"],
+  });
+}
+
+/**
+ * Bundles `src/*.mjs` and `browser-runtime.bundle.js` into `extension/src/`.
+ * @returns {void}
+ */
+export function syncExtensionSources() {
+  bundleSourcesToDir(EXT_SRC_DIR);
+}
+
+/**
+ * Builds `dist/xspec-editor.vsix` as a self-contained extension package.
  * @returns {{ vsixPath: string, version: string }}
  */
 export function buildVsixPackage() {

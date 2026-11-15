@@ -1,0 +1,22 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "strict": true,
+    "noEmit": true,
+    "allowJs": true,
+    "checkJs": false,
+    "skipLibCheck": true
+  },
+  "include": [
+    "src/ast-types.d.ts",
+    "src/remark-decisions.mjs",
+    "src/remark-constraint-graph.mjs",
+    "src/rehype-xspec.mjs",
+    "src/persistence.mjs",
+    "src/frontmatter.mjs",
+    "src/compiler.mjs",
+    "src/browser-runtime-entry.mjs"
+  ]
+}

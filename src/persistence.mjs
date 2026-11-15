@@ -1,0 +1,991 @@
+// @ts-check
+/**
+ * Offset-based `.mdo` / `.opt.md` persistence module (`persistence.mjs`).
+ * Applies surgical byte/character range edits computed from frontmatter offsets and
+ * `mdast` `node.position` spans so unrelated comments, whitespace, and prose remain untouched.
+ */
+
+import { visit } from "unist-util-visit";
+import { formatCommentsYamlBlock } from "./frontmatter.mjs";
+import { parseConstraintExpr } from "./sat-solver.mjs";
+import { matchesWhenCondition, resolveChoiceValue } from "./rehype-xspec.mjs";
+
+/**
+ * @typedef {import("mdast").Root} MdastRoot
+ * @typedef {import("mdast").RootContent} MdastRootContent
+ * @typedef {import("./ast-types.d.ts").DecisionNode} DecisionNode
+ * @typedef {import("./ast-types.d.ts").ChoiceNode} ChoiceNode
+ * @typedef {import("./ast-types.d.ts").WhenNode} WhenNode
+ * @typedef {import("./ast-types.d.ts").ConstraintNode} ConstraintNode
+ * @typedef {import("./ast-types.d.ts").OffsetEdit} OffsetEdit
+ * @typedef {import("./ast-types.d.ts").ParsedXspecAstResult} ParsedXspecAstResult
+ * @typedef {import("./ast-types.d.ts").ValidatedXspecMetadata} ValidatedXspecMetadata
+ * @typedef {import("./ast-types.d.ts").ResolvedDecisionState} ResolvedDecisionState
+ * @typedef {import("./ast-types.d.ts").XspecCommentEntry} XspecCommentEntry
+ * @typedef {import("./ast-types.d.ts").DecisionFieldOffsets} DecisionFieldOffsets
+ * @typedef {import("./ast-types.d.ts").MaterializeResult} MaterializeResult
+ */
+
+const RESERVED_YAML_WORDS = new Set(["true", "false", "null", "yes", "no", "on", "off", "~"]);
+
+/**
+ * Checks whether a value is a non-null plain object.
+ * @param {unknown} value
+ * @returns {value is Record<string, unknown>}
+ */
+function isPlainObject(value) {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/**
+ * Type guard verifying a `ParsedXspecAstResult` structure before offset splicing.
+ * @param {unknown} value
+ * @returns {value is ParsedXspecAstResult}
+ */
+function isParsedAstResult(value) {
+  return (
+    isPlainObject(value) &&
+    isPlainObject(value.tree) &&
+    isPlainObject(value.metadata) &&
+    isPlainObject(value.frontmatterOffsets) &&
+    isPlainObject(value.constraintGraph)
+  );
+}
+
+/**
+ * Validates and narrows a `ParsedXspecAstResult` structure before offset splicing.
+ * @param {unknown} parsedAst
+ * @param {string} caller
+ * @returns {ParsedXspecAstResult}
+ */
+function assertParsedAst(parsedAst, caller) {
+  if (!isParsedAstResult(parsedAst)) {
+    throw new TypeError(`CRITICAL: ${caller} requires a valid ParsedXspecAstResult.`);
+  }
+  return parsedAst;
+}
+
+/**
+ * Formats an option ID or nullable scalar for clean single-line YAML frontmatter replacement.
+ * @param {string | null} value
+ * @returns {string}
+ */
+function formatSelectedYamlScalar(value) {
+  if (value === null) {
+    return "null";
+  }
+  if (/^[a-zA-Z0-9_-]+$/.test(value) && !RESERVED_YAML_WORDS.has(value.toLowerCase()) && !/^-?\d+(\.\d+)?$/.test(value)) {
+    return value;
+  }
+  return JSON.stringify(value);
+}
+
+/**
+ * Applies a set of non-overlapping character offset edits to `rawSource`.
+ * @param {string} rawSource
+ * @param {OffsetEdit[]} edits
+ * @returns {string}
+ */
+export function applyOffsetEdits(rawSource, edits) {
+  if (typeof rawSource !== "string") {
+    throw new TypeError("CRITICAL: applyOffsetEdits requires rawSource to be a string.");
+  }
+  if (!Array.isArray(edits)) {
+    throw new TypeError("CRITICAL: applyOffsetEdits requires edits to be an array.");
+  }
+
+  if (edits.length === 0) {
+    return rawSource;
+  }
+
+  /** @type {OffsetEdit[]} */
+  const validated = edits.map((edit, idx) => {
+    if (!isPlainObject(edit)) {
+      throw new TypeError(`CRITICAL: OffsetEdit at index ${idx} must be a plain object.`);
+    }
+    const { startOffset, endOffset, newText } = edit;
+    if (
+      typeof startOffset !== "number" ||
+      !Number.isInteger(startOffset) ||
+      startOffset < 0
+    ) {
+      throw new RangeError(`CRITICAL: OffsetEdit[${idx}].startOffset must be a non-negative integer.`);
+    }
+    if (
+      typeof endOffset !== "number" ||
+      !Number.isInteger(endOffset) ||
+      endOffset < startOffset ||
+      endOffset > rawSource.length
+    ) {
+      throw new RangeError(
+        `CRITICAL: OffsetEdit[${idx}] range [${startOffset}, ${endOffset}) exceeds source length ${rawSource.length}.`
+      );
+    }
+    if (typeof newText !== "string") {
+      throw new TypeError(`CRITICAL: OffsetEdit[${idx}].newText must be a string.`);
+    }
+    return { startOffset, endOffset, newText };
+  });
+
+  const sortedDesc = [...validated].sort((a, b) => {
+    if (b.startOffset !== a.startOffset) {
+      return b.startOffset - a.startOffset;
+    }
+    return b.endOffset - a.endOffset;
+  });
+
+  // Check ascending non-overlap invariant for clearer diagnostics
+  const sortedAsc = [...sortedDesc].reverse();
+  for (let i = 1; i < sortedAsc.length; i += 1) {
+    const prev = sortedAsc[i - 1];
+    const curr = sortedAsc[i];
+    if (curr.startOffset < prev.endOffset) {
+      throw new Error(
+        `CRITICAL: Overlapping OffsetEdit ranges [${prev.startOffset}, ${prev.endOffset}) and [${curr.startOffset}, ${curr.endOffset}).`
+      );
+    }
+    if (
+      prev.startOffset === prev.endOffset &&
+      curr.startOffset === curr.endOffset &&
+      prev.startOffset === curr.startOffset
+    ) {
+      throw new Error(
+        `CRITICAL: Duplicate zero-width OffsetEdit at offset ${curr.startOffset}.`
+      );
+    }
+  }
+
+  let result = rawSource;
+  for (const edit of sortedDesc) {
+    result = result.slice(0, edit.startOffset) + edit.newText + result.slice(edit.endOffset);
+  }
+  return result;
+}
+
+/**
+ * Splices an updated `selected` option (or `null`) into frontmatter via exact offsets.
+ * @param {string} rawSource
+ * @param {string} decisionId
+ * @param {string | null} selectedOptionId
+ * @param {ParsedXspecAstResult} parsedAst
+ * @returns {{ output: string, edits: OffsetEdit[] }}
+ */
+export function spliceDecisionSelection(rawSource, decisionId, selectedOptionId, parsedAst) {
+  if (typeof rawSource !== "string" || !rawSource) {
+    throw new TypeError("CRITICAL: spliceDecisionSelection requires a non-empty rawSource string.");
+  }
+  if (typeof decisionId !== "string" || !decisionId.trim()) {
+    throw new TypeError("CRITICAL: spliceDecisionSelection requires a non-empty decisionId.");
+  }
+  if (selectedOptionId !== null && (typeof selectedOptionId !== "string" || !selectedOptionId.trim())) {
+    throw new TypeError("CRITICAL: selectedOptionId must be null or a non-empty string.");
+  }
+  const ast = assertParsedAst(parsedAst, "spliceDecisionSelection");
+
+  const decisionSpec = ast.metadata.decisions[decisionId];
+  if (!decisionSpec) {
+    throw new Error(`CRITICAL: Unknown decision '${decisionId}' in spliceDecisionSelection.`);
+  }
+  if (decisionSpec.status === "locked") {
+    throw new Error(`CRITICAL: Decision '${decisionId}' is locked and cannot change selection.`);
+  }
+  if (
+    selectedOptionId !== null &&
+    !Object.prototype.hasOwnProperty.call(decisionSpec.options, selectedOptionId)
+  ) {
+    throw new Error(
+      `CRITICAL: Option '${selectedOptionId}' does not exist on decision '${decisionId}'.`
+    );
+  }
+
+  const decOffsets = ast.frontmatterOffsets.decisions[decisionId];
+  if (!decOffsets) {
+    throw new Error(`CRITICAL: Missing frontmatter offsets for decision '${decisionId}'.`);
+  }
+
+  const formatted = formatSelectedYamlScalar(selectedOptionId);
+  const eol = ast.frontmatterOffsets.eol;
+  /** @type {OffsetEdit} */
+  const edit = decOffsets.selected
+    ? {
+        startOffset: decOffsets.selected.startOffset,
+        endOffset: decOffsets.selected.endOffset,
+        newText: formatted,
+      }
+    : {
+        startOffset: decOffsets.statusLineEndOffset,
+        endOffset: decOffsets.statusLineEndOffset,
+        newText: `    selected: ${formatted}${eol}`,
+      };
+
+  const edits = [edit];
+  return { output: applyOffsetEdits(rawSource, edits), edits };
+}
+
+/**
+ * Helper building non-overlapping frontmatter edits for updating/inserting a decision's fields.
+ * @param {DecisionFieldOffsets} decOffsets
+ * @param {"\n" | "\r\n"} eol
+ * @param {{ status?: "open" | "locked", selected?: string | null, rationale?: string }} fields
+ * @returns {OffsetEdit[]}
+ */
+function buildDecisionFieldEdits(decOffsets, eol, fields) {
+  /** @type {OffsetEdit[]} */
+  const edits = [];
+  /** @type {string[]} */
+  const insertLines = [];
+
+  if (fields.status !== undefined) {
+    if (decOffsets.status) {
+      edits.push({
+        startOffset: decOffsets.status.startOffset,
+        endOffset: decOffsets.status.endOffset,
+        newText: fields.status,
+      });
+    } else {
+      insertLines.push(`    status: ${fields.status}${eol}`);
+    }
+  }
+
+  if (fields.selected !== undefined) {
+    const formatted = formatSelectedYamlScalar(fields.selected);
+    if (decOffsets.selected) {
+      edits.push({
+        startOffset: decOffsets.selected.startOffset,
+        endOffset: decOffsets.selected.endOffset,
+        newText: formatted,
+      });
+    } else {
+      insertLines.push(`    selected: ${formatted}${eol}`);
+    }
+  }
+
+  if (fields.rationale !== undefined) {
+    const formattedRationale = JSON.stringify(fields.rationale);
+    if (decOffsets.rationale) {
+      edits.push({
+        startOffset: decOffsets.rationale.startOffset,
+        endOffset: decOffsets.rationale.endOffset,
+        newText: formattedRationale,
+      });
+    } else {
+      insertLines.push(`    rationale: ${formattedRationale}${eol}`);
+    }
+  }
+
+  if (insertLines.length > 0) {
+    edits.push({
+      startOffset: decOffsets.statusLineEndOffset,
+      endOffset: decOffsets.statusLineEndOffset,
+      newText: insertLines.join(""),
+    });
+  }
+
+  return edits;
+}
+
+/**
+ * Splices updated `status` ("open" | "locked"), and optional `selected` / `rationale`, into frontmatter.
+ * @param {string} rawSource
+ * @param {string} decisionId
+ * @param {"open" | "locked"} nextStatus
+ * @param {{ parsedAst?: ParsedXspecAstResult, selected?: string | null, rationale?: string }} [options={}]
+ * @returns {{ output: string, edits: OffsetEdit[] }}
+ */
+export function spliceDecisionStatus(rawSource, decisionId, nextStatus, options = {}) {
+  if (typeof rawSource !== "string" || !rawSource) {
+    throw new TypeError("CRITICAL: spliceDecisionStatus requires a non-empty rawSource string.");
+  }
+  if (typeof decisionId !== "string" || !decisionId.trim()) {
+    throw new TypeError("CRITICAL: spliceDecisionStatus requires a non-empty decisionId.");
+  }
+  if (nextStatus !== "open" && nextStatus !== "locked") {
+    throw new TypeError("CRITICAL: nextStatus must be 'open' or 'locked'.");
+  }
+  if (!isPlainObject(options)) {
+    throw new TypeError("CRITICAL: spliceDecisionStatus options must be a plain object.");
+  }
+  for (const key of Object.keys(options)) {
+    if (key !== "parsedAst" && key !== "selected" && key !== "rationale") {
+      throw new TypeError(`CRITICAL: Unknown option '${key}' in spliceDecisionStatus.`);
+    }
+  }
+
+  const ast = assertParsedAst(options.parsedAst, "spliceDecisionStatus");
+  const decisionSpec = ast.metadata.decisions[decisionId];
+  if (!decisionSpec) {
+    throw new Error(`CRITICAL: Unknown decision '${decisionId}' in spliceDecisionStatus.`);
+  }
+
+  if (options.selected !== undefined) {
+    if (options.selected !== null && (typeof options.selected !== "string" || !options.selected.trim())) {
+      throw new TypeError("CRITICAL: options.selected must be null or a non-empty string.");
+    }
+    if (
+      options.selected !== null &&
+      !Object.prototype.hasOwnProperty.call(decisionSpec.options, options.selected)
+    ) {
+      throw new Error(
+        `CRITICAL: Option '${options.selected}' does not exist on decision '${decisionId}'.`
+      );
+    }
+  }
+  if (options.rationale !== undefined && typeof options.rationale !== "string") {
+    throw new TypeError("CRITICAL: options.rationale must be a string.");
+  }
+
+  const effectiveSelected = options.selected !== undefined ? options.selected : decisionSpec.selected;
+  if (nextStatus === "locked" && effectiveSelected === null) {
+    throw new Error(
+      `CRITICAL: Cannot lock decision '${decisionId}' when no option is selected.`
+    );
+  }
+
+  const decOffsets = ast.frontmatterOffsets.decisions[decisionId];
+  if (!decOffsets) {
+    throw new Error(`CRITICAL: Missing frontmatter offsets for decision '${decisionId}'.`);
+  }
+
+  const edits = buildDecisionFieldEdits(decOffsets, ast.frontmatterOffsets.eol, {
+    status: nextStatus,
+    selected: options.selected,
+    rationale: options.rationale,
+  });
+
+  return { output: applyOffsetEdits(rawSource, edits), edits };
+}
+
+/**
+ * Validates comment list items before serializing into frontmatter.
+ * @param {XspecCommentEntry[]} comments
+ * @returns {Array<Record<string, unknown>>}
+ */
+function validateCommentEntries(comments) {
+  if (!Array.isArray(comments)) {
+    throw new TypeError("CRITICAL: comments must be an array.");
+  }
+  return comments.map((entry, idx) => {
+    if (!isPlainObject(entry)) {
+      throw new TypeError(`CRITICAL: comments[${idx}] must be a plain object.`);
+    }
+    if (typeof entry.id !== "string" || !entry.id.trim()) {
+      throw new TypeError(`CRITICAL: comments[${idx}].id must be a non-empty string.`);
+    }
+    if (typeof entry.target !== "string" || !entry.target.trim()) {
+      throw new TypeError(`CRITICAL: comments[${idx}].target must be a non-empty string.`);
+    }
+    if (typeof entry.text !== "string" || !entry.text.trim()) {
+      throw new TypeError(`CRITICAL: comments[${idx}].text must be a non-empty string.`);
+    }
+    if (typeof entry.resolved !== "boolean") {
+      throw new TypeError(`CRITICAL: comments[${idx}].resolved must be a boolean.`);
+    }
+    return {
+      id: entry.id.trim(),
+      target: entry.target.trim(),
+      text: entry.text,
+      resolved: entry.resolved,
+      ...(entry.quote !== undefined ? { quote: String(entry.quote) } : {}),
+      ...(entry.author !== undefined ? { author: String(entry.author) } : {}),
+      ...(entry.created_at !== undefined ? { created_at: String(entry.created_at) } : {}),
+    };
+  });
+}
+
+/**
+ * Splices updated `comments` into frontmatter while leaving all other lines untouched.
+ * @param {string} rawSource
+ * @param {XspecCommentEntry[]} comments
+ * @param {ParsedXspecAstResult} parsedAst
+ * @returns {{ output: string, edits: OffsetEdit[] }}
+ */
+export function spliceCommentsUpdate(rawSource, comments, parsedAst) {
+  if (typeof rawSource !== "string" || !rawSource) {
+    throw new TypeError("CRITICAL: spliceCommentsUpdate requires a non-empty rawSource string.");
+  }
+  const ast = assertParsedAst(parsedAst, "spliceCommentsUpdate");
+  const normalizedComments = validateCommentEntries(comments);
+  const blockText = formatCommentsYamlBlock(normalizedComments, ast.frontmatterOffsets.eol);
+
+  const existingBlock = ast.frontmatterOffsets.commentsBlock;
+  /** @type {OffsetEdit[]} */
+  const edits = [];
+
+  if (existingBlock) {
+    edits.push({
+      startOffset: existingBlock.startOffset,
+      endOffset: existingBlock.endOffset,
+      newText: blockText,
+    });
+  } else if (blockText.length > 0) {
+    const insertAt = ast.frontmatterOffsets.closingFenceStartOffset;
+    edits.push({
+      startOffset: insertAt,
+      endOffset: insertAt,
+      newText: blockText,
+    });
+  }
+
+  return { output: applyOffsetEdits(rawSource, edits), edits };
+}
+
+/**
+ * Recursively collects decision IDs referenced inside a boolean constraint AST.
+ * @param {Record<string, unknown>} node
+ * @param {Set<string>} out
+ * @returns {void}
+ */
+function collectExprDecisionIds(node, out) {
+  if (!isPlainObject(node)) {
+    return;
+  }
+  if (node.type === "atom" && typeof node.decisionId === "string") {
+    out.add(node.decisionId);
+    return;
+  }
+  if (node.type === "not" && isPlainObject(node.child)) {
+    collectExprDecisionIds(node.child, out);
+    return;
+  }
+  if (isPlainObject(node.left)) {
+    collectExprDecisionIds(node.left, out);
+  }
+  if (isPlainObject(node.right)) {
+    collectExprDecisionIds(node.right, out);
+  }
+}
+
+/**
+ * Checks whether a constraint expression references at least one materialized decision ID.
+ * @param {string} expr
+ * @param {ValidatedXspecMetadata} metadata
+ * @param {Set<string>} targetSet
+ * @returns {boolean}
+ */
+function constraintReferencesMaterializedDecision(expr, metadata, targetSet) {
+  const ast = parseConstraintExpr(expr, metadata.decisions);
+  /** @type {Set<string>} */
+  const ids = new Set();
+  collectExprDecisionIds(ast, ids);
+  for (const id of ids) {
+    if (targetSet.has(id)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Expands a single-tag deletion span to consume its own whole-line indentation and single newline
+ * when the tag stands alone on a line, bounded strictly by `[minFloor, maxCeiling]`.
+ * @param {string} rawSource
+ * @param {number} tagStart
+ * @param {number} tagEnd
+ * @param {number} minFloor
+ * @param {number} maxCeiling
+ * @returns {{ startOffset: number, endOffset: number }}
+ */
+function computeLineAwareRemovalSpan(rawSource, tagStart, tagEnd, minFloor, maxCeiling) {
+  let lineStart = tagStart;
+  while (lineStart > minFloor && (rawSource[lineStart - 1] === " " || rawSource[lineStart - 1] === "\t")) {
+    lineStart -= 1;
+  }
+  const precededByLineBreak = lineStart === 0 || rawSource[lineStart - 1] === "\n";
+
+  let afterEnd = tagEnd;
+  while (afterEnd < maxCeiling && (rawSource[afterEnd] === " " || rawSource[afterEnd] === "\t")) {
+    afterEnd += 1;
+  }
+
+  let eolLen = 0;
+  if (afterEnd + 1 < maxCeiling && rawSource[afterEnd] === "\r" && rawSource[afterEnd + 1] === "\n") {
+    eolLen = 2;
+  } else if (afterEnd < maxCeiling && rawSource[afterEnd] === "\n") {
+    eolLen = 1;
+  } else if (afterEnd === rawSource.length && afterEnd <= maxCeiling) {
+    // At EOF with nothing after the tag on its own line
+    return precededByLineBreak ? { startOffset: lineStart, endOffset: afterEnd } : { startOffset: tagStart, endOffset: tagEnd };
+  }
+
+  if (precededByLineBreak && lineStart >= minFloor && eolLen > 0) {
+    return { startOffset: lineStart, endOffset: afterEnd + eolLen };
+  }
+
+  return { startOffset: tagStart, endOffset: tagEnd };
+}
+
+/**
+ * Finds the nearest valid `start.offset` among subsequent sibling mdast nodes, bounded by `maxCeiling`.
+ * @param {Array<MdastRootContent>} children
+ * @param {number} startIndex
+ * @param {number} maxCeiling
+ * @returns {number}
+ */
+function findNextStartOffset(children, startIndex, maxCeiling) {
+  for (let j = startIndex; j < children.length; j += 1) {
+    const startOffset = children[j].position?.start?.offset;
+    if (typeof startOffset === "number") {
+      return Math.min(maxCeiling, startOffset);
+    }
+  }
+  return maxCeiling;
+}
+
+/**
+ * Walks an mdast container's children to collect exact body offset edits for selective materialization.
+ * @param {string} rawSource
+ * @param {Array<MdastRootContent>} children
+ * @param {Set<string>} targetSet
+ * @param {ValidatedXspecMetadata} metadata
+ * @param {ResolvedDecisionState} resolved
+ * @param {number} minFloor
+ * @param {number} maxCeiling
+ * @param {OffsetEdit[]} bodyEdits
+ * @param {boolean} allowUndecided
+ * @returns {void}
+ */
+function collectBodyMaterializationEdits(
+  rawSource,
+  children,
+  targetSet,
+  metadata,
+  resolved,
+  minFloor,
+  maxCeiling,
+  bodyEdits,
+  allowUndecided
+) {
+  let cursorFloor = minFloor;
+
+  for (let i = 0; i < children.length; i += 1) {
+    const child = children[i];
+    const nextCeiling = findNextStartOffset(children, i + 1, maxCeiling);
+
+    if (child.type === "decision") {
+      if (targetSet.has(child.id)) {
+        const startOffset = child.position?.start?.offset;
+        const endOffset = child.position?.end?.offset;
+        if (typeof startOffset !== "number" || typeof endOffset !== "number") {
+          throw new Error(`CRITICAL: DecisionNode '${child.id}' is missing exact source offsets.`);
+        }
+        const optId = resolved.effectiveSelections[child.id];
+        if (!optId && !allowUndecided) {
+          throw new Error(
+            `CRITICAL: Cannot materialize decision '${child.id}' because no option is selected or implied.`
+          );
+        }
+        const decSpec = metadata.decisions[child.id];
+        const newText = optId
+          ? `**${decSpec.options[optId].label}**`
+          : `**[OPEN: ${decSpec.label || child.id}]**`;
+        bodyEdits.push({ startOffset, endOffset, newText });
+        cursorFloor = Math.max(cursorFloor, endOffset);
+      }
+      continue;
+    }
+
+    if (child.type === "choice") {
+      if (targetSet.has(child.id)) {
+        const startOffset = child.position?.start?.offset;
+        const endOffset = child.position?.end?.offset;
+        if (typeof startOffset !== "number" || typeof endOffset !== "number") {
+          throw new Error(`CRITICAL: ChoiceNode '${child.id}' is missing exact source offsets.`);
+        }
+        const value = resolveChoiceValue(child, metadata, resolved);
+        if (value === null && !allowUndecided) {
+          throw new Error(
+            `CRITICAL: Cannot materialize Choice '${child.id}.${child.field}' while '${child.id}' is undecided.`
+          );
+        }
+        const decSpec = metadata.decisions[child.id];
+        const newText = value !== null ? value : `[TBD: ${decSpec.label || child.id}]`;
+        bodyEdits.push({ startOffset, endOffset, newText });
+        cursorFloor = Math.max(cursorFloor, endOffset);
+      }
+      continue;
+    }
+
+    if (child.type === "constraint") {
+      if (child.source === "body" && constraintReferencesMaterializedDecision(child.expression, metadata, targetSet)) {
+        const startOffset = child.position?.start?.offset;
+        const endOffset = child.position?.end?.offset;
+        if (typeof startOffset !== "number" || typeof endOffset !== "number") {
+          throw new Error("CRITICAL: Body ConstraintNode is missing exact source offsets.");
+        }
+        const span = computeLineAwareRemovalSpan(rawSource, startOffset, endOffset, cursorFloor, nextCeiling);
+        bodyEdits.push({ startOffset: span.startOffset, endOffset: span.endOffset, newText: "" });
+        cursorFloor = Math.max(cursorFloor, span.endOffset);
+      }
+      continue;
+    }
+
+    if (child.type === "when") {
+      const startOffset = child.position?.start?.offset;
+      const endOffset = child.position?.end?.offset;
+      if (typeof startOffset !== "number" || typeof endOffset !== "number") {
+        throw new Error(`CRITICAL: WhenNode for '${child.decision}' is missing exact source offsets.`);
+      }
+
+      if (!targetSet.has(child.decision)) {
+        const innerFloor = startOffset + child.openRaw.length;
+        const innerCeiling = endOffset - child.closeRaw.length;
+        collectBodyMaterializationEdits(
+          rawSource,
+          /** @type {MdastRootContent[]} */ (child.children),
+          targetSet,
+          metadata,
+          resolved,
+          innerFloor,
+          innerCeiling,
+          bodyEdits,
+          allowUndecided
+        );
+        cursorFloor = Math.max(cursorFloor, endOffset);
+        continue;
+      }
+
+      const isMatch = matchesWhenCondition(child, metadata, resolved);
+      if (!isMatch) {
+        const span = computeLineAwareRemovalSpan(rawSource, startOffset, endOffset, cursorFloor, nextCeiling);
+        bodyEdits.push({ startOffset: span.startOffset, endOffset: span.endOffset, newText: "" });
+        cursorFloor = Math.max(cursorFloor, span.endOffset);
+        continue;
+      }
+
+      const openStart = startOffset;
+      const openEnd = openStart + child.openRaw.length;
+      const closeEnd = endOffset;
+      const closeStart = closeEnd - child.closeRaw.length;
+
+      const firstChildStart =
+        child.children.length > 0 && typeof child.children[0].position?.start?.offset === "number"
+          ? Math.min(closeStart, /** @type {number} */ (child.children[0].position.start.offset))
+          : closeStart;
+
+      const openSpan = computeLineAwareRemovalSpan(rawSource, openStart, openEnd, cursorFloor, firstChildStart);
+      bodyEdits.push({ startOffset: openSpan.startOffset, endOffset: openSpan.endOffset, newText: "" });
+
+      collectBodyMaterializationEdits(
+        rawSource,
+        /** @type {MdastRootContent[]} */ (child.children),
+        targetSet,
+        metadata,
+        resolved,
+        openSpan.endOffset,
+        closeStart,
+        bodyEdits,
+        allowUndecided
+      );
+
+      const lastChildEnd =
+        child.children.length > 0 &&
+        typeof child.children[child.children.length - 1].position?.end?.offset === "number"
+          ? Math.max(
+              openSpan.endOffset,
+              /** @type {number} */ (child.children[child.children.length - 1].position?.end?.offset)
+            )
+          : openSpan.endOffset;
+
+      const closeSpan = computeLineAwareRemovalSpan(rawSource, closeStart, closeEnd, lastChildEnd, nextCeiling);
+      bodyEdits.push({ startOffset: closeSpan.startOffset, endOffset: closeSpan.endOffset, newText: "" });
+      cursorFloor = Math.max(cursorFloor, closeSpan.endOffset);
+      continue;
+    }
+
+    if ("children" in child && Array.isArray(child.children)) {
+      const cStart = child.position?.start?.offset ?? cursorFloor;
+      const cEnd = child.position?.end?.offset ?? nextCeiling;
+      collectBodyMaterializationEdits(
+        rawSource,
+        /** @type {MdastRootContent[]} */ (child.children),
+        targetSet,
+        metadata,
+        resolved,
+        Math.max(cursorFloor, cStart),
+        Math.min(nextCeiling, cEnd),
+        bodyEdits,
+        allowUndecided
+      );
+    }
+  }
+}
+
+/**
+ * Formats the Architecture Decision Records appendix appended after materialization.
+ * @param {ValidatedXspecMetadata} metadata
+ * @param {ResolvedDecisionState} resolved
+ * @param {string[]} materializedIds
+ * @param {"\n" | "\r\n"} eol
+ * @returns {string}
+ */
+function buildAdrSection(metadata, resolved, materializedIds, eol) {
+  /** @type {string[]} */
+  const blocks = [];
+  for (const id of materializedIds) {
+    const dec = metadata.decisions[id];
+    const optId = resolved.effectiveSelections[id];
+    if (!optId) {
+      continue;
+    }
+    const chosen = dec.options[optId];
+    const rejected = Object.entries(dec.options)
+      .filter(([k]) => k !== optId)
+      .map(([, o]) => `  - **${o.label}**: Pros: ${o.pros.join("; ")} | Cons: ${o.cons.join("; ")}`);
+    const statusLabel = dec.status === "locked" ? "Locked" : "Tentative";
+    const lines = [
+      `### ADR — ${dec.label}: ${chosen.label}`,
+      `- **Status:** ${statusLabel}`,
+      ...(dec.rationale && dec.rationale.trim() ? [`- **Rationale:** ${dec.rationale.trim()}`] : []),
+      `- **Accepted Pros:** ${chosen.pros.join("; ")}`,
+      `- **Accepted Trade-offs:** ${chosen.cons.join("; ")}`,
+      ...(rejected.length > 0 ? ["- **Rejected Alternatives:**", ...rejected] : []),
+    ];
+    blocks.push(lines.join(eol));
+  }
+  if (blocks.length === 0) {
+    return "";
+  }
+  return `${eol}---${eol}${eol}## Architecture Decision Records${eol}${eol}${blocks.join(eol + eol)}${eol}`;
+}
+
+/**
+ * Splices selective or full materialization edits across YAML frontmatter and Markdown AST nodes.
+ * @param {string} rawSource
+ * @param {{
+ *   parsedAst?: ParsedXspecAstResult,
+ *   decisions?: string[],
+ *   decisionIds?: string[],
+ *   onlyLocked?: boolean,
+ *   allowUndecided?: boolean,
+ *   appendAdr?: boolean
+ * }} [options={}]
+ * @returns {MaterializeResult}
+ */
+export function spliceMaterializeDecisions(rawSource, options = {}) {
+  if (typeof rawSource !== "string" || !rawSource) {
+    throw new TypeError("CRITICAL: spliceMaterializeDecisions requires a non-empty rawSource string.");
+  }
+  if (typeof options !== "object" || options === null || Array.isArray(options)) {
+    throw new TypeError("CRITICAL: spliceMaterializeDecisions options must be a plain object.");
+  }
+  for (const key of Object.keys(options)) {
+    if (
+      key !== "parsedAst" &&
+      key !== "decisions" &&
+      key !== "decisionIds" &&
+      key !== "onlyLocked" &&
+      key !== "allowUndecided" &&
+      key !== "appendAdr"
+    ) {
+      throw new TypeError(`CRITICAL: Unknown option '${key}' in spliceMaterializeDecisions.`);
+    }
+  }
+  if (options.decisions !== undefined && options.decisionIds !== undefined) {
+    throw new TypeError("CRITICAL: Pass either 'decisionIds' or 'decisions', not both.");
+  }
+  if (options.onlyLocked !== undefined && typeof options.onlyLocked !== "boolean") {
+    throw new TypeError("CRITICAL: options.onlyLocked must be a boolean.");
+  }
+  if (options.allowUndecided !== undefined && typeof options.allowUndecided !== "boolean") {
+    throw new TypeError("CRITICAL: options.allowUndecided must be a boolean.");
+  }
+  if (options.appendAdr !== undefined && typeof options.appendAdr !== "boolean") {
+    throw new TypeError("CRITICAL: options.appendAdr must be a boolean.");
+  }
+
+  const ast = assertParsedAst(options.parsedAst, "spliceMaterializeDecisions");
+  const { metadata, constraintGraph, frontmatterOffsets, tree } = ast;
+  const { resolved } = constraintGraph;
+  const allIds = Object.keys(metadata.decisions);
+  const explicitIds = options.decisionIds !== undefined ? options.decisionIds : options.decisions;
+  const allowUndecided = options.allowUndecided === true;
+
+  /** @type {string[]} */
+  let materializedIds;
+  if (explicitIds !== undefined) {
+    if (!Array.isArray(explicitIds) || explicitIds.length === 0) {
+      throw new TypeError("CRITICAL: decisionIds must be a non-empty array of decision IDs.");
+    }
+    /** @type {Set<string>} */
+    const seen = new Set();
+    materializedIds = [];
+    for (const id of explicitIds) {
+      if (typeof id !== "string" || !id.trim()) {
+        throw new TypeError("CRITICAL: decisionIds entries must be non-empty strings.");
+      }
+      if (!Object.prototype.hasOwnProperty.call(metadata.decisions, id)) {
+        throw new Error(`CRITICAL: Cannot materialize unknown decision '${id}'.`);
+      }
+      if (!seen.has(id)) {
+        seen.add(id);
+        materializedIds.push(id);
+      }
+    }
+  } else if (options.onlyLocked !== false) {
+    materializedIds = allIds.filter((id) => metadata.decisions[id].status === "locked");
+  } else {
+    materializedIds = [...allIds];
+  }
+
+  const targetSet = new Set(materializedIds);
+  const remainingIds = allIds.filter((id) => !targetSet.has(id));
+  const isFullyMaterialized = remainingIds.length === 0 && targetSet.size === allIds.length;
+
+  if (targetSet.size > 0 && !resolved.isSatisfiable) {
+    throw new Error(
+      `CRITICAL: Cannot materialize decisions while SAT constraints conflict: ${resolved.conflicts.join("; ")}`
+    );
+  }
+  if (!allowUndecided) {
+    for (const id of materializedIds) {
+      if (!resolved.effectiveSelections[id]) {
+        throw new Error(
+          `CRITICAL: Cannot materialize decision '${id}' because no option is selected or implied.`
+        );
+      }
+    }
+  }
+
+  visit(tree, (node) => {
+    if (node.type === "decision" || node.type === "choice") {
+      if (typeof node.position?.start?.offset !== "number") {
+        throw new Error(`CRITICAL: AST node '${node.type}' is missing source position offsets.`);
+      }
+    }
+  });
+
+  /** @type {OffsetEdit[]} */
+  const edits = [];
+  const eol = frontmatterOffsets.eol;
+
+  if (isFullyMaterialized) {
+    let stripEnd = frontmatterOffsets.bodyStartOffset;
+    while (
+      stripEnd < rawSource.length &&
+      (rawSource[stripEnd] === "\n" || rawSource[stripEnd] === "\r")
+    ) {
+      stripEnd += 1;
+    }
+    edits.push({ startOffset: 0, endOffset: stripEnd, newText: "" });
+  } else if (targetSet.size > 0) {
+    for (const id of materializedIds) {
+      const decOffsets = frontmatterOffsets.decisions[id];
+      if (!decOffsets) {
+        throw new Error(`CRITICAL: Missing frontmatter offsets for decision '${id}'.`);
+      }
+      edits.push({
+        startOffset: decOffsets.block.startOffset,
+        endOffset: decOffsets.block.endOffset,
+        newText: "",
+      });
+    }
+
+    for (const remId of remainingIds) {
+      const remSpec = metadata.decisions[remId];
+      const impliedOpt = resolved.effectiveSelections[remId];
+      if (remSpec.selected === null && impliedOpt !== null) {
+        const remOffsets = frontmatterOffsets.decisions[remId];
+        if (!remOffsets) {
+          throw new Error(`CRITICAL: Missing frontmatter offsets for remaining decision '${remId}'.`);
+        }
+        edits.push(
+          ...buildDecisionFieldEdits(remOffsets, eol, {
+            selected: impliedOpt,
+          })
+        );
+      }
+    }
+
+    const constraintsBlock = frontmatterOffsets.constraintsBlock;
+    if (constraintsBlock && metadata.constraints.length > 0) {
+      /** @type {Array<{ expr: string, index: number, drop: boolean }>} */
+      const fmEvaluations = metadata.constraints.map((expr, index) => ({
+        expr,
+        index,
+        drop: constraintReferencesMaterializedDecision(expr, metadata, targetSet),
+      }));
+      const kept = fmEvaluations.filter((item) => !item.drop);
+      const dropped = fmEvaluations.filter((item) => item.drop);
+
+      if (dropped.length > 0) {
+        if (kept.length === 0) {
+          edits.push({
+            startOffset: constraintsBlock.startOffset,
+            endOffset: constraintsBlock.endOffset,
+            newText: "",
+          });
+        } else {
+          const allMultiline =
+            frontmatterOffsets.constraintItems.length === metadata.constraints.length &&
+            frontmatterOffsets.constraintItems.every((span) => rawSource[span.startOffset] !== "[");
+          const isLineLevelList =
+            allMultiline &&
+            frontmatterOffsets.constraintItems.every(
+              (span) =>
+                span.startOffset >= constraintsBlock.startOffset &&
+                rawSource.slice(span.startOffset, span.endOffset).trimStart().startsWith("-")
+            );
+
+          if (isLineLevelList) {
+            for (const item of dropped) {
+              const span = frontmatterOffsets.constraintItems[item.index];
+              edits.push({
+                startOffset: span.startOffset,
+                endOffset: span.endOffset,
+                newText: "",
+              });
+            }
+          } else {
+            const replacement =
+              `constraints:${eol}` +
+              kept.map((item) => `  - ${JSON.stringify(item.expr)}`).join(eol) +
+              eol;
+            edits.push({
+              startOffset: constraintsBlock.startOffset,
+              endOffset: constraintsBlock.endOffset,
+              newText: replacement,
+            });
+          }
+        }
+      }
+    }
+  }
+
+  if (targetSet.size > 0) {
+    collectBodyMaterializationEdits(
+      rawSource,
+      tree.children,
+      targetSet,
+      metadata,
+      resolved,
+      frontmatterOffsets.bodyStartOffset,
+      rawSource.length,
+      edits,
+      allowUndecided
+    );
+  }
+
+  const shouldAppendAdr = isFullyMaterialized ? options.appendAdr !== false : options.appendAdr === true;
+  if (shouldAppendAdr) {
+    const adrSection = buildAdrSection(metadata, resolved, materializedIds, eol);
+    if (adrSection) {
+      const leadingGap = rawSource.endsWith("\n") ? "" : eol;
+      edits.push({
+        startOffset: rawSource.length,
+        endOffset: rawSource.length,
+        newText: leadingGap + adrSection,
+      });
+    }
+  }
+
+  const output = applyOffsetEdits(rawSource, edits);
+  return {
+    output,
+    edits,
+    materializedIds,
+    remainingIds,
+    isFullyMaterialized,
+  };
+}
+
+export default applyOffsetEdits;

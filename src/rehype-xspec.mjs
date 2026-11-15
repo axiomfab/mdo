@@ -1,0 +1,707 @@
+// @ts-check
+/**
+ * Unified `mdast` -> `hast` renderer bridge (`rehype-xspec`) translating custom xspec
+ * AST nodes (`decision`, `choice`, `when`, `constraint`) into pure-HAST interactive elements
+ * and semantic HTML via `remark-rehype` + `rehype-stringify` without `allowDangerousHtml`.
+ */
+
+import { unified } from "unified";
+import remarkRehype from "remark-rehype";
+import rehypeStringify from "rehype-stringify";
+
+/**
+ * @typedef {import("mdast").Root} MdastRoot
+ * @typedef {import("hast").Root} HastRoot
+ * @typedef {import("hast").Element} HastElement
+ * @typedef {import("hast").ElementContent} HastElementContent
+ * @typedef {import("hast").Properties} HastProperties
+ * @typedef {import("remark-rehype").Options} RemarkRehypeOptions
+ * @typedef {NonNullable<RemarkRehypeOptions["handlers"]>} RemarkRehypeHandlers
+ * @typedef {NonNullable<RemarkRehypeHandlers["blockquote"]>} RemarkRehypeHandler
+ * @typedef {Parameters<RemarkRehypeHandler>[0]} MdastToHastState
+ * @typedef {import("./ast-types.d.ts").DecisionNode} DecisionNode
+ * @typedef {import("./ast-types.d.ts").ChoiceNode} ChoiceNode
+ * @typedef {import("./ast-types.d.ts").WhenNode} WhenNode
+ * @typedef {import("./ast-types.d.ts").ConstraintNode} ConstraintNode
+ * @typedef {import("./ast-types.d.ts").ValidatedXspecMetadata} ValidatedXspecMetadata
+ * @typedef {import("./ast-types.d.ts").ResolvedDecisionState} ResolvedDecisionState
+ * @typedef {import("./ast-types.d.ts").HastRenderOptions} HastRenderOptions
+ */
+
+const BLOCK_MDAST_TYPES = new Set([
+  "paragraph",
+  "heading",
+  "list",
+  "listItem",
+  "blockquote",
+  "code",
+  "table",
+  "thematicBreak",
+  "constraint",
+  "footnoteDefinition",
+  "html",
+]);
+
+/**
+ * Checks whether a value is a non-null plain object.
+ * @param {unknown} value
+ * @returns {value is Record<string, unknown>}
+ */
+function isPlainObject(value) {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/**
+ * Normalizes a HAST `className` property into an array of unique class tokens.
+ * @param {unknown} existing
+ * @returns {string[]}
+ */
+function normalizeClassList(existing) {
+  if (Array.isArray(existing)) {
+    return existing.filter((item) => typeof item === "string" && item.length > 0);
+  }
+  if (typeof existing === "string") {
+    return existing.split(/\s+/).filter(Boolean);
+  }
+  return [];
+}
+
+/**
+ * Appends CSS classes to a HAST element without duplicating entries.
+ * @param {HastElement} element
+ * @param {string[]} classes
+ * @returns {void}
+ */
+function addElementClasses(element, classes) {
+  if (!element.properties) {
+    element.properties = {};
+  }
+  const current = new Set(normalizeClassList(element.properties.className));
+  for (const cls of classes) {
+    if (cls) {
+      current.add(cls);
+    }
+  }
+  element.properties.className = Array.from(current);
+}
+
+/**
+ * Checks recursively whether a `WhenNode` contains block-level markdown children.
+ * @param {WhenNode} whenNode
+ * @returns {boolean}
+ */
+function hasBlockChildren(whenNode) {
+  for (const child of whenNode.children) {
+    if (BLOCK_MDAST_TYPES.has(child.type)) {
+      return true;
+    }
+    if (child.type === "when" && hasBlockChildren(child)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Type guard verifying a `ValidatedXspecMetadata` object.
+ * @param {unknown} value
+ * @returns {value is ValidatedXspecMetadata}
+ */
+function isValidatedMetadata(value) {
+  return isPlainObject(value) && isPlainObject(value.decisions);
+}
+
+/**
+ * Type guard verifying a `ResolvedDecisionState` object.
+ * @param {unknown} value
+ * @returns {value is ResolvedDecisionState}
+ */
+function isResolvedDecisionState(value) {
+  return isPlainObject(value) && isPlainObject(value.effectiveSelections);
+}
+
+/**
+ * Validates and extracts a `ValidatedXspecMetadata` object.
+ * @param {unknown} metadata
+ * @param {string} caller
+ * @returns {ValidatedXspecMetadata}
+ */
+function assertMetadata(metadata, caller) {
+  if (!isValidatedMetadata(metadata)) {
+    throw new TypeError(`CRITICAL: ${caller} requires a valid xspec metadata object with 'decisions'.`);
+  }
+  return metadata;
+}
+
+/**
+ * Evaluates whether a `<When>` node's condition matches the current/effective decision selection.
+ * @param {WhenNode} node
+ * @param {ValidatedXspecMetadata} metadata
+ * @param {ResolvedDecisionState | undefined} [resolved]
+ * @returns {boolean}
+ */
+export function matchesWhenCondition(node, metadata, resolved) {
+  if (!node || node.type !== "when") {
+    throw new TypeError("CRITICAL: matchesWhenCondition requires a valid WhenNode.");
+  }
+  const validatedMeta = assertMetadata(metadata, "matchesWhenCondition");
+  if (resolved !== undefined && !isResolvedDecisionState(resolved)) {
+    throw new TypeError("CRITICAL: matchesWhenCondition received an invalid resolved state object.");
+  }
+
+  const decisionSpec = validatedMeta.decisions[node.decision];
+  if (!decisionSpec) {
+    throw new Error(`CRITICAL: Unknown decision '${node.decision}' referenced by WhenNode.`);
+  }
+
+  const effectiveValue =
+    resolved && Object.prototype.hasOwnProperty.call(resolved.effectiveSelections, node.decision)
+      ? resolved.effectiveSelections[node.decision]
+      : decisionSpec.selected;
+
+  if (!effectiveValue) {
+    return false;
+  }
+
+  if (node.operator === "not") {
+    return !node.values.includes(effectiveValue);
+  }
+  return node.values.includes(effectiveValue);
+}
+
+/**
+ * Resolves the display string for a `<Choice>` node, or `null` if the referenced decision is undecided.
+ * @param {ChoiceNode} node
+ * @param {ValidatedXspecMetadata} metadata
+ * @param {ResolvedDecisionState | undefined} [resolved]
+ * @returns {string | null}
+ */
+export function resolveChoiceValue(node, metadata, resolved) {
+  if (!node || node.type !== "choice") {
+    throw new TypeError("CRITICAL: resolveChoiceValue requires a valid ChoiceNode.");
+  }
+  const validatedMeta = assertMetadata(metadata, "resolveChoiceValue");
+  if (resolved !== undefined && !isResolvedDecisionState(resolved)) {
+    throw new TypeError("CRITICAL: resolveChoiceValue received an invalid resolved state object.");
+  }
+
+  const decisionSpec = validatedMeta.decisions[node.id];
+  if (!decisionSpec) {
+    throw new Error(`CRITICAL: Unknown decision '${node.id}' referenced by ChoiceNode.`);
+  }
+
+  const selectedId =
+    resolved && Object.prototype.hasOwnProperty.call(resolved.effectiveSelections, node.id)
+      ? resolved.effectiveSelections[node.id]
+      : decisionSpec.selected;
+
+  if (!selectedId) {
+    return null;
+  }
+
+  const optionSpec = decisionSpec.options[selectedId];
+  if (!optionSpec) {
+    throw new Error(
+      `CRITICAL: Selected option '${selectedId}' does not exist on decision '${node.id}'.`
+    );
+  }
+
+  if (node.field === "label") {
+    return optionSpec.label;
+  }
+  if (node.field === "summary") {
+    return optionSpec.summary;
+  }
+  if (Object.prototype.hasOwnProperty.call(optionSpec.tokens, node.field)) {
+    return optionSpec.tokens[node.field];
+  }
+
+  throw new Error(
+    `CRITICAL: Missing field '${node.field}' on option '${selectedId}' of decision '${node.id}'.`
+  );
+}
+
+/**
+ * Creates a pure-HAST padlock icon `<span class="xspec-lock-icon" aria-label="Locked">` without raw HTML strings.
+ * @returns {HastElement}
+ */
+function buildLockIconElement() {
+  return {
+    type: "element",
+    tagName: "span",
+    properties: {
+      className: ["xspec-lock-icon"],
+      ariaLabel: "Locked",
+      title: "Decision Locked (Read-Only)",
+    },
+    children: [
+      {
+        type: "element",
+        tagName: "svg",
+        properties: {
+          xmlns: "http://www.w3.org/2000/svg",
+          width: "11",
+          height: "11",
+          viewBox: "0 0 24 24",
+          fill: "none",
+          stroke: "currentColor",
+          strokeWidth: "2.5",
+          strokeLinecap: "round",
+          strokeLinejoin: "round",
+          ariaHidden: "true",
+        },
+        children: [
+          {
+            type: "element",
+            tagName: "rect",
+            properties: { x: "3", y: "11", width: "18", height: "11", rx: "2", ry: "2" },
+            children: [],
+          },
+          {
+            type: "element",
+            tagName: "path",
+            properties: { d: "M7 11V7a5 5 0 0 1 10 0v4" },
+            children: [],
+          },
+        ],
+      },
+    ],
+  };
+}
+
+/**
+ * Creates `remark-rehype` custom node handlers for `decision`, `choice`, `when`, and `constraint`.
+ * @param {HastRenderOptions} context
+ * @returns {RemarkRehypeHandlers}
+ */
+export function createXspecToHastHandlers(context) {
+  if (typeof context !== "object" || context === null || Array.isArray(context)) {
+    throw new TypeError("CRITICAL: createXspecToHastHandlers requires an options context object.");
+  }
+  const metadata = assertMetadata(context.metadata, "createXspecToHastHandlers");
+  if (context.resolved !== undefined && !isResolvedDecisionState(context.resolved)) {
+    throw new TypeError("CRITICAL: createXspecToHastHandlers received invalid resolved state.");
+  }
+  /** @type {ResolvedDecisionState | undefined} */
+  const resolved = context.resolved;
+  if (context.materializedSet !== undefined && !(context.materializedSet instanceof Set)) {
+    throw new TypeError("CRITICAL: options.materializedSet must be a Set when provided.");
+  }
+  /** @type {Set<string>} */
+  const materializedSet = context.materializedSet ?? new Set();
+  const highlightReactive = context.highlightReactive === true;
+  const includeInactiveWhen = context.includeInactiveWhen === true;
+
+  /**
+   * Maps a `DecisionNode` into `<xspec-decision>` wrapping either materialized text or an interactive pill.
+   * @param {MdastToHastState} state
+   * @param {unknown} rawNode
+   * @returns {HastElement}
+   */
+  function handleDecision(state, rawNode) {
+    const node = /** @type {DecisionNode} */ (rawNode);
+    const decisionSpec = metadata.decisions[node.id];
+    if (!decisionSpec) {
+      throw new Error(`CRITICAL: Unknown decision '${node.id}' during HAST rendering.`);
+    }
+
+    const effectiveId = resolved
+      ? (resolved.effectiveSelections[node.id] ?? null)
+      : (decisionSpec.selected ?? null);
+    const selectedOption = effectiveId ? decisionSpec.options[effectiveId] : undefined;
+    const isLocked = decisionSpec.status === "locked";
+    const isMaterialized = materializedSet.has(node.id);
+    const hasImplied =
+      Boolean(resolved?.impliedBy?.[node.id]?.length) && decisionSpec.selected === null;
+    const conflicts = resolved?.decisionConflicts?.[node.id] ?? [];
+    const hasConflict = conflicts.length > 0;
+
+    if (isMaterialized) {
+      const resolvedLabel = selectedOption ? selectedOption.label : decisionSpec.label || node.id;
+      /** @type {HastElement} */
+      const el = {
+        type: "element",
+        tagName: "xspec-decision",
+        properties: {
+          className: ["xspec-decision", "xspec-decision-materialized"],
+          dataDecisionId: node.id,
+          dataMaterialized: "true",
+          dataSelected: effectiveId ?? "",
+        },
+        children: [
+          {
+            type: "element",
+            tagName: "button",
+            properties: {
+              type: "button",
+              className: ["xspec-materialized-value"],
+              dataDecisionId: node.id,
+              dataUnmaterialize: node.id,
+              title: "Materialized to Markdown (click to re-open)",
+            },
+            children: [{ type: "text", value: resolvedLabel }],
+          },
+        ],
+      };
+      state.patch(node, el);
+      return el;
+    }
+
+    /** @type {string[]} */
+    const pillClasses = ["xspec-decision-pill"];
+    if (hasConflict) {
+      pillClasses.push("xspec-pill-conflict");
+    } else if (isLocked) {
+      pillClasses.push("xspec-pill-locked");
+    } else if (effectiveId) {
+      pillClasses.push("xspec-pill-open");
+    } else {
+      pillClasses.push("xspec-pill-undecided");
+    }
+    if (hasImplied) {
+      pillClasses.push("xspec-pill-implied");
+    }
+
+    const displayName = decisionSpec.label || node.id;
+    const displayValue = selectedOption
+      ? `${selectedOption.label}${hasImplied ? " (implied)" : ""}`
+      : "Choose...";
+
+    /** @type {HastElementContent[]} */
+    const buttonChildren = [];
+    if (isLocked) {
+      buttonChildren.push(buildLockIconElement());
+    }
+    buttonChildren.push(
+      {
+        type: "element",
+        tagName: "span",
+        properties: { className: ["xspec-pill-title"] },
+        children: [{ type: "text", value: `${displayName}: ` }],
+      },
+      {
+        type: "element",
+        tagName: "span",
+        properties: { className: ["xspec-pill-value"] },
+        children: [{ type: "text", value: displayValue }],
+      }
+    );
+
+    /** @type {HastElement} */
+    const el = {
+      type: "element",
+      tagName: "xspec-decision",
+      properties: {
+        className: ["xspec-decision"],
+        dataDecisionId: node.id,
+        dataStatus: decisionSpec.status,
+        dataSelected: effectiveId ?? "",
+      },
+      children: [
+        {
+          type: "element",
+          tagName: "button",
+          properties: {
+            type: "button",
+            className: pillClasses,
+            dataDecisionId: node.id,
+            dataDecisionTrigger: node.id,
+            dataStatus: decisionSpec.status,
+            dataSelected: effectiveId ?? "",
+            ariaHasPopup: "listbox",
+            ariaExpanded: "false",
+          },
+          children: buttonChildren,
+        },
+      ],
+    };
+    state.patch(node, el);
+    return el;
+  }
+
+  /**
+   * Maps a `ChoiceNode` into `<xspec-choice>` containing either its resolved value or pending placeholder.
+   * @param {MdastToHastState} state
+   * @param {unknown} rawNode
+   * @returns {HastElement}
+   */
+  function handleChoice(state, rawNode) {
+    const node = /** @type {ChoiceNode} */ (rawNode);
+    const decisionSpec = metadata.decisions[node.id];
+    if (!decisionSpec) {
+      throw new Error(`CRITICAL: Unknown decision '${node.id}' during Choice HAST rendering.`);
+    }
+
+    const resolvedText = resolveChoiceValue(node, metadata, resolved);
+    const isMaterialized = materializedSet.has(node.id);
+    const isResolved = resolvedText !== null;
+
+    if (isMaterialized) {
+      /** @type {HastElement} */
+      const el = {
+        type: "element",
+        tagName: "xspec-choice",
+        properties: {
+          className: ["xspec-choice", "xspec-choice-materialized"],
+          dataChoiceId: node.id,
+          dataField: node.field,
+          dataMaterialized: "true",
+        },
+        children: [{ type: "text", value: resolvedText ?? `[${node.id}.${node.field}]` }],
+      };
+      state.patch(node, el);
+      return el;
+    }
+
+    /** @type {string[]} */
+    const badgeClasses = [
+      "xspec-choice-chip",
+      isResolved ? "xspec-choice-resolved" : "xspec-choice-pending",
+    ];
+    if (highlightReactive) {
+      badgeClasses.push("xspec-reactive-highlight");
+    }
+
+    /** @type {HastElement} */
+    const el = {
+      type: "element",
+      tagName: "xspec-choice",
+      properties: {
+        className: ["xspec-choice"],
+        dataChoiceId: node.id,
+        dataField: node.field,
+        dataResolved: isResolved ? "true" : "false",
+      },
+      children: [
+        {
+          type: "element",
+          tagName: "button",
+          properties: {
+            type: "button",
+            className: badgeClasses,
+            dataDecisionId: node.id,
+            dataChoiceField: node.field,
+            title: `Bound to ${decisionSpec.label || node.id} (${node.field})`,
+          },
+          children: [{ type: "text", value: resolvedText ?? `[${node.id}.${node.field}]` }],
+        },
+      ],
+    };
+    state.patch(node, el);
+    return el;
+  }
+
+  /**
+   * Maps a `WhenNode` into `<xspec-when>` when active (or when `includeInactiveWhen` is true).
+   * @param {MdastToHastState} state
+   * @param {unknown} rawNode
+   * @returns {HastElement | undefined}
+   */
+  function handleWhen(state, rawNode) {
+    const node = /** @type {WhenNode} */ (rawNode);
+    const isActive = matchesWhenCondition(node, metadata, resolved);
+    if (!isActive && !includeInactiveWhen) {
+      return undefined;
+    }
+
+    const isBlock = hasBlockChildren(node);
+    const layout = isBlock ? "block" : "inline";
+    /** @type {string[]} */
+    const classes = [
+      "xspec-when",
+      isBlock ? "xspec-when-block" : "xspec-when-inline",
+      isActive ? "xspec-when-active" : "xspec-when-inactive",
+    ];
+    if (highlightReactive) {
+      classes.push("xspec-when-reactive");
+    }
+
+    const children = /** @type {HastElementContent[]} */ (state.all(node));
+    /** @type {HastElement} */
+    const el = {
+      type: "element",
+      tagName: "xspec-when",
+      properties: {
+        className: classes,
+        dataDecision: node.decision,
+        dataOperator: node.operator,
+        dataValues: node.values.join(","),
+        dataActive: isActive ? "true" : "false",
+        dataLayout: layout,
+        dataReactiveLabel: `When ${node.decision} ${node.operator} ${node.values.join(", ")}`,
+      },
+      children,
+    };
+    state.patch(node, el);
+    return el;
+  }
+
+  /**
+   * Maps a `ConstraintNode` into a hidden `<xspec-constraint>` metadata element in HAST.
+   * @param {MdastToHastState} state
+   * @param {unknown} rawNode
+   * @returns {HastElement}
+   */
+  function handleConstraint(state, rawNode) {
+    const node = /** @type {ConstraintNode} */ (rawNode);
+    /** @type {HastElement} */
+    const el = {
+      type: "element",
+      tagName: "xspec-constraint",
+      properties: {
+        className: ["xspec-constraint"],
+        dataExpression: node.expression,
+        dataSource: node.source,
+        hidden: true,
+      },
+      children: [],
+    };
+    state.patch(node, el);
+    return el;
+  }
+
+  return {
+    decision: handleDecision,
+    choice: handleChoice,
+    when: handleWhen,
+    constraint: handleConstraint,
+  };
+}
+
+/**
+ * Recursively decorates standard HTML elements inside a HAST container with semantic `xspec-*` classes.
+ * @param {HastElement | HastRoot} container
+ * @param {string | null} parentTag
+ * @returns {void}
+ */
+function themeHastContainer(container, parentTag) {
+  if (!Array.isArray(container.children)) {
+    return;
+  }
+
+  for (const child of container.children) {
+    if (child.type !== "element") {
+      continue;
+    }
+
+    switch (child.tagName) {
+      case "h1":
+      case "h2":
+      case "h3":
+      case "h4":
+      case "h5":
+      case "h6":
+        addElementClasses(child, ["xspec-heading", `xspec-${child.tagName}`]);
+        break;
+      case "p":
+        addElementClasses(child, ["xspec-prose-p"]);
+        break;
+      case "pre":
+        addElementClasses(child, ["xspec-code-block"]);
+        break;
+      case "code":
+        addElementClasses(child, [parentTag === "pre" ? "xspec-code-pre" : "xspec-inline-code"]);
+        break;
+      case "blockquote":
+        addElementClasses(child, ["xspec-blockquote"]);
+        break;
+      case "table":
+        addElementClasses(child, ["xspec-table"]);
+        break;
+      case "a": {
+        addElementClasses(child, ["xspec-link"]);
+        const href = child.properties?.href;
+        if (typeof href === "string" && /^https?:\/\//i.test(href)) {
+          child.properties.target = "_blank";
+          child.properties.rel = ["noopener", "noreferrer"];
+        }
+        break;
+      }
+      case "ul":
+      case "ol":
+        addElementClasses(child, ["xspec-list"]);
+        break;
+      default:
+        break;
+    }
+
+    themeHastContainer(child, child.tagName);
+  }
+}
+
+/**
+ * Applies semantic `xspec-*` typography and link attributes across a HAST root tree using pure AST transforms.
+ * @param {HastRoot} hastTree
+ * @returns {HastRoot}
+ */
+export function applyXspecHastTheme(hastTree) {
+  if (!hastTree || hastTree.type !== "root" || !Array.isArray(hastTree.children)) {
+    throw new TypeError("CRITICAL: applyXspecHastTheme requires a valid HAST Root tree.");
+  }
+  themeHastContainer(hastTree, null);
+  return hastTree;
+}
+
+/**
+ * Validates `HastRenderOptions` before converting `mdast` to `hast`.
+ * @param {HastRenderOptions} options
+ * @returns {HastRenderOptions}
+ */
+function validateHastRenderOptions(options) {
+  if (typeof options !== "object" || options === null || Array.isArray(options)) {
+    throw new TypeError("CRITICAL: Render options must be a plain object.");
+  }
+  assertMetadata(options.metadata, "mdastToXspecHast");
+
+  if (options.resolved !== undefined && !isResolvedDecisionState(options.resolved)) {
+    throw new TypeError("CRITICAL: options.resolved must be a valid ResolvedDecisionState object.");
+  }
+  if (options.materializedSet !== undefined && !(options.materializedSet instanceof Set)) {
+    throw new TypeError("CRITICAL: options.materializedSet must be a Set<string>.");
+  }
+  if (options.highlightReactive !== undefined && typeof options.highlightReactive !== "boolean") {
+    throw new TypeError("CRITICAL: options.highlightReactive must be a boolean.");
+  }
+  if (options.includeInactiveWhen !== undefined && typeof options.includeInactiveWhen !== "boolean") {
+    throw new TypeError("CRITICAL: options.includeInactiveWhen must be a boolean.");
+  }
+  if (options.applyTheme !== undefined && typeof options.applyTheme !== "boolean") {
+    throw new TypeError("CRITICAL: options.applyTheme must be a boolean.");
+  }
+  return options;
+}
+
+/**
+ * Converts an xspec `mdast` root tree to an xspec `hast` root tree using `remark-rehype`.
+ * @param {MdastRoot} mdastTree
+ * @param {HastRenderOptions} options
+ * @returns {HastRoot}
+ */
+export function mdastToXspecHast(mdastTree, options) {
+  if (!mdastTree || mdastTree.type !== "root" || !Array.isArray(mdastTree.children)) {
+    throw new TypeError("CRITICAL: mdastToXspecHast requires a valid mdast Root tree.");
+  }
+  const validated = validateHastRenderOptions(options);
+  const handlers = createXspecToHastHandlers(validated);
+
+  const bridge = unified().use(remarkRehype, { handlers });
+  const hastTree = /** @type {HastRoot} */ (bridge.runSync(mdastTree));
+  if (validated.applyTheme !== false) {
+    applyXspecHastTheme(hastTree);
+  }
+  return hastTree;
+}
+
+/**
+ * Renders an xspec `mdast` root tree to an HTML string via `remark-rehype` + `rehype-stringify`.
+ * @param {MdastRoot} mdastTree
+ * @param {HastRenderOptions} options
+ * @returns {string}
+ */
+export function renderMdastToHtml(mdastTree, options) {
+  const hastTree = mdastToXspecHast(mdastTree, options);
+  const serializer = unified().use(rehypeStringify);
+  return String(serializer.stringify(hastTree));
+}
+
+export default mdastToXspecHast;

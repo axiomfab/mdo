@@ -69,3 +69,13 @@ Tags inside fenced code blocks (```` ``` ````, `~~~`) and inline backtick spans 
   - `is="opt_a"` — Matches exactly one option ID.
   - `in="opt_a,opt_b"` — Matches any of 2 or more comma-separated option IDs.
   - `not="opt_a"` — Matches when the selected option is not in the comma-separated list.
+- `<Constraint expr="<booleanExpr>" />` — Self-closing inline constraint tag compiled into the same DPLL SAT graph as frontmatter `constraints:` and stripped cleanly upon compilation/materialization.
+
+## 3. AST & Persistence Architecture
+
+`xspec` processes documents through a typed `unified` pipeline:
+
+- **Parser Plugin (`src/remark-decisions.mjs`):** Transforms inline/block tags and frontmatter constraints into custom `mdast` nodes (`decision`, `choice`, `when`, `constraint` declared in `src/ast-types.d.ts`) while preserving exact `node.position` source coordinates (`line`, `column`, `offset`).
+- **Constraint Graph Pass (`src/remark-constraint-graph.mjs`):** Validates decision/option/token references, compiles SAT clauses via `src/sat-solver.mjs`, and attaches the resolved graph (`xspecConstraintGraph`), metadata (`xspecMetadata`), and frontmatter offsets (`xspecFrontmatterOffsets`) onto `file.data`.
+- **Renderer Bridge (`src/rehype-xspec.mjs`):** Maps custom `mdast` nodes to `hast` elements (`<xspec-decision>`, `<xspec-choice>`, `<xspec-when>`, `<xspec-constraint>`) and applies `xspec-*` styling via pure HAST transforms + `remark-rehype` / `rehype-stringify` with zero `allowDangerousHtml`.
+- **Offset-Based Persistence (`src/persistence.mjs`):** Applies surgical character-offset edits (`selected`, `status`, `rationale`, `comments`, and selective or full AST materialization) so unrelated Markdown prose and YAML comments remain untouched.

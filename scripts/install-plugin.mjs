@@ -2,25 +2,19 @@ import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
 import { fileURLToPath } from "node:url";
+import { bundleSourcesToDir } from "./build-extension.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = path.resolve(__dirname, "..");
-const SRC_DIR = path.join(ROOT_DIR, "src");
 const PLUGIN_DIR = path.join(ROOT_DIR, "plugin");
 const PLUGIN_SIDECAR_SRC = path.join(PLUGIN_DIR, "sidecars", "panel", "src");
 
 /**
- * Copies `src/*.mjs` into `plugin/sidecars/panel/src/`.
+ * Bundles `src/*.mjs` and `browser-runtime.bundle.js` into `plugin/sidecars/panel/src/`.
  * @returns {void}
  */
 export function syncPluginSources() {
-  fs.rmSync(PLUGIN_SIDECAR_SRC, { recursive: true, force: true });
-  fs.mkdirSync(PLUGIN_SIDECAR_SRC, { recursive: true });
-  for (const entry of fs.readdirSync(SRC_DIR, { withFileTypes: true })) {
-    if (entry.isFile() && entry.name.endsWith(".mjs")) {
-      fs.copyFileSync(path.join(SRC_DIR, entry.name), path.join(PLUGIN_SIDECAR_SRC, entry.name));
-    }
-  }
+  bundleSourcesToDir(PLUGIN_SIDECAR_SRC);
 }
 
 /**

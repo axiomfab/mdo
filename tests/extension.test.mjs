@@ -1,7 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import { buildVsixPackage, syncExtensionSources } from "../scripts/build-extension.mjs";
 
 test("extension manifest defines xspec.mdoEditor and mdo language for *.mdo and *.opt.md", () => {
@@ -35,9 +37,32 @@ test("buildVsixPackage syncs core src modules and produces non-empty dist/xspec-
   syncExtensionSources();
   assert.ok(fs.existsSync(path.resolve("extension/src/html-renderer.mjs")));
   assert.ok(fs.existsSync(path.resolve("extension/src/sat-solver.mjs")));
+  assert.ok(fs.existsSync(path.resolve("extension/src/browser-runtime.bundle.js")));
 
   const { vsixPath, version } = buildVsixPackage();
   assert.equal(version, "0.1.0");
   assert.ok(fs.existsSync(vsixPath));
   assert.ok(fs.statSync(vsixPath).size > 1024);
+});
+
+test("synced extension/src executes standalone without node_modules", async () => {
+  syncExtensionSources();
+  const sample = fs.readFileSync(path.resolve("examples/telemetry-engine.mdo"), "utf8");
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "xspec-ext-isolated-"));
+  try {
+    const isolatedSrc = path.join(tmpDir, "src");
+    fs.cpSync(path.resolve("extension/src"), isolatedSrc, { recursive: true });
+    assert.equal(fs.existsSync(path.join(tmpDir, "node_modules")), false);
+
+    const compilerMod = await import(pathToFileURL(path.join(isolatedSrc, "compiler.mjs")).href);
+    const rendererMod = await import(pathToFileURL(path.join(isolatedSrc, "html-renderer.mjs")).href);
+
+    const parsed = compilerMod.parseXspecAst(sample);
+    assert.equal(parsed.tree.type, "root");
+    const html = rendererMod.renderInteractiveHtml(sample, { vscodeWebview: true });
+    assert.match(html, /window\.XspecRuntime|XspecRuntime/);
+    assert.match(html, /Edge Telemetry &amp; Anomaly Engine|Edge Telemetry/);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
 });
