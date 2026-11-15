@@ -344,23 +344,26 @@ test("renderInteractiveHtml — happy path generates self-contained HTML artifac
   const webviewHtml = renderInteractiveHtml(SAMPLE_XSPEC, { vscodeWebview: true });
   assert.match(webviewHtml, /syncDocument/);
   assert.match(webviewHtml, /externalUpdate/);
+  assert.match(webviewHtml, /id="btn-undo"/);
+  assert.match(webviewHtml, /id="btn-redo"/);
   assert.match(webviewHtml, /id="btn-open-source"/);
+  assert.doesNotMatch(webviewHtml, /id="btn-reset"/);
+  assert.doesNotMatch(webviewHtml, /id="sidecar-file-select"/);
+  assert.doesNotMatch(webviewHtml, /\/api\/save/);
   assert.doesNotMatch(webviewHtml, /id="viewer-file-input"/);
   assert.doesNotMatch(webviewHtml, /id="btn-open-file"/);
   const wvScripts = Array.from(webviewHtml.matchAll(/<script>([\s\S]*?)<\/script>/g));
   assert.equal(wvScripts.length, 1);
   assert.doesNotThrow(() => new vm.Script(wvScripts[0][1]));
 
-  const sidecarHtml = renderInteractiveHtml(SAMPLE_XSPEC, {
-    sidecarMode: true,
-    activeFile: "examples/telemetry-engine.mdo",
-    sidecarFiles: ["examples/telemetry-engine.mdo", "examples/starter-template.opt.md"]
-  });
-  assert.match(sidecarHtml, /id="sidecar-file-select"/);
-  assert.match(sidecarHtml, /\/api\/save/);
-  const scScripts = Array.from(sidecarHtml.matchAll(/<script>([\s\S]*?)<\/script>/g));
-  assert.equal(scScripts.length, 1);
-  assert.doesNotThrow(() => new vm.Script(scScripts[0][1]));
+  assert.throws(
+    // @ts-expect-error testing runtime check for removed sidecarMode option
+    () => renderInteractiveHtml(SAMPLE_XSPEC, { sidecarMode: true }),
+    {
+      name: "TypeError",
+      message: /Unknown option 'sidecarMode'/,
+    }
+  );
 
   const scriptBlocks = Array.from(html.matchAll(/<script>([\s\S]*?)<\/script>/g));
   assert.equal(scriptBlocks.length, 1);
@@ -702,4 +705,68 @@ Choose <Decision id="lang" />.
   assert.match(secondSync.content, /Verified python tradeoff/);
   assert.match(secondSync.content, /# Top YAML comment must stay untouched/);
   assert.match(secondSync.content, /selected: python # inline comment preserved/);
+
+  // Verify Ctrl+Z / Ctrl+Y / Cmd+Shift+Z and toolbar Undo/Redo forwarding while keeping <input> native undo untouched
+  let undoPrevented = false;
+  for (const handler of documentListeners.keydown || []) {
+    handler({
+      key: "z",
+      ctrlKey: true,
+      metaKey: false,
+      shiftKey: false,
+      altKey: false,
+      target: { closest: () => null },
+      preventDefault() {
+        undoPrevented = true;
+      },
+    });
+  }
+  assert.equal(undoPrevented, true);
+  assert.equal(postedMessages[2].type, "undo");
+
+  let inputPrevented = false;
+  for (const handler of documentListeners.keydown || []) {
+    handler({
+      key: "z",
+      ctrlKey: true,
+      metaKey: false,
+      shiftKey: false,
+      altKey: false,
+      target: { closest: (sel) => (sel.includes("input") ? {} : null) },
+      preventDefault() {
+        inputPrevented = true;
+      },
+    });
+  }
+  assert.equal(inputPrevented, false);
+  assert.equal(postedMessages.length, 3);
+
+  let redoPrevented = false;
+  for (const handler of documentListeners.keydown || []) {
+    handler({
+      key: "Z",
+      ctrlKey: false,
+      metaKey: true,
+      shiftKey: true,
+      altKey: false,
+      target: { closest: () => null },
+      preventDefault() {
+        redoPrevented = true;
+      },
+    });
+  }
+  assert.equal(redoPrevented, true);
+  assert.equal(postedMessages[3].type, "redo");
+
+  for (const handler of documentListeners.click || []) {
+    handler({
+      target: {
+        closest(selector) {
+          if (selector === "button") return { id: "btn-undo", getAttribute: () => null };
+          return null;
+        },
+      },
+    });
+  }
+  assert.equal(postedMessages[4].type, "undo");
 });

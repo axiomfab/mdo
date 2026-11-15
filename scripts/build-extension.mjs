@@ -13,6 +13,15 @@ const EXT_SRC_DIR = path.join(EXT_DIR, "src");
 const DIST_DIR = path.join(ROOT_DIR, "dist");
 
 /**
+ * Checks whether a value is a non-null plain object.
+ * @param {unknown} value
+ * @returns {value is Record<string, unknown>}
+ */
+function isPlainObject(value) {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/**
  * Builds the minified browser/webview runtime bundle (`XspecRuntime` global) with
  * pure-JS `decode-named-character-reference` resolution so it runs in both DOM and `node:vm`.
  * @returns {string}
@@ -38,7 +47,7 @@ export function buildBrowserRuntimeBundleCode() {
 
 /**
  * Bundles self-contained `.mjs` modules and `browser-runtime.bundle.js` into `targetDir`
- * so packaged VSIX and sidecar deployments require zero `node_modules` at runtime.
+ * so packaged VSIX deployments require zero `node_modules` at runtime.
  * @param {string} targetDir
  * @returns {void}
  */
@@ -148,40 +157,112 @@ export function buildVsixPackage() {
 }
 
 /**
- * Installs the built `.vsix` into Antigravity IDE and/or VS Code when available.
- * @param {string} vsixPath
- * @returns {string[]} Installed target names
+ * Resolves default Antigravity IDE and VS Code CLI targets for the given platform.
+ * @param {string} platform
+ * @param {string} localAppData
+ * @returns {Array<{ name: string, bin: string, shell?: boolean }>}
  */
-export function installVsixToIdes(vsixPath) {
+function resolveDefaultIdeCandidates(platform, localAppData) {
   /** @type {Array<{ name: string, bin: string, shell?: boolean }>} */
   const candidates = [];
-  if (process.platform === "win32") {
-    const localAppData = process.env.LOCALAPPDATA || "";
-    const agyIde = path.join(localAppData, "Programs", "Antigravity", "Antigravity.exe");
+  if (platform === "win32") {
+    const agyIdeCmd = path.join(localAppData, "Programs", "Antigravity IDE", "bin", "antigravity-ide.cmd");
     const vscodeCmd = path.join(localAppData, "Programs", "Microsoft VS Code", "bin", "code.cmd");
-    if (fs.existsSync(agyIde)) candidates.push({ name: "Antigravity IDE", bin: agyIde });
-    if (fs.existsSync(vscodeCmd)) candidates.push({ name: "VS Code", bin: vscodeCmd, shell: true });
-  } else {
-    candidates.push({ name: "Antigravity IDE", bin: "antigravity" });
-    candidates.push({ name: "VS Code", bin: "code" });
+    if (fs.existsSync(agyIdeCmd)) {
+      candidates.push({ name: "Antigravity IDE", bin: agyIdeCmd, shell: true });
+    }
+    if (fs.existsSync(vscodeCmd)) {
+      candidates.push({ name: "VS Code", bin: vscodeCmd, shell: true });
+    }
+    return candidates;
   }
+  candidates.push({ name: "Antigravity IDE", bin: "antigravity-ide" });
+  candidates.push({ name: "VS Code", bin: "code" });
+  return candidates;
+}
+
+/**
+ * Installs the built `.vsix` into Antigravity IDE and/or VS Code when available.
+ * @param {string} vsixPath
+ * @param {{
+ *   candidates?: Array<{ name: string, bin: string, shell?: boolean }>,
+ *   execCommand?: typeof execFileSync,
+ *   platform?: string,
+ *   localAppData?: string
+ * }} [options={}]
+ * @returns {string[]} Installed target names
+ */
+export function installVsixToIdes(vsixPath, options = {}) {
+  if (typeof vsixPath !== "string" || !vsixPath.trim()) {
+    throw new TypeError("CRITICAL: vsixPath must be a non-empty string.");
+  }
+  if (!isPlainObject(options)) {
+    throw new TypeError("CRITICAL: installVsixToIdes options must be a plain object.");
+  }
+  for (const key of Object.keys(options)) {
+    if (
+      key !== "candidates" &&
+      key !== "execCommand" &&
+      key !== "platform" &&
+      key !== "localAppData"
+    ) {
+      throw new TypeError(`CRITICAL: Unknown option '${key}' in installVsixToIdes.`);
+    }
+  }
+  if (options.candidates !== undefined && !Array.isArray(options.candidates)) {
+    throw new TypeError("CRITICAL: options.candidates must be an array when provided.");
+  }
+  if (options.execCommand !== undefined && typeof options.execCommand !== "function") {
+    throw new TypeError("CRITICAL: options.execCommand must be a function when provided.");
+  }
+  if (options.platform !== undefined && (typeof options.platform !== "string" || !options.platform.trim())) {
+    throw new TypeError("CRITICAL: options.platform must be a non-empty string when provided.");
+  }
+  if (options.localAppData !== undefined && typeof options.localAppData !== "string") {
+    throw new TypeError("CRITICAL: options.localAppData must be a string when provided.");
+  }
+
+  const resolvedVsix = path.resolve(vsixPath.trim());
+  if (!fs.existsSync(resolvedVsix) || !fs.statSync(resolvedVsix).isFile()) {
+    throw new Error(`CRITICAL: VSIX package does not exist: ${resolvedVsix}`);
+  }
+
+  const platform = options.platform ?? process.platform;
+  const localAppData = options.localAppData ?? (process.env.LOCALAPPDATA || "");
+  const execCommand = options.execCommand ?? execFileSync;
+  const candidates = options.candidates ?? resolveDefaultIdeCandidates(platform, localAppData);
 
   /** @type {string[]} */
   const installed = [];
-  for (const target of candidates) {
+  for (let i = 0; i < candidates.length; i += 1) {
+    const target = candidates[i];
+    if (
+      !isPlainObject(target) ||
+      typeof target.name !== "string" ||
+      !target.name.trim() ||
+      typeof target.bin !== "string" ||
+      !target.bin.trim()
+    ) {
+      throw new TypeError(`CRITICAL: candidates[${i}] must have non-empty string 'name' and 'bin'.`);
+    }
     try {
       if (target.shell) {
-        execFileSync("cmd.exe", ["/c", target.bin, "--install-extension", vsixPath, "--force"], {
-          stdio: "inherit"
+        execCommand("cmd.exe", ["/c", target.bin, "--install-extension", resolvedVsix, "--force"], {
+          stdio: "inherit",
         });
       } else {
-        execFileSync(target.bin, ["--install-extension", vsixPath, "--force"], {
-          stdio: "inherit"
+        execCommand(target.bin, ["--install-extension", resolvedVsix, "--force"], {
+          stdio: "inherit",
         });
       }
       installed.push(target.name);
-    } catch {
-      // Skip IDEs that are not installed or not on PATH
+    } catch (err) {
+      const code = err && typeof err === "object" && "code" in err ? err.code : undefined;
+      if (code !== "ENOENT") {
+        console.warn(
+          `[xspec] Skipping ${target.name} VSIX install (${err instanceof Error ? err.message : String(err)})`
+        );
+      }
     }
   }
   return installed;

@@ -1,18 +1,37 @@
+const fs = require("node:fs");
 const path = require("node:path");
 const { pathToFileURL } = require("node:url");
-const vscode = require("vscode");
+
+/**
+ * Checks whether a value is a non-null plain object.
+ * @param {unknown} value
+ * @returns {value is Record<string, unknown>}
+ */
+function isPlainObject(value) {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/**
+ * Lazily resolves the VS Code Extension Host API so Node tests can import and verify
+ * `XspecCustomEditorProvider` without requiring the Extension Host runtime.
+ * @returns {typeof import("vscode")}
+ */
+function getHostVscode() {
+  return require("vscode");
+}
 
 /**
  * Dynamically loads the bundled ESM xspec core modules from `./src`.
  * @param {string} extensionPath
  * @returns {Promise<{
- *   parseXspecDocument: Function,
- *   validateXspecMetadata: Function,
- *   validateXspecBody: Function,
+ *   parseXspecAst: Function,
  *   renderInteractiveHtml: Function
  * }>}
  */
 async function loadXspecModules(extensionPath) {
+  if (typeof extensionPath !== "string" || !extensionPath.trim()) {
+    throw new TypeError("CRITICAL: loadXspecModules requires a non-empty extensionPath string.");
+  }
   const srcDir = path.join(extensionPath, "src");
   const [compiler, htmlRenderer] = await Promise.all([
     import(pathToFileURL(path.join(srcDir, "compiler.mjs")).href),
@@ -31,7 +50,10 @@ async function loadXspecModules(extensionPath) {
  * @returns {string}
  */
 function renderErrorHtml(message) {
-  const escaped = String(message)
+  if (typeof message !== "string") {
+    throw new TypeError("CRITICAL: renderErrorHtml requires a string message.");
+  }
+  const escaped = message
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;");
@@ -44,42 +66,225 @@ function renderErrorHtml(message) {
   <script>
     const vscode = acquireVsCodeApi();
     document.getElementById("open-raw").addEventListener("click", () => vscode.postMessage({ type: "openSource" }));
+    document.addEventListener("keydown", (e) => {
+      const key = typeof e.key === "string" ? e.key.toLowerCase() : "";
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && key === "z") {
+        e.preventDefault();
+        vscode.postMessage({ type: "undo" });
+        return;
+      }
+      if (((e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey && key === "z") || (e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey && key === "y")) {
+        e.preventDefault();
+        vscode.postMessage({ type: "redo" });
+      }
+    });
   </script>
 </body>
 </html>`;
 }
 
 /**
- * Custom text editor provider for `*.mdo` and `*.opt.md` files.
+ * Validates that incremental edits against `currentText` are well-formed and non-overlapping.
+ * @param {unknown} msg
+ * @param {string} currentText
+ * @returns {boolean}
+ */
+function hasValidIncrementalEdits(msg, currentText) {
+  if (!isPlainObject(msg) || typeof msg.baseSource !== "string" || msg.baseSource !== currentText) {
+    return false;
+  }
+  if (!Array.isArray(msg.edits) || msg.edits.length === 0) {
+    return false;
+  }
+  const normalized = [];
+  for (const item of msg.edits) {
+    if (
+      !item ||
+      typeof item.startOffset !== "number" ||
+      !Number.isInteger(item.startOffset) ||
+      typeof item.endOffset !== "number" ||
+      !Number.isInteger(item.endOffset) ||
+      item.startOffset < 0 ||
+      item.endOffset < item.startOffset ||
+      item.endOffset > currentText.length ||
+      typeof item.newText !== "string"
+    ) {
+      return false;
+    }
+    normalized.push(item);
+  }
+  normalized.sort((a, b) => a.startOffset - b.startOffset || a.endOffset - b.endOffset);
+  for (let i = 1; i < normalized.length; i += 1) {
+    const prev = normalized[i - 1];
+    const curr = normalized[i];
+    if (curr.startOffset < prev.endOffset) {
+      return false;
+    }
+    if (
+      prev.startOffset === prev.endOffset &&
+      curr.startOffset === curr.endOffset &&
+      prev.startOffset === curr.startOffset
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * Custom text editor provider for `*.mdo` and `*.opt.md` files with native undo/redo and live disk sync.
  */
 class XspecCustomEditorProvider {
   /**
-   * @param {vscode.ExtensionContext} context
+   * @param {{ extensionPath: string }} context
+   * @param {{
+   *   vscodeApi?: typeof import("vscode"),
+   *   moduleLoader?: (extensionPath: string) => Promise<{ parseXspecAst: Function, renderInteractiveHtml: Function }>,
+   *   readDiskFile?: (fsPath: string) => Promise<string>,
+   *   undoSaveDelayMs?: number
+   * }} [options={}]
    */
-  constructor(context) {
+  constructor(context, options = {}) {
+    if (!isPlainObject(context) || typeof context.extensionPath !== "string" || !context.extensionPath.trim()) {
+      throw new TypeError("CRITICAL: XspecCustomEditorProvider requires a context with a non-empty extensionPath.");
+    }
+    if (!isPlainObject(options)) {
+      throw new TypeError("CRITICAL: XspecCustomEditorProvider options must be a plain object.");
+    }
+    for (const key of Object.keys(options)) {
+      if (
+        key !== "vscodeApi" &&
+        key !== "moduleLoader" &&
+        key !== "readDiskFile" &&
+        key !== "undoSaveDelayMs"
+      ) {
+        throw new TypeError(`CRITICAL: Unknown option '${key}' in XspecCustomEditorProvider.`);
+      }
+    }
+    if (options.vscodeApi !== undefined && !isPlainObject(options.vscodeApi)) {
+      throw new TypeError("CRITICAL: options.vscodeApi must be an object when provided.");
+    }
+    if (options.moduleLoader !== undefined && typeof options.moduleLoader !== "function") {
+      throw new TypeError("CRITICAL: options.moduleLoader must be a function when provided.");
+    }
+    if (options.readDiskFile !== undefined && typeof options.readDiskFile !== "function") {
+      throw new TypeError("CRITICAL: options.readDiskFile must be a function when provided.");
+    }
+    if (
+      options.undoSaveDelayMs !== undefined &&
+      (typeof options.undoSaveDelayMs !== "number" ||
+        !Number.isFinite(options.undoSaveDelayMs) ||
+        options.undoSaveDelayMs < 0)
+    ) {
+      throw new TypeError("CRITICAL: options.undoSaveDelayMs must be a non-negative finite number.");
+    }
+
     this.context = context;
+    this.vscode = options.vscodeApi ?? getHostVscode();
+    this.moduleLoader = options.moduleLoader ?? loadXspecModules;
+    this.readDiskFile = options.readDiskFile ?? ((fsPath) => fs.promises.readFile(fsPath, "utf8"));
+    this.undoSaveDelayMs = options.undoSaveDelayMs ?? 60;
   }
 
   /**
-   * @param {vscode.TextDocument} document
-   * @param {vscode.WebviewPanel} webviewPanel
+   * Resolves a custom editor session bound directly to a `TextDocument`.
+   * @param {import("vscode").TextDocument} document
+   * @param {import("vscode").WebviewPanel} webviewPanel
+   * @returns {Promise<void>}
    */
   async resolveCustomTextEditor(document, webviewPanel) {
-    webviewPanel.webview.options = { enableScripts: true };
-    const mods = await loadXspecModules(this.context.extensionPath);
+    if (
+      !document ||
+      typeof document.getText !== "function" ||
+      typeof document.positionAt !== "function" ||
+      !document.uri
+    ) {
+      throw new TypeError("CRITICAL: resolveCustomTextEditor requires a valid VS Code TextDocument.");
+    }
+    if (
+      !webviewPanel ||
+      !webviewPanel.webview ||
+      typeof webviewPanel.webview.onDidReceiveMessage !== "function" ||
+      typeof webviewPanel.webview.postMessage !== "function"
+    ) {
+      throw new TypeError("CRITICAL: resolveCustomTextEditor requires a valid VS Code WebviewPanel.");
+    }
 
-    let isApplyingEdit = false;
+    const vscode = this.vscode;
+    webviewPanel.webview.options = { enableScripts: true };
+    const mods = await this.moduleLoader(this.context.extensionPath);
+
+    let pendingApplyCount = 0;
     let inErrorState = false;
+    let disposed = false;
+    let lastWebviewSource = "";
+    /** @type {ReturnType<typeof setTimeout> | null} */
+    let saveTimer = null;
+    /** @type {Promise<void>} */
+    let editQueue = Promise.resolve();
+
+    const activeFileName = path.basename(document.uri.fsPath || "spec.mdo");
+
+    const enqueueOperation = (fn) => {
+      const run = editQueue.then(fn, fn);
+      editQueue = run.catch((err) => {
+        console.error("[xspec] custom editor operation failed:", err);
+      });
+      return run;
+    };
+
+    const persistDocumentToDisk = async () => {
+      if (disposed || document.isUntitled || !document.isDirty || typeof document.save !== "function") {
+        return;
+      }
+      await document.save();
+    };
+
+    const scheduleDiskSave = () => {
+      if (saveTimer !== null) {
+        clearTimeout(saveTimer);
+      }
+      saveTimer = setTimeout(() => {
+        saveTimer = null;
+        void persistDocumentToDisk().catch((err) => {
+          console.error("[xspec] disk save after undo/redo failed:", err);
+        });
+      }, this.undoSaveDelayMs);
+    };
+
+    const renderSource = (rawSource) => {
+      mods.parseXspecAst(rawSource);
+      lastWebviewSource = rawSource;
+      webviewPanel.webview.html = mods.renderInteractiveHtml(rawSource, {
+        vscodeWebview: true,
+        activeFile: activeFileName,
+      });
+      inErrorState = false;
+    };
 
     const renderFull = () => {
+      if (disposed) return;
       try {
-        const text = document.getText();
-        mods.parseXspecAst(text);
-        webviewPanel.webview.html = mods.renderInteractiveHtml(text, {
-          vscodeWebview: true,
-          activeFile: path.basename(document.uri.fsPath),
-        });
-        inErrorState = false;
+        renderSource(document.getText());
+      } catch (err) {
+        inErrorState = true;
+        webviewPanel.webview.html = renderErrorHtml(err instanceof Error ? err.message : String(err));
+      }
+    };
+
+    const syncExternalSourceToWebview = (rawSource) => {
+      if (disposed || typeof rawSource !== "string") return;
+      if (!inErrorState && rawSource === lastWebviewSource) {
+        return;
+      }
+      try {
+        mods.parseXspecAst(rawSource);
+        if (inErrorState) {
+          renderSource(rawSource);
+        } else {
+          lastWebviewSource = rawSource;
+          webviewPanel.webview.postMessage({ type: "externalUpdate", rawSource });
+        }
       } catch (err) {
         inErrorState = true;
         webviewPanel.webview.html = renderErrorHtml(err instanceof Error ? err.message : String(err));
@@ -89,34 +294,31 @@ class XspecCustomEditorProvider {
     renderFull();
 
     const msgSub = webviewPanel.webview.onDidReceiveMessage(async (msg) => {
-      if (!msg || typeof msg !== "object") return;
+      if (!msg || typeof msg !== "object" || disposed) return;
       if (msg.type === "openSource") {
         await vscode.commands.executeCommand("vscode.openWith", document.uri, "default");
         return;
       }
+      if (msg.type === "undo" || msg.type === "redo") {
+        const commandName = msg.type;
+        await enqueueOperation(async () => {
+          if (disposed) return;
+          await vscode.commands.executeCommand(commandName);
+        });
+        return;
+      }
       if (msg.type === "syncDocument" && typeof msg.content === "string") {
-        const currentText = document.getText();
-        if (msg.content === currentText) return;
-        isApplyingEdit = true;
-        try {
-          const edit = new vscode.WorkspaceEdit();
-          const hasValidIncrementalEdits =
-            typeof msg.baseSource === "string" &&
-            msg.baseSource === currentText &&
-            Array.isArray(msg.edits) &&
-            msg.edits.length > 0 &&
-            msg.edits.every(
-              (item) =>
-                item &&
-                typeof item.startOffset === "number" &&
-                typeof item.endOffset === "number" &&
-                item.startOffset >= 0 &&
-                item.endOffset >= item.startOffset &&
-                item.endOffset <= currentText.length &&
-                typeof item.newText === "string"
-            );
+        await enqueueOperation(async () => {
+          if (disposed) return;
+          const currentText = document.getText();
+          if (msg.content === currentText) {
+            lastWebviewSource = currentText;
+            await persistDocumentToDisk();
+            return;
+          }
 
-          if (hasValidIncrementalEdits) {
+          const edit = new vscode.WorkspaceEdit();
+          if (hasValidIncrementalEdits(msg, currentText)) {
             for (const item of msg.edits) {
               const range = new vscode.Range(
                 document.positionAt(item.startOffset),
@@ -131,46 +333,109 @@ class XspecCustomEditorProvider {
             );
             edit.replace(document.uri, fullRange, msg.content);
           }
-          await vscode.workspace.applyEdit(edit);
-        } finally {
-          isApplyingEdit = false;
-        }
+
+          const prevSource = lastWebviewSource;
+          pendingApplyCount += 1;
+          try {
+            lastWebviewSource = msg.content;
+            const applied = await vscode.workspace.applyEdit(edit);
+            if (applied === false) {
+              lastWebviewSource = prevSource;
+              throw new Error("CRITICAL: VS Code rejected WorkspaceEdit for xspec document sync.");
+            }
+            await persistDocumentToDisk();
+          } finally {
+            pendingApplyCount -= 1;
+          }
+        });
       }
     });
+
+    const undoReason = vscode.TextDocumentChangeReason?.Undo ?? 1;
+    const redoReason = vscode.TextDocumentChangeReason?.Redo ?? 2;
 
     const docSub = vscode.workspace.onDidChangeTextDocument((e) => {
-      if (e.document.uri.toString() !== document.uri.toString() || isApplyingEdit) {
+      if (
+        disposed ||
+        !e ||
+        !e.document ||
+        e.document.uri.toString() !== document.uri.toString() ||
+        pendingApplyCount > 0
+      ) {
         return;
       }
-      try {
-        const rawSource = document.getText();
-        mods.parseXspecAst(rawSource);
-        if (inErrorState) {
-          renderFull();
-        } else {
-          webviewPanel.webview.postMessage({ type: "externalUpdate", rawSource });
-        }
-      } catch (err) {
-        inErrorState = true;
-        webviewPanel.webview.html = renderErrorHtml(err instanceof Error ? err.message : String(err));
+      if (Array.isArray(e.contentChanges) && e.contentChanges.length === 0 && !inErrorState) {
+        return;
+      }
+      syncExternalSourceToWebview(document.getText());
+      if ((e.reason === undoReason || e.reason === redoReason) && webviewPanel.active !== false) {
+        scheduleDiskSave();
       }
     });
 
+    /** @type {import("vscode").FileSystemWatcher | null} */
+    let fileWatcher = null;
+    /** @type {import("vscode").Disposable | null} */
+    let watcherChangeSub = null;
+    /** @type {import("vscode").Disposable | null} */
+    let watcherCreateSub = null;
+    const fsPath = document.uri?.fsPath;
+    if (
+      document.uri?.scheme === "file" &&
+      typeof fsPath === "string" &&
+      fsPath.length > 0 &&
+      typeof vscode.workspace.createFileSystemWatcher === "function" &&
+      typeof vscode.RelativePattern === "function"
+    ) {
+      const pattern = new vscode.RelativePattern(path.dirname(fsPath), path.basename(fsPath));
+      fileWatcher = vscode.workspace.createFileSystemWatcher(pattern);
+      const handleDiskChange = async () => {
+        if (disposed || pendingApplyCount > 0 || document.isDirty) {
+          return;
+        }
+        try {
+          const diskText = await this.readDiskFile(fsPath);
+          if (typeof diskText === "string") {
+            syncExternalSourceToWebview(diskText);
+          }
+        } catch (err) {
+          console.error("[xspec] failed reading external disk update:", err);
+        }
+      };
+      watcherChangeSub = fileWatcher.onDidChange(handleDiskChange);
+      watcherCreateSub = fileWatcher.onDidCreate(handleDiskChange);
+    }
+
     webviewPanel.onDidDispose(() => {
+      disposed = true;
+      if (saveTimer !== null) {
+        clearTimeout(saveTimer);
+        saveTimer = null;
+      }
       msgSub.dispose();
       docSub.dispose();
+      if (watcherChangeSub) watcherChangeSub.dispose();
+      if (watcherCreateSub) watcherCreateSub.dispose();
+      if (fileWatcher) fileWatcher.dispose();
     });
   }
 }
 
 /**
- * @param {vscode.ExtensionContext} context
+ * Activates the xspec Custom Editor VS Code / Antigravity IDE extension.
+ * @param {import("vscode").ExtensionContext} context
+ * @param {typeof import("vscode")} [vscodeOverride]
+ * @returns {void}
  */
-function activate(context) {
-  const provider = new XspecCustomEditorProvider(context);
+function activate(context, vscodeOverride) {
+  if (!isPlainObject(context) || !Array.isArray(context.subscriptions)) {
+    throw new TypeError("CRITICAL: activate requires a valid VS Code ExtensionContext.");
+  }
+  const vscode = vscodeOverride ?? getHostVscode();
+  const provider = new XspecCustomEditorProvider(context, { vscodeApi: vscode });
   context.subscriptions.push(
     vscode.window.registerCustomEditorProvider("xspec.mdoEditor", provider, {
-      webviewOptions: { retainContextWhenHidden: true }
+      webviewOptions: { retainContextWhenHidden: true },
     })
   );
   context.subscriptions.push(
@@ -183,6 +448,16 @@ function activate(context) {
   );
 }
 
+/**
+ * Deactivates the xspec extension.
+ * @returns {void}
+ */
 function deactivate() {}
 
-module.exports = { activate, deactivate };
+module.exports = {
+  activate,
+  deactivate,
+  loadXspecModules,
+  renderErrorHtml,
+  XspecCustomEditorProvider,
+};

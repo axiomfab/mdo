@@ -7,4 +7,3 @@ tmp/
 .env.*
 dist/
 extension/src/
-plugin/sidecars/panel/src/

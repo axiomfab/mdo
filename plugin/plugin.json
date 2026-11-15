@@ -2,11 +2,15 @@
   "name": "xspec",
   "displayName": "xspec Interactive Specs",
   "version": "0.1.0",
-  "description": "Interactive .mdo and .opt.md specification explorer with inline decision dropdowns, SAT constraint checking, and inline review comments.",
+  "description": "Agent skill for authoring, validating, reviewing comments, and materializing interactive .mdo and .opt.md specifications.",
   "logo": "assets/logo.svg",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/axiomfab/xspec"
+  },
   "suggestedPrompts": [
-    "Open the .mdo spec in xspec Explorer",
-    "Create a new .mdo (or .opt.md) specification with decisions and constraints",
-    "Review comments in the .mdo file and update the spec"
+    "Create a new .mdo (or .opt.md) specification with inline decisions and SAT constraints",
+    "Review unresolved comments in the .mdo spec and update the decisions",
+    "Materialize locked decisions in the .mdo specification into plain Markdown"
   ]
 }

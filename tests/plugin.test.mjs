@@ -1,46 +1,97 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
-import { syncPluginSources } from "../scripts/install-plugin.mjs";
+import { validatePluginBundle, installAntigravityPlugin } from "../scripts/install-plugin.mjs";
 
-test("plugin manifests define xspec plugin and auxiliary sidecar panel", () => {
-  const pluginManifest = JSON.parse(fs.readFileSync(path.resolve("plugin/plugin.json"), "utf8"));
-  assert.equal(pluginManifest.name, "xspec");
-  assert.equal(pluginManifest.displayName, "xspec Interactive Specs");
+test("plugin bundle is purely agent-facing with zero sidecar UI files", () => {
+  const pluginDir = path.resolve("plugin");
+  const { manifest } = validatePluginBundle(pluginDir);
 
-  const sidecarManifest = JSON.parse(
-    fs.readFileSync(path.resolve("plugin/sidecars/panel/sidecar.json"), "utf8")
-  );
-  assert.equal(sidecarManifest.has_web_ui, true);
-  assert.equal(sidecarManifest.ui_config.views[0].entrypoint, "SIDECAR_UI_ENTRYPOINT_AUX_PANE");
+  assert.equal(manifest.name, "xspec");
+  assert.equal(manifest.displayName, "xspec Interactive Specs");
+  assert.equal(manifest.logo, "assets/logo.svg");
+  assert.ok(fs.existsSync(path.join(pluginDir, "assets", "logo.svg")));
+  assert.equal(fs.existsSync(path.join(pluginDir, "sidecars")), false);
+
+  const skillText = fs.readFileSync(path.join(pluginDir, "skills", "xspec", "SKILL.md"), "utf8");
+  assert.match(skillText, /\.mdo/);
+  assert.match(skillText, /\.opt\.md/);
+  assert.match(skillText, /xspec\.mdoEditor/);
+  assert.doesNotMatch(skillText, /ui-plugin-navigation/i);
+  assert.doesNotMatch(skillText, /sidecar/i);
 });
 
-test("syncPluginSources copies core src modules and main.mjs discovers workspace .mdo and .opt.md files", async () => {
-  syncPluginSources();
-  assert.ok(fs.existsSync(path.resolve("plugin/sidecars/panel/src/html-renderer.mjs")));
-  assert.ok(fs.existsSync(path.resolve("plugin/sidecars/panel/src/file-loader.mjs")));
+test("validatePluginBundle — failure paths reject invalid paths and legacy sidecars directories", () => {
+  // Failure path 1: empty / non-string / missing pluginDir
+  assert.throws(() => validatePluginBundle(""), {
+    name: "TypeError",
+    message: /pluginDir must be a non-empty string/,
+  });
+  assert.throws(() => validatePluginBundle(path.resolve("does-not-exist-plugin-xyz")), {
+    message: /Plugin source directory does not exist/,
+  });
 
-  const { findWorkspaceXspecs, resolveTargetXspec } = await import("../plugin/sidecars/panel/main.mjs");
-  const files = findWorkspaceXspecs(path.resolve("."));
-  assert.ok(files.some((f) => f.relPath === "examples/telemetry-engine.mdo"));
-  assert.ok(files.some((f) => f.relPath === "examples/starter-template.opt.md"));
-  assert.ok(!files.some((f) => f.relPath === "README.md"));
-  assert.ok(!files.some((f) => f.relPath === "docs/schema.md"));
+  // Failure path 2: staged plugin directory containing legacy sidecars/ or missing plugin.json
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "xspec-plugin-validate-"));
+  try {
+    const withSidecar = path.join(tmpDir, "with-sidecar");
+    fs.cpSync(path.resolve("plugin"), withSidecar, { recursive: true });
+    fs.mkdirSync(path.join(withSidecar, "sidecars", "panel"), { recursive: true });
+    assert.throws(() => validatePluginBundle(withSidecar), {
+      message: /Legacy plugin\/sidecars directory must not be present/,
+    });
 
-  const resolvedMdo = resolveTargetXspec(path.resolve("."), "examples/telemetry-engine.mdo");
-  assert.ok(resolvedMdo);
-  assert.equal(resolvedMdo.relPath, "examples/telemetry-engine.mdo");
+    const missingManifest = path.join(tmpDir, "no-manifest");
+    fs.mkdirSync(missingManifest, { recursive: true });
+    assert.throws(() => validatePluginBundle(missingManifest), {
+      message: /Missing plugin manifest/,
+    });
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
 
-  const resolvedOpt = resolveTargetXspec(path.resolve("."), "examples/starter-template.opt.md");
-  assert.ok(resolvedOpt);
-  assert.equal(resolvedOpt.relPath, "examples/starter-template.opt.md");
+test("installAntigravityPlugin — happy path installs agent plugin and purges stale sidecars, failure paths reject bad options/targets", () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "xspec-plugin-install-"));
+  try {
+    const targetDir = path.join(tmpDir, "installed-plugin");
+    const staleSidecar = path.join(targetDir, "sidecars", "panel", "sidecar.json");
+    fs.mkdirSync(path.dirname(staleSidecar), { recursive: true });
+    fs.writeFileSync(staleSidecar, "{}", "utf8");
 
-  const fallbackFromPlainMd = resolveTargetXspec(path.resolve("."), "README.md");
-  assert.ok(fallbackFromPlainMd);
-  assert.notEqual(fallbackFromPlainMd.relPath, "README.md");
+    const resultPath = installAntigravityPlugin({ targetDir });
+    assert.equal(resultPath, path.resolve(targetDir));
+    assert.equal(fs.existsSync(path.join(resultPath, "sidecars")), false);
+    assert.equal(fs.existsSync(path.join(resultPath, "plugin.json")), true);
+    assert.equal(fs.existsSync(path.join(resultPath, "assets", "logo.svg")), true);
+    assert.equal(fs.existsSync(path.join(resultPath, "skills", "xspec", "SKILL.md")), true);
 
-  // Failure paths
-  assert.throws(() => findWorkspaceXspecs(""), /workspaceRoot must be a non-empty string/);
-  assert.throws(() => findWorkspaceXspecs(path.resolve("nonexistent-dir-xyz")), /does not exist/);
+    // Failure path 1: invalid option types or unknown option keys
+    // @ts-expect-error testing runtime check
+    assert.throws(() => installAntigravityPlugin(null), {
+      name: "TypeError",
+      message: /options must be a plain object/,
+    });
+    // @ts-expect-error testing runtime check
+    assert.throws(() => installAntigravityPlugin({ targetDir, bogusFlag: true }), {
+      name: "TypeError",
+      message: /Unknown option 'bogusFlag'/,
+    });
+
+    // Failure path 2: empty targetDir or unsafe home/source targets
+    assert.throws(() => installAntigravityPlugin(""), {
+      name: "TypeError",
+      message: /targetDir must be a non-empty string/,
+    });
+    assert.throws(() => installAntigravityPlugin({ targetDir: os.homedir() }), {
+      message: /Unsafe plugin target directory/,
+    });
+    assert.throws(() => installAntigravityPlugin({ targetDir: path.resolve("plugin") }), {
+      message: /Unsafe plugin target directory/,
+    });
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
 });
