@@ -1,5 +1,5 @@
 /**
- * Self-contained interactive HTML explorer generator for .xspec.mdx specifications.
+ * Self-contained interactive HTML explorer generator for .mdo and .opt.md specifications.
  * Renders <Decision id="..." /> inline inside prose sentences as compact dropdown pills;
  * clicking opens the options menu, and hovering an option reveals its Pros, Cons, and implications.
  */
@@ -9,10 +9,31 @@ import { parseXspecDocument } from "./frontmatter.mjs";
 import { validateXspecMetadata } from "./schema.mjs";
 import { validateXspecBody } from "./compiler.mjs";
 
-const SAT_SOLVER_SOURCE = fs
-  .readFileSync(new URL("./sat-solver.mjs", import.meta.url), "utf8")
-  .replace(/^export\s+/gm, "")
-  .replace(/<\/script>/gi, "<\\/script>");
+/**
+ * Strips ES module import/export syntax so core modules can be embedded in the single-file viewer.
+ * @param {string} source
+ * @returns {string}
+ */
+function stripModuleSyntax(source) {
+  return source
+    .replace(/^import\s+[^;]+?\s+from\s+["'][^"']+["'];?[ \t]*$/gm, "")
+    .replace(/^export\s+(function|const|let|class)\b/gm, "$1")
+    .replace(/<\/script>/gi, "<\\/script>");
+}
+
+/**
+ * Reads a sibling `.mjs` module and strips ES module syntax for inline browser embedding.
+ * @param {string} relativePath
+ * @returns {string}
+ */
+function loadInlineModule(relativePath) {
+  return stripModuleSyntax(fs.readFileSync(new URL(relativePath, import.meta.url), "utf8"));
+}
+
+const SAT_SOLVER_SOURCE = loadInlineModule("./sat-solver.mjs");
+const FRONTMATTER_SOURCE = loadInlineModule("./frontmatter.mjs");
+const SCHEMA_SOURCE = loadInlineModule("./schema.mjs");
+const COMPILER_SOURCE = loadInlineModule("./compiler.mjs");
 
 /**
  * Checks whether a value is a non-null plain object.
@@ -49,7 +70,7 @@ function safeJsonEmbed(payload) {
 }
 
 /**
- * Renders a validated `.xspec.mdx` document into a standalone interactive HTML prototype.
+ * Renders a validated `.mdo` or `.opt.md` document into a standalone interactive HTML prototype.
  * @param {string} rawSource
  * @param {{
  *   highlightReactiveDefault?: boolean,
@@ -78,6 +99,12 @@ export function renderInteractiveHtml(rawSource, options = {}) {
   if (options.sidecarMode !== undefined && typeof options.sidecarMode !== "boolean") {
     throw new TypeError("CRITICAL: options.sidecarMode must be a boolean when provided.");
   }
+  if (options.activeFile !== undefined && typeof options.activeFile !== "string") {
+    throw new TypeError("CRITICAL: options.activeFile must be a string when provided.");
+  }
+  if (options.sidecarFiles !== undefined && !Array.isArray(options.sidecarFiles)) {
+    throw new TypeError("CRITICAL: options.sidecarFiles must be an array of strings when provided.");
+  }
 
   const { metadata: rawMeta, body } = parseXspecDocument(rawSource);
   const metadata = validateXspecMetadata(rawMeta);
@@ -86,6 +113,9 @@ export function renderInteractiveHtml(rawSource, options = {}) {
   const sidecarMode = options.sidecarMode === true;
   const activeFile = typeof options.activeFile === "string" ? options.activeFile : "";
   const sidecarFiles = Array.isArray(options.sidecarFiles) ? options.sidecarFiles : [];
+  const initialSourceExt = activeFile.trim().toLowerCase().endsWith(".opt.md")
+    ? ".opt.md"
+    : ".mdo";
 
   const initialPayload = {
     metadata,
@@ -201,8 +231,8 @@ export function renderInteractiveHtml(rawSource, options = {}) {
           <button data-tab="markdown" type="button" class="tab-btn px-2.5 py-1 rounded font-medium">
             .md Preview
           </button>
-          <button data-tab="source" type="button" class="tab-btn px-2.5 py-1 rounded font-medium">
-            .xspec.mdx
+          <button id="tab-btn-source" data-tab="source" type="button" class="tab-btn px-2.5 py-1 rounded font-medium">
+            ${initialSourceExt}
           </button>
         </nav>
         ${sidecarMode && sidecarFiles.length > 0
@@ -216,6 +246,7 @@ export function renderInteractiveHtml(rawSource, options = {}) {
           <input id="toggle-reactive" type="checkbox" class="accent-[var(--primary)]" />
           Show reactive bounds
         </label>
+        ${!vscodeWebview ? '<input id="viewer-file-input" type="file" accept=".mdo,.opt.md" class="hidden" /><button id="btn-open-file" type="button" class="px-2 py-1 rounded border border-[var(--border)] bg-[var(--background)] text-[var(--muted-foreground)] hover:text-[var(--foreground)] transition">Open File</button>' : ""}
         <button id="btn-toggle-comments" type="button" class="px-2 py-1 rounded border border-[var(--border)] bg-[var(--background)] text-[var(--muted-foreground)] hover:text-[var(--foreground)] transition">
           Comments (<span id="comments-count">0</span>)
         </button>
@@ -225,6 +256,12 @@ export function renderInteractiveHtml(rawSource, options = {}) {
         </button>
       </div>
     </header>
+
+    <!-- Viewer File Load Error Banner -->
+    <div id="viewer-file-error" role="alert" class="hidden rounded-md border border-[var(--error)] bg-[var(--card)] px-4 py-2.5 text-xs text-[var(--error)] flex items-center justify-between gap-3">
+      <span id="viewer-file-error-text" class="break-words"></span>
+      <button id="btn-dismiss-file-error" type="button" class="px-2 py-0.5 rounded border border-[var(--border)] text-[var(--muted-foreground)] hover:text-[var(--foreground)] shrink-0">Dismiss</button>
+    </div>
 
     <!-- Clean Document Surface -->
     <main id="pane-interactive" class="bg-[var(--card)] border border-[var(--border)] rounded-lg px-7 py-6 space-y-3.5 leading-relaxed"></main>
@@ -254,17 +291,27 @@ export function renderInteractiveHtml(rawSource, options = {}) {
       <pre id="md-output" class="text-xs font-mono whitespace-pre-wrap leading-relaxed bg-[var(--background)] border border-[var(--border)] rounded p-4 overflow-x-auto text-[var(--code-foreground)]"></pre>
     </section>
 
-    <!-- Live .xspec.mdx Source Pane -->
+    <!-- Live .mdo / .opt.md Source Pane -->
     <section id="pane-source" class="hidden bg-[var(--card)] border border-[var(--border)] rounded-lg p-5 space-y-3">
       <div class="flex items-center justify-between pb-2.5 border-b border-[var(--card-border)] text-xs">
-        <span class="text-[var(--muted-foreground)]">Live <code class="text-[var(--code-foreground)]">.xspec.mdx</code> source</span>
+        <span class="text-[var(--muted-foreground)]">Live <code id="source-ext-label" class="text-[var(--code-foreground)]">${initialSourceExt}</code> source</span>
         <button id="btn-copy-xspec" type="button" class="px-2.5 py-1 rounded font-medium border border-[var(--border)] bg-[var(--background)] text-[var(--foreground)]">
-          Copy .xspec.mdx
+          Copy ${initialSourceExt}
         </button>
       </div>
       <pre id="xspec-output" class="text-xs font-mono whitespace-pre-wrap leading-relaxed bg-[var(--background)] border border-[var(--border)] rounded p-4 overflow-x-auto text-[var(--code-foreground)]"></pre>
     </section>
   </div>
+
+  ${!vscodeWebview ? `
+  <!-- Drag-and-Drop Overlay for Standalone Viewer -->
+  <div id="viewer-drop-overlay" class="hidden fixed inset-0 z-50 flex items-center justify-center bg-[var(--background)]/85 backdrop-blur-sm pointer-events-none">
+    <div class="rounded-lg border-2 border-dashed border-[var(--primary)] bg-[var(--card)] px-8 py-6 text-center shadow-lg">
+      <div class="text-sm font-semibold text-[var(--foreground)]">Drop a .mdo or .opt.md specification to open</div>
+      <div class="text-xs text-[var(--muted-foreground)] mt-1">Supports primary .mdo and Markdown-compatible .opt.md files</div>
+    </div>
+  </div>
+  ` : ""}
 
   <!-- Backdrop Scrim to Separate Open Menu from Background Prose -->
   <div id="menu-backdrop" class="hidden fixed inset-0 z-40 xspec-backdrop"></div>
@@ -280,6 +327,21 @@ export function renderInteractiveHtml(rawSource, options = {}) {
 
 ${SAT_SOLVER_SOURCE}
 
+    const { parseXspecDocument, serializeXspecDocument } = (function() {
+${FRONTMATTER_SOURCE}
+      return { parseXspecDocument, serializeXspecDocument };
+    })();
+
+    const { validateXspecMetadata, resolveDecisionState } = (function() {
+${SCHEMA_SOURCE}
+      return { validateXspecMetadata, resolveDecisionState };
+    })();
+
+    const { validateXspecBody } = (function() {
+${COMPILER_SOURCE}
+      return { validateXspecBody };
+    })();
+
     function deepClone(v) {
       return JSON.parse(JSON.stringify(v));
     }
@@ -289,6 +351,7 @@ ${SAT_SOLVER_SOURCE}
 
     let state = {
       metadata: deepClone(INITIAL.metadata),
+      activeFile: INITIAL.activeFile || "",
       materializedSet: new Set(),
       highlightReactive: INITIAL.highlightReactiveDefault,
       activeTab: "interactive",
@@ -297,6 +360,86 @@ ${SAT_SOLVER_SOURCE}
       openTriggerEl: null,
       hoveredOptionId: null
     };
+
+    function getActiveSourceExtLabel() {
+      const name = typeof state.activeFile === "string" ? state.activeFile.trim().toLowerCase() : "";
+      return name.endsWith(".opt.md") ? ".opt.md" : ".mdo";
+    }
+
+    function isSupportedViewerFileName(fileName) {
+      if (typeof fileName !== "string") return false;
+      const trimmed = fileName.trim();
+      if (!trimmed) return false;
+      const slashIdx = Math.max(trimmed.lastIndexOf("/"), trimmed.lastIndexOf(String.fromCharCode(92)));
+      const base = (slashIdx >= 0 ? trimmed.slice(slashIdx + 1) : trimmed).toLowerCase();
+      if (base.endsWith(".opt.md") && base.length > 7) return true;
+      if (base.endsWith(".mdo") && base.length > 4) return true;
+      return false;
+    }
+
+    function showViewerFileError(message) {
+      const box = document.getElementById("viewer-file-error");
+      const textEl = document.getElementById("viewer-file-error-text");
+      if (textEl) textEl.textContent = String(message || "Failed to load specification file.");
+      if (box) box.classList.remove("hidden");
+    }
+
+    function hideViewerFileError() {
+      const box = document.getElementById("viewer-file-error");
+      const textEl = document.getElementById("viewer-file-error-text");
+      if (textEl) textEl.textContent = "";
+      if (box) box.classList.add("hidden");
+    }
+
+    function applyLoadedViewerSource(fileName, rawText) {
+      if (!isSupportedViewerFileName(fileName)) {
+        showViewerFileError(
+          "Unsupported file '" + String(fileName || "") + "'. Expected a .mdo or .opt.md specification."
+        );
+        return false;
+      }
+      try {
+        const parsed = parseXspecDocument(rawText);
+        const validatedMeta = validateXspecMetadata(parsed.metadata);
+        const validatedAst = validateXspecBody(parsed.body, validatedMeta);
+        INITIAL.metadata = deepClone(validatedMeta);
+        INITIAL.ast = deepClone(validatedAst);
+        INITIAL.activeFile = fileName;
+        state.metadata = deepClone(validatedMeta);
+        currentAst = deepClone(validatedAst);
+        state.activeFile = fileName;
+        state.materializedSet = new Set();
+        state.showComments = Array.isArray(validatedMeta.comments) && validatedMeta.comments.length > 0;
+        document.title = validatedMeta.title + " — xspec";
+        hideViewerFileError();
+        closeDecisionMenu();
+        renderAll();
+        return true;
+      } catch (err) {
+        showViewerFileError(err instanceof Error ? err.message : String(err));
+        return false;
+      }
+    }
+
+    async function readAndOpenViewerFile(file) {
+      if (!file || typeof file.name !== "string") {
+        showViewerFileError("CRITICAL: Selected or dropped item is not a readable file.");
+        return false;
+      }
+      if (!isSupportedViewerFileName(file.name)) {
+        showViewerFileError(
+          "Unsupported file '" + file.name + "'. Expected a .mdo or .opt.md specification."
+        );
+        return false;
+      }
+      try {
+        const text = await file.text();
+        return applyLoadedViewerSource(file.name, text);
+      } catch (err) {
+        showViewerFileError(err instanceof Error ? err.message : String(err));
+        return false;
+      }
+    }
 
     function escapeHtml(str) {
       return String(str)
@@ -1039,6 +1182,15 @@ ${SAT_SOLVER_SOURCE}
 
       document.getElementById("toggle-reactive").checked = state.highlightReactive;
       document.getElementById("maturity-badge").textContent = lockedCount + "/" + allIds.length + " locked";
+      const extLabel = getActiveSourceExtLabel();
+      const sourceTabBtn = document.getElementById("tab-btn-source");
+      if (sourceTabBtn) sourceTabBtn.textContent = extLabel;
+      const sourceExtCode = document.getElementById("source-ext-label");
+      if (sourceExtCode) sourceExtCode.textContent = extLabel;
+      const copySourceBtn = document.getElementById("btn-copy-xspec");
+      if (copySourceBtn && copySourceBtn.textContent !== "Copied!") {
+        copySourceBtn.textContent = "Copy " + extLabel;
+      }
       renderCommentsPanel();
 
       document.querySelectorAll(".tab-btn").forEach((btn) => {
@@ -1120,6 +1272,15 @@ ${SAT_SOLVER_SOURCE}
 
       const btn = e.target.closest("button");
       if (btn) {
+        if (btn.id === "btn-open-file") {
+          const inputEl = document.getElementById("viewer-file-input");
+          if (inputEl) inputEl.click();
+          return;
+        }
+        if (btn.id === "btn-dismiss-file-error") {
+          hideViewerFileError();
+          return;
+        }
         if (btn.id === "btn-toggle-comments") {
           state.showComments = !state.showComments;
           renderAll();
@@ -1147,7 +1308,7 @@ ${SAT_SOLVER_SOURCE}
         if (btn.id === "btn-copy-xspec") {
           navigator.clipboard.writeText(document.getElementById("xspec-output").textContent || "");
           btn.textContent = "Copied!";
-          setTimeout(() => { btn.textContent = "Copy .xspec.mdx"; }, 1200);
+          setTimeout(() => { btn.textContent = "Copy " + getActiveSourceExtLabel(); }, 1200);
           return;
         }
         const tab = btn.getAttribute("data-tab");
@@ -1295,6 +1456,54 @@ ${SAT_SOLVER_SOURCE}
           document.close();
         });
       }
+    }
+
+    if (!INITIAL.vscodeWebview) {
+      const viewerFileInput = document.getElementById("viewer-file-input");
+      if (viewerFileInput) {
+        viewerFileInput.addEventListener("change", () => {
+          const file = viewerFileInput.files && viewerFileInput.files[0];
+          if (file) {
+            readAndOpenViewerFile(file);
+          }
+          viewerFileInput.value = "";
+        });
+      }
+
+      let dragDepth = 0;
+      const dropOverlay = document.getElementById("viewer-drop-overlay");
+      const setDropVisible = (visible) => {
+        if (dropOverlay) dropOverlay.classList.toggle("hidden", !visible);
+      };
+      const hasFilePayload = (e) =>
+        Boolean(e.dataTransfer && Array.from(e.dataTransfer.types || []).includes("Files"));
+
+      window.addEventListener("dragenter", (e) => {
+        if (!hasFilePayload(e)) return;
+        e.preventDefault();
+        dragDepth += 1;
+        setDropVisible(true);
+      });
+      window.addEventListener("dragover", (e) => {
+        if (!hasFilePayload(e)) return;
+        e.preventDefault();
+        if (e.dataTransfer) e.dataTransfer.dropEffect = "copy";
+      });
+      window.addEventListener("dragleave", (e) => {
+        if (!hasFilePayload(e)) return;
+        e.preventDefault();
+        dragDepth = Math.max(0, dragDepth - 1);
+        if (dragDepth === 0) setDropVisible(false);
+      });
+      window.addEventListener("drop", (e) => {
+        e.preventDefault();
+        dragDepth = 0;
+        setDropVisible(false);
+        const file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+        if (file) {
+          readAndOpenViewerFile(file);
+        }
+      });
     }
 
     renderAll();

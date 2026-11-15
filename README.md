@@ -1,0 +1,53 @@
+# xspec
+
+Parameterized interactive Markdown specifications with inline decision dropdowns, SAT constraint checking, inline review comments, and progressive convergence to plain Markdown (`.md`).
+
+## Standard File Extensions
+
+`xspec` standardizes on two file extensions:
+
+- **`.mdo`** (*Markdown with Optionality*) — the **primary** file extension for `xspec` specifications (`examples/telemetry-engine.mdo`).
+- **`.opt.md`** — a **compound alias** for zero-config compatibility on platforms that only preview files ending in `.md`, such as GitHub, GitLab, and Obsidian (`examples/starter-template.opt.md`).
+
+Plain `.md` files (such as `README.md`) are never treated as interactive specifications; instead, compiled or fully materialized `.mdo` / `.opt.md` documents converge into standard `.md`.
+
+## Quick Start
+
+Requires Node.js `>= 20.0.0` with zero third-party dependencies.
+
+```bash
+# Run unit tests
+npm test
+
+# Validate the flagship .mdo example (or an entire directory)
+npm run validate:example
+node scripts/xspec-cli.mjs validate examples/starter-template.opt.md
+node scripts/xspec-cli.mjs validate examples
+
+# Compile a resolved .mdo / .opt.md specification to plain Markdown
+npm run compile:example
+
+# Generate a standalone interactive HTML viewer
+node scripts/xspec-cli.mjs render-html examples/telemetry-engine.mdo tmp/telemetry-engine.html
+```
+
+## CLI Commands
+
+Entrypoint: `scripts/xspec-cli.mjs`
+
+- `validate <input.mdo|input.opt.md|dir>` — Validates YAML frontmatter, decision schemas, boolean SAT constraints, and body tags (`<Decision />`, `<Choice />`, `<When>`). Passing a directory validates all `.mdo` and `.opt.md` files recursively.
+- `compile <input.mdo|input.opt.md> [output.md] [--allow-open]` — Resolves all decisions and conditional blocks into plain Markdown with an Architecture Decision Records (ADR) appendix.
+- `materialize <input.mdo|input.opt.md> [output.mdo|output.opt.md|output.md] [--ids=id1,id2]` — Progressively replaces locked (or specified) decisions in place while preserving remaining open decisions as `.mdo` / `.opt.md` (or emitting plain `.md` once all decisions are materialized).
+- `render-html <input.mdo|input.opt.md> <output.html>` — Emits a self-contained interactive HTML explorer.
+
+## Interactive HTML Viewer & Editor Integrations
+
+- **Standalone HTML Viewer (`src/html-renderer.mjs`):** Supports inline option dropdowns, Pros/Cons hover cards, SAT lock guards, inline review comments, `.md` preview, live `.mdo`/`.opt.md` source inspection, and loading local `.mdo` / `.opt.md` files via the **Open File** picker (`accept=".mdo,.opt.md"`) or drag-and-drop.
+- **VS Code / Antigravity Custom Editor (`extension/`):** Registers language `mdo` (extensions `.mdo` and `.opt.md`, inheriting VS Code's `markdown` TextMate grammar `text.html.markdown`) and the `xspec.mdoEditor` custom editor for `*.mdo` and `*.opt.md`. Build the VSIX package with `npm run ext:build`.
+- **Antigravity Plugin (`plugin/`):** Provides the `xspec` skill (`plugin/skills/xspec/SKILL.md`) and sidecar explorer discovering `*.mdo` and `*.opt.md` files in the active workspace.
+
+## Further Reading
+
+- [Specification Schema (`docs/schema.md`)](docs/schema.md)
+- [Flagship Example (`examples/telemetry-engine.mdo`)](examples/telemetry-engine.mdo)
+- [Starter Template (`examples/starter-template.opt.md`)](examples/starter-template.opt.md)

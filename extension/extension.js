@@ -30,7 +30,7 @@ async function loadXspecModules(extensionPath) {
 }
 
 /**
- * Renders a fallback error page when `.xspec.mdx` fails validation while editing.
+ * Renders a fallback error page when a `.mdo` or `.opt.md` document fails validation while editing.
  * @param {string} message
  * @returns {string}
  */
@@ -42,7 +42,7 @@ function renderErrorHtml(message) {
   return `<!DOCTYPE html>
 <html lang="en">
 <body style="font-family: system-ui, sans-serif; padding: 24px; color: var(--vscode-editor-foreground, #e6edf3); background: var(--vscode-editor-background, #0d1117);">
-  <h2 style="margin-top:0; color: var(--vscode-errorForeground, #ef4444);">Invalid .xspec.mdx Document</h2>
+  <h2 style="margin-top:0; color: var(--vscode-errorForeground, #ef4444);">Invalid .mdo / .opt.md Document</h2>
   <pre style="white-space: pre-wrap; padding: 12px; border-radius: 6px; border: 1px solid #30363d; background: #161b22;">${escaped}</pre>
   <button id="open-raw" style="margin-top: 12px; padding: 6px 12px; border-radius: 6px; border: 1px solid #30363d; background: #2563eb; color: #fff; cursor: pointer;">Open Raw Source</button>
   <script>
@@ -54,7 +54,7 @@ function renderErrorHtml(message) {
 }
 
 /**
- * Custom text editor provider for `*.xspec.mdx` files.
+ * Custom text editor provider for `*.mdo` and `*.opt.md` files.
  */
 class XspecCustomEditorProvider {
   /**
@@ -144,7 +144,7 @@ class XspecCustomEditorProvider {
 function activate(context) {
   const provider = new XspecCustomEditorProvider(context);
   context.subscriptions.push(
-    vscode.window.registerCustomEditorProvider("xspec.mdxEditor", provider, {
+    vscode.window.registerCustomEditorProvider("xspec.mdoEditor", provider, {
       webviewOptions: { retainContextWhenHidden: true }
     })
   );

@@ -1,5 +1,5 @@
 /**
- * Strict schema validation and cross-decision boolean/SAT constraint solver for .xspec.mdx.
+ * Strict schema validation and cross-decision boolean/SAT constraint solver for .mdo and .opt.md.
  */
 
 import { parseConstraintExpr, resolveXspecSatState } from "./sat-solver.mjs";
@@ -74,7 +74,7 @@ function requireNonEmptyStringList(value, contextLabel) {
 }
 
 /**
- * Validates `.xspec.mdx` frontmatter metadata and cross-decision references.
+ * Validates `.mdo` / `.opt.md` frontmatter metadata and cross-decision references.
  * @param {unknown} rawMetadata
  * @returns {ValidatedXspecMetadata}
  */

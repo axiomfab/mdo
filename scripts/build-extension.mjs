@@ -54,7 +54,7 @@ export function buildVsixPackage() {
     <Identity Language="en-US" Id="${pkg.name}" Version="${pkg.version}" Publisher="${pkg.publisher}" />
     <DisplayName>${pkg.displayName}</DisplayName>
     <Description xml:space="preserve">${pkg.description}</Description>
-    <Tags>xspec,mdx,specifications</Tags>
+    <Tags>xspec,mdo,markdown,specifications</Tags>
     <Categories>Other</Categories>
     <Properties>
       <Property Id="Microsoft.VisualStudio.Code.Engine" Value="${pkg.engines.vscode}" />

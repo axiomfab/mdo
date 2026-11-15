@@ -1,5 +1,5 @@
 /**
- * Zero-dependency boolean/SAT constraint compiler and DPLL solver for .xspec.mdx.
+ * Zero-dependency boolean/SAT constraint compiler and DPLL solver for .mdo and .opt.md.
  * Shared as the single source of truth between Node validation/CLI and the browser explorer.
  */
 

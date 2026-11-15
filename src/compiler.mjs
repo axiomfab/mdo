@@ -1,5 +1,5 @@
 /**
- * AST parser, validator, progressive materializer, and Markdown/ADR compiler for .xspec.mdx.
+ * AST parser, validator, progressive materializer, and Markdown/ADR compiler for .mdo and .opt.md.
  * Supports <Decision id="..." />, <Choice id="..." field="..." />, and <When decision="..." is|in|not="...">...</When>.
  * Ignores tag-like tokens inside Markdown code fences and inline code spans so C++/Java generics never break parsing.
  */
@@ -221,7 +221,7 @@ function tokenizeBody(body) {
 }
 
 /**
- * Validates all `.xspec.mdx` tags in `body` against `metadata` and returns a structured AST.
+ * Validates all `.mdo` / `.opt.md` tags in `body` against `metadata` and returns a structured AST.
  * @param {string} body
  * @param {import("./schema.mjs").ValidatedXspecMetadata} metadata
  * @returns {XspecAstNode[]}
@@ -514,7 +514,7 @@ function buildAdrSection(decisionIds, metadata, effectiveSelections) {
 }
 
 /**
- * Renders AST nodes while resolving only the decisions in `targetSet` and preserving others as `.xspec.mdx`.
+ * Renders AST nodes while resolving only the decisions in `targetSet` and preserving others as `.mdo` / `.opt.md`.
  * @param {XspecAstNode[]} nodes
  * @param {Set<string>} targetSet
  * @param {import("./schema.mjs").ValidatedXspecMetadata} metadata
@@ -584,8 +584,8 @@ function renderAstSelective(nodes, targetSet, metadata, effectiveSelections) {
 }
 
 /**
- * Progressively materializes locked (or specified) decisions in a `.xspec.mdx` document.
- * Leaves remaining open decisions intact in `.xspec.mdx`, or emits pure `.md` once all decisions are materialized.
+ * Progressively materializes locked (or specified) decisions in a `.mdo` / `.opt.md` document.
+ * Leaves remaining open decisions intact in `.mdo` / `.opt.md`, or emits pure `.md` once all decisions are materialized.
  * @param {string} rawSource
  * @param {{ decisionIds?: string[], includeAdr?: boolean }} [options={}]
  * @returns {{ output: string, materializedIds: string[], remainingIds: string[], isFullyMaterialized: boolean }}
@@ -729,7 +729,7 @@ export function materializeDecisions(rawSource, options = {}) {
 }
 
 /**
- * Compiles an entire `.xspec.mdx` specification into plain Markdown (`.md`).
+ * Compiles an entire `.mdo` or `.opt.md` specification into plain Markdown (`.md`).
  * @param {string} rawSource
  * @param {{ overrides?: Record<string, string | null>, requireAllSelected?: boolean, includeAdr?: boolean }} [options={}]
  * @returns {string}
