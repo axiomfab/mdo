@@ -200,6 +200,85 @@ test("compileToMarkdown — failure path 2: rejects invalid option types", () =>
   );
 });
 
+function runViewerScriptInVm(html) {
+  const scriptBlocks = Array.from(html.matchAll(/<script>([\s\S]*?)<\/script>/g));
+  assert.equal(scriptBlocks.length, 1);
+
+  const elements = new Map();
+  const makeClassList = (initial = []) => {
+    const set = new Set(initial);
+    return {
+      add: (...names) => names.forEach((n) => set.add(n)),
+      remove: (...names) => names.forEach((n) => set.delete(n)),
+      toggle: (name, force) => {
+        if (force === undefined) {
+          if (set.has(name)) {
+            set.delete(name);
+            return false;
+          }
+          set.add(name);
+          return true;
+        }
+        if (force) set.add(name);
+        else set.delete(name);
+        return Boolean(force);
+      },
+      contains: (name) => set.has(name),
+    };
+  };
+  const getEl = (id) => {
+    if (!elements.has(id)) {
+      elements.set(id, {
+        id,
+        textContent: "",
+        innerHTML: "",
+        value: "",
+        checked: false,
+        style: {},
+        files: [],
+        listeners: {},
+        classList: makeClassList(id === "viewer-file-error" || id === "viewer-drop-overlay" ? ["hidden"] : []),
+        addEventListener(type, fn) {
+          this.listeners[type] = this.listeners[type] || [];
+          this.listeners[type].push(fn);
+        },
+        getAttribute: () => null,
+        querySelectorAll: () => [],
+        getBoundingClientRect: () => ({ left: 0, right: 100, top: 0, bottom: 20 }),
+      });
+    }
+    return elements.get(id);
+  };
+
+  const windowListeners = {};
+  const documentObj = {
+    title: "",
+    getElementById: getEl,
+    querySelector: () => null,
+    querySelectorAll: () => [],
+    addEventListener: () => {},
+  };
+  const windowObj = {
+    innerWidth: 1024,
+    innerHeight: 768,
+    location: { search: "" },
+    addEventListener(type, fn) {
+      windowListeners[type] = windowListeners[type] || [];
+      windowListeners[type].push(fn);
+    },
+  };
+  const ctx = vm.createContext({
+    document: documentObj,
+    window: windowObj,
+    URLSearchParams,
+    navigator: { clipboard: { writeText: async () => {} } },
+    setTimeout,
+    console,
+  });
+  vm.runInContext(scriptBlocks[0][1], ctx);
+  return { ctx, elements, getEl, windowListeners };
+}
+
 test("renderInteractiveHtml — happy path generates self-contained HTML artifact with allowlisted Tailwind", () => {
   const html = renderInteractiveHtml(SAMPLE_XSPEC);
   assert.match(html, /<!DOCTYPE html>/);
@@ -222,19 +301,24 @@ test("renderInteractiveHtml — happy path generates self-contained HTML artifac
   assert.match(html, /id="option-hover-card"/);
   assert.match(html, /id="comments-panel"/);
   assert.match(html, /id="btn-toggle-comments"/);
+  assert.match(html, /id="viewer-file-input"[^>]*accept="\.mdo,\.opt\.md"/);
+  assert.match(html, /id="btn-open-file"/);
+  assert.match(html, /id="viewer-drop-overlay"/);
 
   const webviewHtml = renderInteractiveHtml(SAMPLE_XSPEC, { vscodeWebview: true });
   assert.match(webviewHtml, /syncDocument/);
   assert.match(webviewHtml, /externalUpdate/);
   assert.match(webviewHtml, /id="btn-open-source"/);
+  assert.doesNotMatch(webviewHtml, /id="viewer-file-input"/);
+  assert.doesNotMatch(webviewHtml, /id="btn-open-file"/);
   const wvScripts = Array.from(webviewHtml.matchAll(/<script>([\s\S]*?)<\/script>/g));
   assert.equal(wvScripts.length, 1);
   assert.doesNotThrow(() => new vm.Script(wvScripts[0][1]));
 
   const sidecarHtml = renderInteractiveHtml(SAMPLE_XSPEC, {
     sidecarMode: true,
-    activeFile: "examples/telemetry-engine.xspec.mdx",
-    sidecarFiles: ["examples/telemetry-engine.xspec.mdx"]
+    activeFile: "examples/telemetry-engine.mdo",
+    sidecarFiles: ["examples/telemetry-engine.mdo", "examples/starter-template.opt.md"]
   });
   assert.match(sidecarHtml, /id="sidecar-file-select"/);
   assert.match(sidecarHtml, /\/api\/save/);
@@ -245,6 +329,47 @@ test("renderInteractiveHtml — happy path generates self-contained HTML artifac
   const scriptBlocks = Array.from(html.matchAll(/<script>([\s\S]*?)<\/script>/g));
   assert.equal(scriptBlocks.length, 1);
   assert.doesNotThrow(() => new vm.Script(scriptBlocks[0][1]));
+});
+
+test("renderInteractiveHtml viewer file picker and drag-and-drop — happy path & failure paths", async () => {
+  const html = renderInteractiveHtml(SAMPLE_XSPEC, { activeFile: "examples/telemetry-engine.mdo" });
+  const { ctx, getEl, windowListeners } = runViewerScriptInVm(html);
+
+  // Happy path: load a valid .opt.md file in client-side viewer
+  const optTemplate = fs.readFileSync(path.resolve("examples/starter-template.opt.md"), "utf8");
+  assert.equal(ctx.isSupportedViewerFileName("starter-template.opt.md"), true);
+  assert.equal(ctx.isSupportedViewerFileName("telemetry-engine.mdo"), true);
+  const loaded = ctx.applyLoadedViewerSource("starter-template.opt.md", optTemplate);
+  assert.equal(loaded, true);
+  assert.match(ctx.document.title, /API Gateway Rollout Template/);
+  assert.equal(getEl("tab-btn-source").textContent, ".opt.md");
+  assert.equal(getEl("source-ext-label").textContent, ".opt.md");
+  assert.equal(getEl("btn-copy-xspec").textContent, "Copy .opt.md");
+  assert.equal(getEl("viewer-file-error").classList.contains("hidden"), true);
+
+  // Failure path 1: reject unsupported plain .md or legacy .xspec.mdx filenames
+  assert.equal(ctx.isSupportedViewerFileName("README.md"), false);
+  assert.equal(ctx.isSupportedViewerFileName("legacy.xspec.mdx"), false);
+  assert.equal(ctx.applyLoadedViewerSource("README.md", "# Plain markdown"), false);
+  assert.equal(getEl("viewer-file-error").classList.contains("hidden"), false);
+  assert.match(getEl("viewer-file-error-text").textContent, /Expected a \.mdo or \.opt\.md/);
+
+  // Failure path 2: reject malformed .mdo frontmatter and drag-drop of unsupported extension
+  assert.equal(ctx.applyLoadedViewerSource("broken.mdo", "not frontmatter"), false);
+  assert.match(getEl("viewer-file-error-text").textContent, /YAML frontmatter fence/);
+
+  const dropHandler = windowListeners.drop[0];
+  assert.ok(typeof dropHandler === "function");
+  dropHandler({
+    preventDefault: () => {},
+    dataTransfer: {
+      types: ["Files"],
+      files: [{ name: "notes.txt", text: async () => "plain text" }],
+    },
+  });
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(getEl("viewer-file-error").classList.contains("hidden"), false);
+  assert.match(getEl("viewer-file-error-text").textContent, /Unsupported file 'notes\.txt'/);
 });
 
 test("renderInteractiveHtml — failure path 1 & 2: rejects invalid options and malformed xspec input", () => {
@@ -258,36 +383,68 @@ test("renderInteractiveHtml — failure path 1 & 2: rejects invalid options and 
   });
 });
 
-test("runCli — happy path validates and renders example .xspec.mdx", () => {
-  const examplePath = path.resolve("examples/telemetry-engine.xspec.mdx");
+test("runCli — happy path validates .mdo, .opt.md, directory discovery, and renders HTML", () => {
+  const mdoPath = path.resolve("examples/telemetry-engine.mdo");
+  const optPath = path.resolve("examples/starter-template.opt.md");
+
   /** @type {string[]} */
-  const logs = [];
-  const res = runCli(["validate", examplePath], { stdout: (m) => logs.push(m) });
-  assert.equal(res.command, "validate");
-  assert.match(logs[0], /VALID: 'Edge Telemetry & Anomaly Engine'/);
+  const mdoLogs = [];
+  const mdoRes = runCli(["validate", mdoPath], { stdout: (m) => mdoLogs.push(m) });
+  assert.equal(mdoRes.command, "validate");
+  assert.match(mdoLogs[0], /VALID: 'Edge Telemetry & Anomaly Engine'/);
+
+  /** @type {string[]} */
+  const optLogs = [];
+  const optRes = runCli(["validate", optPath], { stdout: (m) => optLogs.push(m) });
+  assert.equal(optRes.command, "validate");
+  assert.match(optLogs[0], /VALID: 'API Gateway Rollout Template'/);
+
+  /** @type {string[]} */
+  const dirLogs = [];
+  const dirRes = runCli(["validate", path.resolve("examples")], { stdout: (m) => dirLogs.push(m) });
+  assert.equal(dirRes.command, "validate");
+  assert.equal(dirRes.summary, "VALIDATED 2 specifications");
+  assert.ok(dirLogs.some((l) => l.includes("telemetry-engine.mdo")));
+  assert.ok(dirLogs.some((l) => l.includes("starter-template.opt.md")));
 
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "xspec-cli-test-"));
   try {
     const outHtml = path.join(tmpDir, "out.html");
-    const renderRes = runCli(["render-html", examplePath, outHtml], {
+    const renderRes = runCli(["render-html", optPath, outHtml], {
       stdout: () => {},
     });
     assert.equal(renderRes.command, "render-html");
     assert.equal(fs.existsSync(outHtml), true);
+    assert.match(fs.readFileSync(outHtml, "utf8"), /Copy \.opt\.md/);
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
 
-test("runCli — failure path 1 & 2: rejects missing arguments, unknown commands, or missing input files", () => {
+test("runCli — failure path 1 & 2: rejects missing args, unknown commands, unsupported extensions, missing files, and empty dirs", () => {
   assert.throws(() => runCli([]), {
     message: /Usage: xspec-cli/,
   });
   assert.throws(
-    () => runCli(["unknown-cmd", "examples/telemetry-engine.xspec.mdx"]),
+    () => runCli(["unknown-cmd", "examples/telemetry-engine.mdo"]),
     { message: /Unknown CLI command 'unknown-cmd'/ }
   );
-  assert.throws(() => runCli(["validate", "examples/does-not-exist.xspec.mdx"]), {
+  assert.throws(() => runCli(["validate", "README.md"]), {
+    message: /Unsupported specification file extension/,
+  });
+  assert.throws(() => runCli(["validate", "examples/telemetry-engine.xspec.mdx"]), {
+    message: /Unsupported specification file extension/,
+  });
+  assert.throws(() => runCli(["validate", "examples/does-not-exist.mdo"]), {
     message: /Input specification file does not exist/,
   });
+
+  const emptyDir = fs.mkdtempSync(path.join(os.tmpdir(), "xspec-cli-empty-"));
+  try {
+    assert.throws(() => runCli(["validate", emptyDir]), {
+      message: /No \.mdo or \.opt\.md specification files found/,
+    });
+  } finally {
+    fs.rmSync(emptyDir, { recursive: true, force: true });
+  }
 });

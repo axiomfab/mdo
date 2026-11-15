@@ -1,7 +1,7 @@
 {
   "name": "xspec-editor",
   "displayName": "xspec Interactive Specification Editor",
-  "description": "Interactive inline-decision specification editor for *.xspec.mdx files with SAT constraint checking and inline review comments.",
+  "description": "Interactive inline-decision specification editor for *.mdo and *.opt.md files with SAT constraint checking and inline review comments.",
   "version": "0.1.0",
   "publisher": "axiomfab",
   "repository": {
@@ -15,17 +15,42 @@
     "Other"
   ],
   "activationEvents": [
-    "onCustomEditor:xspec.mdxEditor"
+    "onCustomEditor:xspec.mdoEditor",
+    "onLanguage:mdo"
   ],
   "main": "./extension.js",
   "contributes": {
+    "languages": [
+      {
+        "id": "mdo",
+        "aliases": [
+          "Markdown with Optionality",
+          "mdo",
+          "xspec"
+        ],
+        "extensions": [
+          ".mdo",
+          ".opt.md"
+        ]
+      }
+    ],
+    "grammars": [
+      {
+        "language": "mdo",
+        "scopeName": "text.html.markdown.mdo",
+        "path": "./syntaxes/mdo.tmLanguage.json"
+      }
+    ],
     "customEditors": [
       {
-        "viewType": "xspec.mdxEditor",
+        "viewType": "xspec.mdoEditor",
         "displayName": "xspec Interactive Spec",
         "selector": [
           {
-            "filenamePattern": "*.xspec.mdx"
+            "filenamePattern": "*.mdo"
+          },
+          {
+            "filenamePattern": "*.opt.md"
           }
         ],
         "priority": "default"

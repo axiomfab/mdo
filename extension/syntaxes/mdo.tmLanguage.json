@@ -1,0 +1,14 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "Markdown with Optionality",
+  "scopeName": "text.html.markdown.mdo",
+  "fileTypes": [
+    "mdo",
+    "opt.md"
+  ],
+  "patterns": [
+    {
+      "include": "text.html.markdown"
+    }
+  ]
+}

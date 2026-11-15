@@ -1,5 +1,5 @@
 /**
- * Strict, zero-dependency YAML-subset frontmatter parser and serializer for .xspec.mdx files.
+ * Strict, zero-dependency YAML-subset frontmatter parser and serializer for .mdo and .opt.md files.
  * Supports nested maps, string arrays (`- item` and `["a", "b"]`), empty collections (`[]`, `{}`),
  * quoted/unquoted strings, booleans, numbers, and null values. Fails fast on malformed syntax.
  */
@@ -298,7 +298,7 @@ function parseYamlBlock(lines, state, expectedIndent) {
 }
 
 /**
- * Parses a raw `.xspec.mdx` document into structured frontmatter metadata and Markdown body.
+ * Parses a raw `.mdo` or `.opt.md` document into structured frontmatter metadata and Markdown body.
  * @param {string} rawSource
  * @returns {ParsedXspecDocument}
  */
@@ -310,14 +310,14 @@ export function parseXspecDocument(rawSource) {
   const normalized = rawSource.replace(/^\uFEFF/, "").replace(/\r\n/g, "\n");
   if (!normalized.startsWith("---\n")) {
     throw new Error(
-      "CRITICAL: .xspec.mdx document must start with a '---' YAML frontmatter fence on line 1."
+      "CRITICAL: .mdo document must start with a '---' YAML frontmatter fence on line 1."
     );
   }
 
   const closingMatch = /\n---(?:\n|$)/.exec(normalized.slice(3));
   if (!closingMatch) {
     throw new Error(
-      "CRITICAL: .xspec.mdx frontmatter is missing its closing '---' fence."
+      "CRITICAL: .mdo frontmatter is missing its closing '---' fence."
     );
   }
 
@@ -327,13 +327,13 @@ export function parseXspecDocument(rawSource) {
 
   const lines = preprocessYamlLines(yamlContent);
   if (lines.length === 0) {
-    throw new Error("CRITICAL: .xspec.mdx frontmatter cannot be empty.");
+    throw new Error("CRITICAL: .mdo frontmatter cannot be empty.");
   }
 
   const state = { index: 0 };
   const parsed = parseYamlBlock(lines, state, 0);
   if (!isPlainObject(parsed)) {
-    throw new Error("CRITICAL: .xspec.mdx frontmatter root must be a key-value mapping.");
+    throw new Error("CRITICAL: .mdo frontmatter root must be a key-value mapping.");
   }
 
   return { metadata: parsed, body };
@@ -421,7 +421,7 @@ function serializeYamlMap(obj, indent) {
 }
 
 /**
- * Serializes metadata and Markdown body back into a formatted `.xspec.mdx` string.
+ * Serializes metadata and Markdown body back into a formatted `.mdo` / `.opt.md` string.
  * @param {Record<string, unknown>} metadata
  * @param {string} body
  * @returns {string}
@@ -434,7 +434,7 @@ export function serializeXspecDocument(metadata, body) {
     throw new TypeError("CRITICAL: body must be a string.");
   }
   if (Object.keys(metadata).length === 0) {
-    throw new Error("CRITICAL: metadata cannot be empty when serializing .xspec.mdx.");
+    throw new Error("CRITICAL: metadata cannot be empty when serializing .mdo.");
   }
 
   const yamlLines = serializeYamlMap(metadata, 0);
