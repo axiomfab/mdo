@@ -23,6 +23,31 @@ function isPlainObject(value) {
 }
 
 /**
+ * Validates optional runtime bundle override options for bundler helpers.
+ * @param {unknown} options
+ * @param {string} callerName
+ * @returns {{ runtimeBundleCode?: string }}
+ */
+function validateRuntimeBundleOptions(options, callerName) {
+  if (!isPlainObject(options)) {
+    throw new TypeError(`CRITICAL: ${callerName} options must be a plain object.`);
+  }
+  for (const key of Object.keys(options)) {
+    if (key !== "runtimeBundleCode") {
+      throw new TypeError(`CRITICAL: Unknown option '${key}' in ${callerName}.`);
+    }
+  }
+  if (options.runtimeBundleCode !== undefined) {
+    if (typeof options.runtimeBundleCode !== "string" || !options.runtimeBundleCode.trim()) {
+      throw new TypeError(
+        "CRITICAL: options.runtimeBundleCode must be a non-empty string when provided."
+      );
+    }
+  }
+  return /** @type {{ runtimeBundleCode?: string }} */ (options);
+}
+
+/**
  * Builds the minified browser/webview runtime bundle (`XspecRuntime` global) with
  * pure-JS `decode-named-character-reference` resolution so it runs in both DOM and `node:vm`.
  * @returns {string}
@@ -83,16 +108,18 @@ export function clearDirectoryEntries(dirPath) {
  * Bundles self-contained `.mjs` modules and `browser-runtime.bundle.js` into `targetDir`
  * so packaged VSIX and sidecar deployments require zero `node_modules` at runtime.
  * @param {string} targetDir
+ * @param {{ runtimeBundleCode?: string }} [options={}]
  * @returns {void}
  */
-export function bundleSourcesToDir(targetDir) {
+export function bundleSourcesToDir(targetDir, options = {}) {
   if (typeof targetDir !== "string" || !targetDir.trim()) {
     throw new TypeError("CRITICAL: bundleSourcesToDir requires a non-empty targetDir path.");
   }
+  const validatedOptions = validateRuntimeBundleOptions(options, "bundleSourcesToDir");
 
   clearDirectoryEntries(targetDir);
 
-  const runtimeBundle = buildBrowserRuntimeBundleCode();
+  const runtimeBundle = validatedOptions.runtimeBundleCode ?? buildBrowserRuntimeBundleCode();
   fs.writeFileSync(path.join(targetDir, "browser-runtime.bundle.js"), runtimeBundle, "utf8");
 
   const entryPoints = fs
@@ -112,6 +139,42 @@ export function bundleSourcesToDir(targetDir) {
     target: ["node20"],
     external: ["esbuild"],
   });
+}
+
+/**
+ * Bundles `scripts/xspec-cli.mjs` and `browser-runtime.bundle.js` into `targetDir`
+ * so the installed global skill validator/CLI executes in any workspace with zero `node_modules`.
+ * @param {string} targetDir
+ * @param {{ runtimeBundleCode?: string }} [options={}]
+ * @returns {string} Path to the bundled `xspec-cli.mjs` entrypoint
+ */
+export function bundleSkillCliToDir(targetDir, options = {}) {
+  if (typeof targetDir !== "string" || !targetDir.trim()) {
+    throw new TypeError("CRITICAL: bundleSkillCliToDir requires a non-empty targetDir path.");
+  }
+  const validatedOptions = validateRuntimeBundleOptions(options, "bundleSkillCliToDir");
+  const resolvedTargetDir = path.resolve(targetDir.trim());
+  clearDirectoryEntries(resolvedTargetDir);
+
+  const runtimeBundle = validatedOptions.runtimeBundleCode ?? buildBrowserRuntimeBundleCode();
+  fs.writeFileSync(
+    path.join(resolvedTargetDir, "browser-runtime.bundle.js"),
+    runtimeBundle,
+    "utf8"
+  );
+
+  const outCliPath = path.join(resolvedTargetDir, "xspec-cli.mjs");
+  esbuild.buildSync({
+    entryPoints: [path.join(ROOT_DIR, "scripts", "xspec-cli.mjs")],
+    outfile: outCliPath,
+    bundle: true,
+    format: "esm",
+    platform: "node",
+    target: ["node20"],
+    external: ["esbuild"],
+  });
+  fs.chmodSync(outCliPath, 0o755);
+  return outCliPath;
 }
 
 /**
