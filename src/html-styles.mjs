@@ -520,6 +520,11 @@ export function renderViewerStylesheet(options) {
     }
     .xspec-pill-conflict:hover { background: color-mix(in srgb, var(--error) 30%, var(--card)); }
     .xspec-pill-active-trigger { position: relative; z-index: 45; }
+    .xspec-decision-pill.xspec-decision-hover-target {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
+      box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 24%, transparent);
+    }
     .xspec-decision-pill {
       display: inline-flex;
       align-items: center;
@@ -777,18 +782,6 @@ export function renderViewerStylesheet(options) {
     .xspec-option-toggleable:hover .xspec-opt-sym-hover { display: inline; }
     .xspec-opt-deselect-hint { color: var(--vscode-descriptionForeground, var(--muted-foreground)); opacity: 0.78; }
     .xspec-option-toggleable:hover .xspec-opt-deselect-hint { opacity: 1; color: var(--foreground); }
-    .xspec-menu-conflict-banner {
-      background: color-mix(in srgb, var(--error) 16%, var(--card));
-      border-bottom: 1px solid color-mix(in srgb, var(--error) 45%, var(--border));
-      color: color-mix(in srgb, var(--error) 75%, var(--foreground));
-      display: flex;
-      flex-direction: column;
-      gap: 4px;
-    }
-    .xspec-menu-conflict-banner .xspec-formula-op {
-      color: inherit;
-      opacity: 0.9;
-    }
     .xspec-backdrop { background: color-mix(in srgb, var(--background) 62%, transparent); backdrop-filter: blur(1.5px); }
   </style>`;
 }

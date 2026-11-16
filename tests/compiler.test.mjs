@@ -1200,10 +1200,8 @@ Use <Decision id="auth" /> and <Decision id="limiter" />.
   };
   ctx.openDecisionMenu("auth", fakeTrigger);
   const menuHtml = getEl("decision-menu").innerHTML;
-  assert.match(menuHtml, /class="px-3 py-2 xspec-menu-conflict-banner"/);
-  assert.match(menuHtml, /title="Authentication Mode = Mutual TLS \(SPIFFE\)"/);
-  assert.match(menuHtml, /<span class="xspec-formula-op">⇒<\/span>/);
-  assert.match(menuHtml, /title="Rate Limiting Strategy = Token Bucket"/);
+  assert.match(menuHtml, />Conflict</);
+  assert.doesNotMatch(menuHtml, /xspec-menu-conflict-banner/);
 
   // Selected open option shows toggleable deselect hint & hover symbol, no Leave undecided row, icon-only lock button
   assert.doesNotMatch(menuHtml, /Leave undecided/);
@@ -1238,4 +1236,81 @@ Use <Decision id="auth" /> and <Decision id="limiter" />.
   assert.match(hoverHtml, /class="font-medium">Constraints<\/div>/);
   assert.match(hoverHtml, /title="Authentication Mode = Mutual TLS \(SPIFFE\)"/);
   assert.match(hoverHtml, /title="Rate Limiting Strategy = Token Bucket"/);
+});
+
+test("renderInteractiveHtml hover target VM — hovering formula atom highlights matching decision pill", () => {
+  const html = renderInteractiveHtml(SAMPLE_XSPEC);
+  const scriptMatch = html.match(/<script>([\s\S]*?)<\/script>/);
+  assert.ok(scriptMatch);
+
+  const listeners = {};
+  const makeClassList = () => {
+    const set = new Set();
+    return {
+      add: (...n) => n.forEach((x) => set.add(x)),
+      remove: (...n) => n.forEach((x) => set.delete(x)),
+      toggle: (n, f) => (f === undefined ? (set.has(n) ? (set.delete(n), false) : (set.add(n), true)) : (f ? set.add(n) : set.delete(n), Boolean(f))),
+      contains: (n) => set.has(n),
+    };
+  };
+  const dbTrigger = { classList: makeClassList(), getAttribute: (k) => (k === "data-decision-trigger" ? "db" : null) };
+  const elements = new Map();
+  const getEl = (id) => {
+    if (!elements.has(id)) {
+      elements.set(id, {
+        id,
+        textContent: "",
+        innerHTML: "",
+        value: "",
+        checked: false,
+        style: {},
+        classList: makeClassList(),
+        addEventListener() {},
+        querySelectorAll: () => [],
+        getBoundingClientRect: () => ({ left: 0, right: 100, top: 0, bottom: 20 }),
+      });
+    }
+    return elements.get(id);
+  };
+
+  const ctx = vm.createContext({
+    URLSearchParams,
+    navigator: { clipboard: { writeText: async () => {} } },
+    setTimeout,
+    console,
+    document: {
+      title: "",
+      getElementById: getEl,
+      querySelector: () => null,
+      querySelectorAll(sel) {
+        if (sel === '[data-decision-trigger="db"]') return [dbTrigger];
+        if (sel === "[data-decision-trigger].xspec-decision-hover-target") {
+          return dbTrigger.classList.contains("xspec-decision-hover-target") ? [dbTrigger] : [];
+        }
+        return [];
+      },
+      addEventListener(type, fn) {
+        listeners[type] = listeners[type] || [];
+        listeners[type].push(fn);
+      },
+    },
+    window: { innerWidth: 1024, innerHeight: 768, location: { search: "" }, addEventListener() {} },
+  });
+
+  vm.runInContext(scriptMatch[1], ctx);
+
+  const atomEl = {
+    getAttribute: (k) => (k === "data-decision-id" ? "db" : null),
+    closest: (sel) => (sel.includes("xspec-formula-atom") ? atomEl : null),
+  };
+
+  for (const h of listeners.mouseover || []) {
+    h({ target: atomEl });
+  }
+  assert.equal(dbTrigger.classList.contains("xspec-decision-hover-target"), true);
+
+  for (const h of listeners.mouseout || []) {
+    h({ target: atomEl, relatedTarget: null });
+  }
+  assert.equal(dbTrigger.classList.contains("xspec-decision-hover-target"), false);
 });

@@ -6,7 +6,7 @@ decisions:
     label: "Authentication Mode"
     category: "Security"
     status: open
-    selected: mtls
+    selected: null
     rationale: "Default to stateless OIDC JWTs while ingress exposure and quota tiers are finalized."
     options:
       mtls:
@@ -33,7 +33,7 @@ decisions:
     label: "Rate Limiting Strategy"
     category: "Traffic"
     status: "open"
-    selected: sliding_window
+    selected: null
     rationale: ""
     options:
       token_bucket:

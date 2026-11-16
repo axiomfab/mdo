@@ -511,7 +511,6 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
       menu.innerHTML =
         '<div class="px-3 py-2 xspec-popover-header flex items-center justify-between"><span class="font-semibold truncate">' + escapeHtml(d.label) + "</span>" +
         '<span class="font-mono">' + (hasConflict ? "Conflict" : isLocked ? "Locked" : "Open") + "</span></div>" +
-        (hasConflict ? '<div class="px-3 py-2 xspec-menu-conflict-banner">' + decConflicts.map((m) => "<div>" + renderConstraintMessageHtml(m) + "</div>").join("") + "</div>" : "") +
         '<div id="decision-options-list" class="divide-y divide-[var(--border)]">' + rowsHtml + "</div>" +
         '<div class="px-3 py-2 xspec-popover-header border-t border-[var(--border)] border-b-0 flex items-center justify-between gap-2">' +
           '<button type="button" data-lock="' + escapeHtml(decisionId) + '" aria-label="' + escapeHtml(lockTitle) + '" title="' + escapeHtml(lockTitle) + '" ' + (!isLocked && !lockCheck.canLock ? "disabled " : "") + 'class="px-2 py-1.5 rounded border border-[var(--border)] bg-[var(--card)] inline-flex items-center justify-center' + (!isLocked && !lockCheck.canLock ? " opacity-45 cursor-not-allowed" : "") + '">' + (isLocked ? UNLOCK_ICON_SVG : LOCK_ICON_SVG) + "</button>" +
@@ -680,6 +679,39 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
         state.highlightReactive = e.target.checked;
         closeDecisionMenu();
         renderAll();
+      }
+    });
+
+    function setHighlightedDecisionTarget(decisionId) {
+      document.querySelectorAll("[data-decision-trigger].xspec-decision-hover-target").forEach((el) => {
+        if (el.classList) el.classList.remove("xspec-decision-hover-target");
+      });
+      if (typeof decisionId === "string" && decisionId) {
+        document.querySelectorAll('[data-decision-trigger="' + decisionId + '"]').forEach((el) => {
+          if (el.classList) el.classList.add("xspec-decision-hover-target");
+        });
+      }
+    }
+
+    document.addEventListener("mouseover", (e) => {
+      const pill = e.target && typeof e.target.closest === "function"
+        ? e.target.closest(".xspec-formula-atom[data-decision-id], .xspec-when-branch-btn[data-decision-id]")
+        : null;
+      if (pill) {
+        setHighlightedDecisionTarget(pill.getAttribute("data-decision-id"));
+      }
+    });
+
+    document.addEventListener("mouseout", (e) => {
+      const pill = e.target && typeof e.target.closest === "function"
+        ? e.target.closest(".xspec-formula-atom[data-decision-id], .xspec-when-branch-btn[data-decision-id]")
+        : null;
+      if (!pill) return;
+      const related = e.relatedTarget && typeof e.relatedTarget.closest === "function"
+        ? e.relatedTarget.closest(".xspec-formula-atom[data-decision-id], .xspec-when-branch-btn[data-decision-id]")
+        : null;
+      if (related !== pill) {
+        setHighlightedDecisionTarget(related ? related.getAttribute("data-decision-id") : null);
       }
     });
 

@@ -392,7 +392,7 @@ RocksDB TTL config.
   assert.match(groups[1], /data-branch-count="2"/);
 
   assert.match(html, /1 of 2 branches pending Wire Protocol:/);
-  assert.match(html, /class="xspec-when-branch-btn" title="Wire Protocol = gRPC"/);
+  assert.match(html, /class="xspec-when-branch-btn" title="Wire Protocol = gRPC" data-decision-id="protocol"/);
   assert.match(html, /0–1 of 2 branches pending Local Store:/);
 });
 

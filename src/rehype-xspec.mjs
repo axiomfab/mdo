@@ -1086,6 +1086,7 @@ function buildWhenGroupElement(group, groupId, metadata, selections) {
           type: "button",
           className: ["xspec-when-branch-btn"],
           title: readable,
+          dataDecisionId: groupInfo.sharedDecisionId || undefined,
           dataWhenGroup: groupId,
           dataWhenBranch: branchId,
           ariaExpanded: "false",
