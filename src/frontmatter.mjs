@@ -64,6 +64,7 @@ function splitInlineArray(inner, lineNumber, innerBaseOffset) {
   /** @type {'"' | "'" | null} */
   let quote = null;
   let escaped = false;
+  let bracketDepth = 0;
 
   const pushSegment = /** @param {number} endIdx */ (endIdx) => {
     const rawSeg = inner.slice(segStart, endIdx);
@@ -99,7 +100,17 @@ function splitInlineArray(inner, lineNumber, innerBaseOffset) {
       quote = null;
       continue;
     }
-    if (ch === "," && quote === null) {
+    if (quote === null) {
+      if (ch === "[" || ch === "{") {
+        bracketDepth += 1;
+        continue;
+      }
+      if (ch === "]" || ch === "}") {
+        bracketDepth = Math.max(0, bracketDepth - 1);
+        continue;
+      }
+    }
+    if (ch === "," && quote === null && bracketDepth === 0) {
       if (!pushSegment(i)) {
         throw new Error(
           `CRITICAL: Frontmatter line ${lineNumber}: Empty item in inline array.`
@@ -148,6 +159,59 @@ function parseScalarWithSpans(rawValue, lineNumber, valueStartOffset = 0) {
   }
   if (trimmed === "{}") {
     return { value: {}, inlineItemSpans: [] };
+  }
+
+  if (trimmed.startsWith("{") && trimmed.endsWith("}")) {
+    const innerRaw = trimmed.slice(1, -1);
+    if (!innerRaw.trim()) {
+      return { value: {}, inlineItemSpans: [] };
+    }
+    const parts = splitInlineArray(innerRaw, lineNumber, trimmedStart + 1);
+    /** @type {Record<string, unknown>} */
+    const obj = {};
+    for (const part of parts) {
+      const colonIdx = part.text.indexOf(":");
+      if (colonIdx <= 0) {
+        throw new Error(
+          `CRITICAL: Frontmatter line ${lineNumber}: Inline mapping entry must use 'key: value'.`
+        );
+      }
+      const rawPropKey = part.text.slice(0, colonIdx).trim();
+      const propKey =
+        (rawPropKey.startsWith('"') && rawPropKey.endsWith('"')) ||
+        (rawPropKey.startsWith("'") && rawPropKey.endsWith("'"))
+          ? rawPropKey.slice(1, -1).trim()
+          : rawPropKey;
+      if (!/^[a-zA-Z0-9_-]+$/.test(propKey)) {
+        throw new Error(
+          `CRITICAL: Frontmatter line ${lineNumber}: Invalid inline mapping key '${rawPropKey}'.`
+        );
+      }
+      if (Object.prototype.hasOwnProperty.call(obj, propKey)) {
+        throw new Error(
+          `CRITICAL: Frontmatter line ${lineNumber}: Duplicate inline mapping key '${propKey}'.`
+        );
+      }
+      const valRaw = part.text.slice(colonIdx + 1).trim();
+      if (!valRaw) {
+        throw new Error(
+          `CRITICAL: Frontmatter line ${lineNumber}: Missing value for inline mapping key '${propKey}'.`
+        );
+      }
+      if (valRaw.startsWith("[") || valRaw.startsWith("{")) {
+        throw new Error(
+          `CRITICAL: Frontmatter line ${lineNumber}: Inline mapping values must be scalars.`
+        );
+      }
+      const parsed = parseScalarWithSpans(valRaw, lineNumber, part.startOffset + colonIdx + 1);
+      if (typeof parsed.value === "object" && parsed.value !== null) {
+        throw new Error(
+          `CRITICAL: Frontmatter line ${lineNumber}: Inline mapping values must be scalars.`
+        );
+      }
+      obj[propKey] = parsed.value;
+    }
+    return { value: obj, inlineItemSpans: [] };
   }
 
   if (trimmed.startsWith("[") && trimmed.endsWith("]")) {

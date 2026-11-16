@@ -118,6 +118,7 @@ export interface XspecCommentEntry {
 export interface XspecOptionSpec {
   label: string;
   summary: string;
+  details: string[];
   pros: string[];
   cons: string[];
   tokens: Record<string, string>;
@@ -129,6 +130,7 @@ export interface XspecDecisionSpec {
   status: "open" | "locked";
   selected: string | null;
   rationale: string;
+  confidence?: Record<string, number>;
   options: Record<string, XspecOptionSpec>;
 }
 

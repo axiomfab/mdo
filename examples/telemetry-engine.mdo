@@ -7,15 +7,20 @@ decisions:
     category: "Runtime"
     status: open
     selected: null
-    rationale: ""
+    confidence:
+      cpp: 70
+      python: 20
+      java: 10
+    rationale: "Strong lean toward C++20 for the 16 MB ARM64 edge budget; Python 3.12 is the runner-up if ML prototyping velocity takes priority."
     options:
       python:
         label: "Python 3.12"
         summary: "Rapid iteration with native async I/O and first-class ML/statistical libraries."
+        details:
+          - "Best fit when anomaly model experimentation outweighs memory footprint"
         pros:
           - "Fastest iteration velocity and direct access to NumPy/SciPy anomaly detectors"
           - "Compact codebase with minimal schema and pipeline boilerplate"
-          - "Broad team familiarity for rapid spec-to-prototype validation"
         cons:
           - "GIL and interpreter overhead raise p99 tail latency above 8ms under burst load"
           - "Higher baseline RSS (~85 MB) and container runtime packaging footprint"
@@ -25,6 +30,8 @@ decisions:
       cpp:
         label: "C++20"
         summary: "Zero-overhead deterministic execution tailored for constrained edge gateways."
+        details:
+          - "Target hardware: ARM64 Cortex-A55 gateways with 64 MB container cgroup limit"
         pros:
           - "Sub-millisecond p99 ingestion latency and deterministic SIMD windowing"
           - "Minimal memory footprint (< 15 MB RSS) suitable for constrained ARM64 edge nodes"
@@ -52,11 +59,16 @@ decisions:
     category: "Networking"
     status: open
     selected: null
+    confidence:
+      grpc: 80
+      http_json: 20
     rationale: "Strict Protobuf contracts and HTTP/2 multiplexing already validated with gateway firmware."
     options:
       grpc:
         label: "gRPC (Protobuf over HTTP/2)"
         summary: "Strongly typed binary framing with bidirectional streaming backpressure."
+        details:
+          - "mTLS peer identity bound directly to persistent HTTP/2 streams"
         pros:
           - "Compact binary payloads (3-5x smaller than JSON) and generated client stubs"
           - "Native bidirectional flow control for gateway backpressure"
@@ -67,9 +79,10 @@ decisions:
       http_json:
         label: "HTTP/1.1 + NDJSON"
         summary: "Zero-tooling human-readable newline-delimited JSON batches."
+        details:
+          - "Fallback transport for legacy L4 proxies without HTTP/2 support"
         pros:
           - "Debuggable with curl and universally supported through legacy proxies"
-          - "Zero IDL code generation required"
         cons:
           - "Higher CPU serialization cost and weaker schema evolution guarantees"
         tokens:
@@ -79,6 +92,10 @@ decisions:
     category: "Storage"
     status: "open"
     selected: null
+    confidence:
+      rocksdb: 60
+      sqlite_wal: 25
+      duckdb: 15
     rationale: ""
     options:
       sqlite_wal:
@@ -116,24 +133,23 @@ decisions:
     category: "Operations"
     status: "open"
     selected: null
-    rationale: ""
+    confidence:
+      distroless_oci: 50
+      single_static_binary: 50
+    rationale: "Even 50/50 split until fleet ops confirms whether Podman systemd quadlets ship on all field gateways."
     options:
       distroless_oci:
         label: "Distroless OCI Container"
         summary: "Minimal rootless OCI image deployed via k3s or Podman systemd quadlets."
-        pros:
-          - "Uniform rollout, rollback, and cgroup resource isolation across runtimes"
-          - "Stripped shell/package manager minimizes CVE surface"
-        cons:
-          - "Requires OCI runtime daemon or Podman on target gateway"
+        details:
+          - "Multi-arch linux/amd64 and linux/arm64 OCI manifest"
+          - "Uniform cgroup memory enforcement across Python, Java, and C++ runtimes"
       single_static_binary:
         label: "Single Static Binary (musl)"
         summary: "Zero-dependency statically linked executable dropped onto bare Linux."
-        pros:
-          - "Atomic single-file SCP/OTA update with zero container daemon overhead"
-          - "Instant cold start (< 10 ms)"
-        cons:
-          - "Only viable with ahead-of-time native languages (incompatible with Python/JVM)"
+        details:
+          - "Atomic single-file OTA swap via renameat2 (< 10 ms cold start)"
+          - "Available only for ahead-of-time native builds (C++20)"
 constraints:
   - "lang == cpp => state_store == rocksdb"
   - "(lang == python || lang == java) => packaging != single_static_binary"

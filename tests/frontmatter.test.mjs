@@ -233,3 +233,39 @@ test("formatCommentsYamlBlock — happy path and failure paths", () => {
     message: /Each comment entry must be a non-empty plain object/,
   });
 });
+
+test("parseXspecDocument — inline YAML flow mappings support happy path and fail fast on invalid syntax", () => {
+  const raw = `---
+title: "Flow Map Spec"
+confidence: { cpp: 80, python: 15, java: 5 }
+tokens: { port: "4317/tcp", mode: 'strict' }
+emptyInline: {   }
+---
+
+Body.
+`;
+  const { metadata } = parseXspecDocument(raw);
+  assert.deepEqual(metadata.confidence, { cpp: 80, python: 15, java: 5 });
+  assert.deepEqual(metadata.tokens, { port: "4317/tcp", mode: "strict" });
+  assert.deepEqual(metadata.emptyInline, {});
+
+  // Failure path 1: missing colon or duplicate key
+  assert.throws(
+    () => parseXspecDocument("---\nconfidence: { cpp }\n---\nBody"),
+    /Inline mapping entry must use 'key: value'/
+  );
+  assert.throws(
+    () => parseXspecDocument("---\nconfidence: { cpp: 50, cpp: 50 }\n---\nBody"),
+    /Duplicate inline mapping key 'cpp'/
+  );
+
+  // Failure path 2: nested non-scalar value or invalid key
+  assert.throws(
+    () => parseXspecDocument("---\nconfidence: { cpp: [10, 20] }\n---\nBody"),
+    /Inline mapping values must be scalars/
+  );
+  assert.throws(
+    () => parseXspecDocument("---\nconfidence: { bad key: 50 }\n---\nBody"),
+    /Invalid inline mapping key/
+  );
+});

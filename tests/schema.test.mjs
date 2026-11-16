@@ -1,6 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { validateXspecMetadata, resolveDecisionState } from "../src/schema.mjs";
+import {
+  validateXspecMetadata,
+  resolveDecisionState,
+  computeConfidencePercentages,
+} from "../src/schema.mjs";
 
 function makeValidMetadata() {
   return {
@@ -92,19 +96,150 @@ test("validateXspecMetadata — failure path 1: rejects locked decision with nul
   });
 });
 
-test("validateXspecMetadata — failure path 2: rejects invalid constraint references or missing pros/cons", () => {
+test("validateXspecMetadata — failure path 2: rejects invalid constraint references or malformed pros/cons/details types", () => {
   const badConstraint = makeValidMetadata();
   badConstraint.constraints = ["unknown_decision == foo"];
   assert.throws(() => validateXspecMetadata(badConstraint), {
     message: /unknown decision 'unknown_decision'/,
   });
 
-  const emptyPros = makeValidMetadata();
-  emptyPros.decisions.store.options.sqlite.pros = [];
-  assert.throws(() => validateXspecMetadata(emptyPros), {
+  const nonArrayPros = makeValidMetadata();
+  // @ts-expect-error testing runtime check
+  nonArrayPros.decisions.store.options.sqlite.pros = "not-an-array";
+  assert.throws(() => validateXspecMetadata(nonArrayPros), {
     name: "TypeError",
-    message: /pros must be a non-empty array of strings/,
+    message: /pros must be an array of strings when provided/,
   });
+
+  const blankDetail = makeValidMetadata();
+  // @ts-expect-error testing runtime check
+  blankDetail.decisions.store.options.sqlite.details = ["   "];
+  assert.throws(() => validateXspecMetadata(blankDetail), {
+    name: "TypeError",
+    message: /details\[0\] must be a non-empty string/,
+  });
+});
+
+test("validateXspecMetadata & computeConfidencePercentages — supports optional pros/cons, details, and relative confidence splits", () => {
+  const raw = {
+    title: "Optional Pros/Cons & Confidence Spec",
+    decisions: {
+      theme: {
+        label: "Theme",
+        status: "open",
+        selected: null,
+        options: {
+          light: { label: "Light" },
+          dark: { label: "Dark", summary: "Low glare", pros: [], cons: [] },
+        },
+      },
+      db: {
+        label: "Database",
+        status: "open",
+        selected: null,
+        confidence: { pg: 80, sqlite: 20 },
+        options: {
+          pg: {
+            label: "Postgres",
+            details: ["Managed Cloud SQL", "Daily PITR"],
+            pros: ["Concurrent writes"],
+          },
+          sqlite: {
+            label: "SQLite",
+            details: ["Single-file embedded"],
+          },
+          mysql: {
+            label: "MySQL",
+          },
+        },
+      },
+      tie_three: {
+        label: "Three-Way Tie",
+        status: "open",
+        selected: null,
+        confidence: { a: 1, b: 1, c: 1 },
+        options: {
+          a: { label: "Option A" },
+          b: { label: "Option B" },
+          c: { label: "Option C" },
+        },
+      },
+    },
+  };
+
+  const validated = validateXspecMetadata(raw);
+  assert.deepEqual(validated.decisions.theme.options.light.pros, []);
+  assert.deepEqual(validated.decisions.theme.options.light.cons, []);
+  assert.deepEqual(validated.decisions.theme.options.light.details, []);
+  assert.equal(validated.decisions.theme.confidence, undefined);
+  assert.equal(computeConfidencePercentages(validated.decisions.theme), null);
+
+  assert.deepEqual(validated.decisions.db.options.pg.details, [
+    "Managed Cloud SQL",
+    "Daily PITR",
+  ]);
+  assert.deepEqual(validated.decisions.db.options.pg.cons, []);
+  assert.deepEqual(validated.decisions.db.confidence, { pg: 80, sqlite: 20, mysql: 0 });
+  assert.deepEqual(computeConfidencePercentages(validated.decisions.db), {
+    pg: 80,
+    sqlite: 20,
+    mysql: 0,
+  });
+  assert.deepEqual(computeConfidencePercentages(validated.decisions.tie_three), {
+    a: 33,
+    b: 33,
+    c: 33,
+  });
+
+  // Failure path 1: unknown option ID or non-object confidence in validateXspecMetadata
+  const badOptConfidence = makeValidMetadata();
+  // @ts-expect-error testing runtime check
+  badOptConfidence.decisions.lang.confidence = { unknown_opt: 100 };
+  assert.throws(() => validateXspecMetadata(badOptConfidence), {
+    message: /confidence references unknown option 'unknown_opt'/,
+  });
+
+  const nonObjConfidence = makeValidMetadata();
+  // @ts-expect-error testing runtime check
+  nonObjConfidence.decisions.lang.confidence = [50, 50];
+  assert.throws(() => validateXspecMetadata(nonObjConfidence), {
+    name: "TypeError",
+    message: /confidence must be a plain object/,
+  });
+
+  // Failure path 2: negative weight or zero total weight, plus computeConfidencePercentages guards
+  const negativeConfidence = makeValidMetadata();
+  // @ts-expect-error testing runtime check
+  negativeConfidence.decisions.lang.confidence = { python: -10, cpp: 110 };
+  assert.throws(() => validateXspecMetadata(negativeConfidence), {
+    name: "TypeError",
+    message: /must be a non-negative finite number/,
+  });
+
+  const zeroSumConfidence = makeValidMetadata();
+  // @ts-expect-error testing runtime check
+  zeroSumConfidence.decisions.lang.confidence = { python: 0, cpp: 0 };
+  assert.throws(() => validateXspecMetadata(zeroSumConfidence), {
+    message: /must assign a positive weight to at least one option/,
+  });
+
+  // @ts-expect-error testing runtime check
+  assert.throws(() => computeConfidencePercentages(null), {
+    name: "TypeError",
+    message: /requires a decision object/,
+  });
+  assert.throws(
+    () => computeConfidencePercentages({ options: { only_one: { label: "One" } } }),
+    { message: /must contain at least 2 options/ }
+  );
+  assert.throws(
+    () =>
+      computeConfidencePercentages({
+        options: { a: { label: "A" }, b: { label: "B" } },
+        confidence: { a: 0, b: 0 },
+      }),
+    { message: /must have a positive total weight/ }
+  );
 });
 
 test("resolveDecisionState — happy path propagates implications to unselected open decisions and reports conflicts when violated", () => {

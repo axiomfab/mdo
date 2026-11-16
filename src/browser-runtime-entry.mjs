@@ -14,6 +14,7 @@ export {
 export {
   validateXspecMetadata,
   resolveDecisionState,
+  computeConfidencePercentages,
 } from "./schema.mjs";
 
 export {

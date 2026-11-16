@@ -7,6 +7,9 @@ decisions:
     category: "Security"
     status: open
     selected: null
+    confidence:
+      jwt_oidc: 75
+      mtls: 25
     rationale: "Default to stateless OIDC JWTs while ingress exposure and quota tiers are finalized."
     options:
       mtls:
@@ -34,7 +37,10 @@ decisions:
     category: "Traffic"
     status: "open"
     selected: null
-    rationale: ""
+    confidence:
+      token_bucket: 50
+      sliding_window: 50
+    rationale: "50/50 split between sub-millisecond local bursts and strict global Redis counters."
     options:
       token_bucket:
         label: "Token Bucket (Local + Burst)"
@@ -62,27 +68,21 @@ decisions:
       internal_mesh:
         label: "Cluster-Internal Mesh"
         summary: "East-west gateway reachable only from workloads inside the private VPC."
-        pros:
-          - "No public internet attack surface or external WAF latency"
+        details:
+          - "Private RFC1918 VIP with zero public internet exposure"
           - "Compatible with cluster-issued SPIFFE mTLS identities"
-        cons:
-          - "Cannot terminate browser or external partner traffic directly"
       partner_b2b:
         label: "Partner B2B Interconnect"
         summary: "Dedicated private link or IP-allowlisted ingress for contracted external tenants."
-        pros:
-          - "Isolates partner traffic from public DDoS spikes"
-          - "Supports either mutual TLS tunnels or federated OIDC tokens"
-        cons:
-          - "Requires per-partner onboarding and network ACL coordination"
+        details:
+          - "AWS PrivateLink / GCP Private Service Connect endpoint"
+          - "Per-partner CIDR allowlisting and mutual TLS or federated OIDC"
       public_edge:
         label: "Public Internet Edge"
         summary: "Internet-facing TLS ingress behind anycast CDN and edge WAF."
-        pros:
-          - "Direct reachability for browser, mobile, and public API consumers"
-          - "Centralizes edge TLS termination and OWASP rule enforcement"
-        cons:
-          - "Requires strict stateless token validation and abuse throttling"
+        details:
+          - "Anycast CDN + OWASP managed WAF ruleset"
+          - "Requires OIDC Bearer JWT authentication"
 constraints:
   - "auth_mode == mtls => rate_limiter == token_bucket"
   - "exposure == public_edge => auth_mode == jwt_oidc"

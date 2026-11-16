@@ -306,3 +306,51 @@ test("spliceMaterializeDecisions — selective & full materialization preserve i
     { message: /no option is selected or implied/ }
   );
 });
+
+test("spliceMaterializeDecisions — formats clean ADRs for optional pros/cons, details, summary, and confidence splits", () => {
+  const minimalSpec = `---
+title: "Flexible ADR Spec"
+decisions:
+  mode:
+    label: "Sync Mode"
+    status: "locked"
+    selected: "realtime"
+    confidence: { realtime: 50, batch: 50 }
+    rationale: "Even split; locked to realtime for interactive dashboards."
+    options:
+      realtime:
+        label: "Realtime Stream"
+        summary: "Sub-second WebSocket fanout."
+        details:
+          - "Max 10k concurrent sockets per node"
+      batch:
+        label: "Hourly Batch"
+        summary: "Scheduled Parquet export."
+  theme:
+    label: "UI Palette"
+    status: "locked"
+    selected: "dark"
+    options:
+      dark:
+        label: "Dark"
+      light:
+        label: "Light"
+---
+
+Running <Decision id="mode" /> in <Decision id="theme" /> theme.
+`;
+
+  const minimalAst = parseXspecAst(minimalSpec);
+  const materialized = spliceMaterializeDecisions(minimalSpec, { parsedAst: minimalAst });
+  assert.equal(materialized.isFullyMaterialized, true);
+  assert.match(materialized.output, /Running \*\*Realtime Stream\*\* in \*\*Dark\*\* theme\./);
+  assert.match(materialized.output, /### ADR — Sync Mode: Realtime Stream/);
+  assert.match(materialized.output, /- \*\*Confidence:\*\* 50%/);
+  assert.match(materialized.output, /- \*\*Summary:\*\* Sub-second WebSocket fanout\./);
+  assert.match(materialized.output, /- \*\*Details:\*\* Max 10k concurrent sockets per node/);
+  assert.doesNotMatch(materialized.output, /Accepted Pros:/);
+  assert.doesNotMatch(materialized.output, /Accepted Trade-offs:/);
+  assert.match(materialized.output, /  - \*\*Hourly Batch\*\*: Confidence: 50%/);
+  assert.match(materialized.output, /### ADR — UI Palette: Dark/);
+  assert.match(materialized.output, /  - \*\*Light\*\*$/m);
+});

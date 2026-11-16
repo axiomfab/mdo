@@ -7,6 +7,7 @@
 
 import { visit } from "unist-util-visit";
 import { formatCommentsYamlBlock } from "./frontmatter.mjs";
+import { computeConfidencePercentages } from "./schema.mjs";
 import { parseConstraintExpr } from "./sat-solver.mjs";
 import { resolveChoiceValue } from "./rehype-xspec.mjs";
 import { evaluateWhenExpression, simplifyWhenExpression } from "./when-evaluator.mjs";
@@ -784,6 +785,34 @@ function collectBodyMaterializationEdits(
 }
 
 /**
+ * Formats a rejected alternative bullet line for the ADR appendix using whichever descriptive
+ * fields (`confidence`, `pros`, `cons`, `details`, `summary`) are defined on the option.
+ * @param {import("./ast-types.d.ts").XspecOptionSpec} opt
+ * @param {number | undefined} pct
+ * @returns {string}
+ */
+function formatRejectedAlternativeLine(opt, pct) {
+  /** @type {string[]} */
+  const parts = [];
+  if (typeof pct === "number") {
+    parts.push(`Confidence: ${pct}%`);
+  }
+  if (opt.pros.length > 0) {
+    parts.push(`Pros: ${opt.pros.join("; ")}`);
+  }
+  if (opt.cons.length > 0) {
+    parts.push(`Cons: ${opt.cons.join("; ")}`);
+  }
+  if (opt.details.length > 0) {
+    parts.push(`Details: ${opt.details.join("; ")}`);
+  }
+  if (parts.length === 0 && opt.summary) {
+    parts.push(opt.summary);
+  }
+  return parts.length > 0 ? `  - **${opt.label}**: ${parts.join(" | ")}` : `  - **${opt.label}**`;
+}
+
+/**
  * Formats the Architecture Decision Records appendix appended after materialization.
  * @param {ValidatedXspecMetadata} metadata
  * @param {ResolvedDecisionState} resolved
@@ -800,17 +829,22 @@ function buildAdrSection(metadata, resolved, materializedIds, eol) {
     if (!optId) {
       continue;
     }
+    const confidencePctMap = computeConfidencePercentages(dec);
     const chosen = dec.options[optId];
+    const chosenPct = confidencePctMap ? confidencePctMap[optId] : undefined;
     const rejected = Object.entries(dec.options)
       .filter(([k]) => k !== optId)
-      .map(([, o]) => `  - **${o.label}**: Pros: ${o.pros.join("; ")} | Cons: ${o.cons.join("; ")}`);
+      .map(([k, o]) => formatRejectedAlternativeLine(o, confidencePctMap ? confidencePctMap[k] : undefined));
     const statusLabel = dec.status === "locked" ? "Locked" : "Tentative";
     const lines = [
       `### ADR — ${dec.label}: ${chosen.label}`,
       `- **Status:** ${statusLabel}`,
+      ...(typeof chosenPct === "number" ? [`- **Confidence:** ${chosenPct}%`] : []),
       ...(dec.rationale && dec.rationale.trim() ? [`- **Rationale:** ${dec.rationale.trim()}`] : []),
-      `- **Accepted Pros:** ${chosen.pros.join("; ")}`,
-      `- **Accepted Trade-offs:** ${chosen.cons.join("; ")}`,
+      ...(chosen.summary ? [`- **Summary:** ${chosen.summary}`] : []),
+      ...(chosen.details.length > 0 ? [`- **Details:** ${chosen.details.join("; ")}`] : []),
+      ...(chosen.pros.length > 0 ? [`- **Accepted Pros:** ${chosen.pros.join("; ")}`] : []),
+      ...(chosen.cons.length > 0 ? [`- **Accepted Trade-offs:** ${chosen.cons.join("; ")}`] : []),
       ...(rejected.length > 0 ? ["- **Rejected Alternatives:**", ...rejected] : []),
     ];
     blocks.push(lines.join(eol));

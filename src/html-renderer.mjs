@@ -180,7 +180,8 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
       resolveXspecSatState,
       evaluateOptionCandidate,
       canLockDecision,
-      formatConstraintExpr
+      formatConstraintExpr,
+      computeConfidencePercentages
     } = XspecRuntime;
 
     const vscode = INITIAL.vscodeWebview && typeof acquireVsCodeApi === "function" ? acquireVsCodeApi() : null;
@@ -429,8 +430,9 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
     function showOptionHoverCard(decisionId, optId, rowEl) {
       const d = parsedAst.metadata.decisions[decisionId];
       if (!d || !d.options[optId]) return;
-      state.hoveredOptionId = optId;
       const opt = d.options[optId];
+      const confidencePctMap = computeConfidencePercentages(d);
+      const optConfidencePct = confidencePctMap ? confidencePctMap[optId] : null;
       const resolved = parsedAst.constraintGraph.resolved;
       const candidateCheck = evaluateOptionCandidate(parsedAst.metadata, resolved.effectiveSelections, decisionId, optId);
       const atomRe = new RegExp("\\\\b" + decisionId + "\\\\s*[!=]=\\\\s*" + optId + "\\\\b");
@@ -439,24 +441,54 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
         : (parsedAst.metadata.constraints || []);
       const effectExprs = Array.from(new Set(allExprs.filter((expr) => atomRe.test(expr))));
       const conflictReasons = candidateCheck.reasons || [];
+      const detailsList = Array.isArray(opt.details) ? opt.details : [];
+      const prosList = Array.isArray(opt.pros) ? opt.pros : [];
+      const consList = Array.isArray(opt.cons) ? opt.cons : [];
+      const hasSummary = Boolean(opt.summary);
+      const hasConfidence = typeof optConfidencePct === "number";
+      const hasBodySections =
+        conflictReasons.length > 0 ||
+        detailsList.length > 0 ||
+        prosList.length > 0 ||
+        consList.length > 0 ||
+        effectExprs.length > 0;
+      if (!hasSummary && !hasConfidence && !hasBodySections) {
+        hideHoverCard();
+        return;
+      }
+      state.hoveredOptionId = optId;
       const bannerHtml = conflictReasons.length > 0
         ? '<div class="rounded border border-[var(--error)] bg-[var(--background)] px-2 py-1.5 text-[var(--error)] space-y-1">' +
             conflictReasons.map((r) => '<div class="flex flex-wrap items-center gap-1"><span>!</span>' + renderConstraintMessageHtml(r) + "</div>").join("") + "</div>"
         : "";
+      const headerDividerClass = hasBodySections ? " pb-2 border-b border-[var(--card-border)]" : "";
+      const confidenceBadgeHtml = hasConfidence
+        ? '<span class="text-[11px] font-mono px-1.5 py-0.5 rounded bg-[var(--background)] border border-[var(--border)] text-[var(--muted-foreground)] shrink-0">' + optConfidencePct + "%</span>"
+        : "";
+      const detailsHtml = detailsList.length > 0
+        ? '<div><div class="font-semibold text-[var(--foreground)]">Details</div><ul class="space-y-1">' +
+          detailsList.map((item) => "<li>• " + escapeHtml(item) + "</li>").join("") + "</ul></div>"
+        : "";
+      const prosHtml = prosList.length > 0
+        ? '<div><div class="font-semibold text-[var(--success)]">Pros</div><ul class="space-y-1">' +
+          prosList.map((p) => "<li>+ " + escapeHtml(p) + "</li>").join("") + "</ul></div>"
+        : "";
+      const consHtml = consList.length > 0
+        ? '<div><div class="font-semibold text-[var(--warning)]">Cons</div><ul class="space-y-1">' +
+          consList.map((c) => "<li>- " + escapeHtml(c) + "</li>").join("") + "</ul></div>"
+        : "";
+      const constraintsHtml = effectExprs.length > 0
+        ? '<div class="pt-1.5 border-t border-[var(--card-border)] text-[var(--muted-foreground)] space-y-1">' +
+          '<div class="font-medium">Constraints</div><div class="space-y-1">' +
+          effectExprs.map((expr) => "<div>" + renderFormulaHtml(expr, parsedAst.metadata.decisions) + "</div>").join("") +
+          "</div></div>"
+        : "";
       const hoverCard = document.getElementById("option-hover-card");
       hoverCard.innerHTML =
-        '<div class="space-y-0.5 pb-2 border-b border-[var(--card-border)]"><div class="font-semibold">' + escapeHtml(opt.label) + "</div>" +
-        (opt.summary ? '<div class="text-[var(--muted-foreground)]">' + escapeHtml(opt.summary) + "</div>" : "") + "</div>" + bannerHtml +
-        '<div><div class="font-semibold text-[var(--success)]">Pros</div><ul class="space-y-1">' +
-        opt.pros.map((p) => "<li>+ " + escapeHtml(p) + "</li>").join("") + "</ul></div>" +
-        '<div><div class="font-semibold text-[var(--warning)]">Cons</div><ul class="space-y-1">' +
-        opt.cons.map((c) => "<li>- " + escapeHtml(c) + "</li>").join("") + "</ul></div>" +
-        (effectExprs.length > 0
-          ? '<div class="pt-1.5 border-t border-[var(--card-border)] text-[var(--muted-foreground)] space-y-1">' +
-            '<div class="font-medium">Constraints</div><div class="space-y-1">' +
-            effectExprs.map((expr) => "<div>" + renderFormulaHtml(expr, parsedAst.metadata.decisions) + "</div>").join("") +
-            "</div></div>"
-          : "");
+        '<div class="space-y-0.5' + headerDividerClass + '">' +
+        '<div class="flex items-center justify-between gap-2"><div class="font-semibold">' + escapeHtml(opt.label) + "</div>" + confidenceBadgeHtml + "</div>" +
+        (hasSummary ? '<div class="text-[var(--muted-foreground)]">' + escapeHtml(opt.summary) + "</div>" : "") + "</div>" +
+        bannerHtml + detailsHtml + prosHtml + consHtml + constraintsHtml;
       hoverCard.classList.remove("hidden");
       positionElementNear(hoverCard, {
         left: document.getElementById("decision-menu").getBoundingClientRect().left,
@@ -482,6 +514,8 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
       const hasConflict = decConflicts.length > 0;
       const impliedTargets = new Set((resolved.impliedBy[decisionId] || []).map((i) => i.targetOptionId));
       const isLocked = d.status === "locked";
+      const confidencePctMap = computeConfidencePercentages(d);
+      const maxPct = confidencePctMap ? Math.max(...Object.values(confidencePctMap)) : 0;
 
       const rowsHtml = Object.entries(d.options).map(([optId, opt]) => {
         const isSelected = activeOptId === optId;
@@ -493,9 +527,16 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
           : isSelected
             ? (isLocked ? LOCK_ICON_SVG : '<span class="xspec-opt-sym-default">✓</span><span class="xspec-opt-sym-hover">×</span>')
             : (candidateCheck.wouldConflict ? "!" : "");
-        const rightHint = canDeselect
+        const pct = confidencePctMap ? confidencePctMap[optId] : null;
+        const pctBadge = typeof pct === "number"
+          ? '<span class="text-[11px] font-mono shrink-0 ' + (pct === maxPct && pct > 0 ? "font-semibold text-[var(--accent)]" : "text-[var(--muted-foreground)]") + '">' + pct + "%</span>"
+          : "";
+        const statusHint = canDeselect
           ? '<span class="xspec-opt-deselect-hint text-[10px] font-normal shrink-0">Click to clear</span>'
           : (impliedTargets.has(optId) && !isSelected ? '<span class="text-[10px] text-[var(--accent)] shrink-0">Implied</span>' : "");
+        const rightHint = pctBadge || statusHint
+          ? '<span class="flex items-center gap-1.5 shrink-0">' + statusHint + pctBadge + "</span>"
+          : "";
         return '<button type="button" data-pick-decision="' + escapeHtml(decisionId) + '" data-pick-option="' + escapeHtml(optId) + '" ' +
           (isSelected ? 'data-selected-opt="true" ' : "") +
           (canDeselect ? 'title="Click again to leave undecided" ' : "") +
@@ -505,12 +546,16 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
           rightHint + "</button>";
       }).join("");
 
+      const rationaleHtml = d.rationale && d.rationale.trim()
+        ? '<div class="px-3 py-1.5 text-[11px] text-[var(--muted-foreground)] border-b border-[var(--border)] bg-[var(--background)]">' + escapeHtml(d.rationale.trim()) + "</div>"
+        : "";
       const lockCheck = isLocked ? { canLock: true, reason: null } : activeOptId ? canLockDecision(meta, decisionId, activeOptId) : { canLock: false, reason: "Select an option first." };
       const lockTitle = isLocked ? "Unlock choice" : lockCheck.canLock ? "Lock choice" : (lockCheck.reason || "Select an option first.");
       const menu = document.getElementById("decision-menu");
       menu.innerHTML =
         '<div class="px-3 py-2 xspec-popover-header flex items-center justify-between"><span class="font-semibold truncate">' + escapeHtml(d.label) + "</span>" +
         '<span class="font-mono">' + (hasConflict ? "Conflict" : isLocked ? "Locked" : "Open") + "</span></div>" +
+        rationaleHtml +
         '<div id="decision-options-list" class="divide-y divide-[var(--border)]">' + rowsHtml + "</div>" +
         '<div class="px-3 py-2 xspec-popover-header border-t border-[var(--border)] border-b-0 flex items-center justify-between gap-2">' +
           '<button type="button" data-lock="' + escapeHtml(decisionId) + '" aria-label="' + escapeHtml(lockTitle) + '" title="' + escapeHtml(lockTitle) + '" ' + (!isLocked && !lockCheck.canLock ? "disabled " : "") + 'class="px-2 py-1.5 rounded border border-[var(--border)] bg-[var(--card)] inline-flex items-center justify-center' + (!isLocked && !lockCheck.canLock ? " opacity-45 cursor-not-allowed" : "") + '">' + (isLocked ? UNLOCK_ICON_SVG : LOCK_ICON_SVG) + "</button>" +

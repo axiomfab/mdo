@@ -1314,3 +1314,122 @@ test("renderInteractiveHtml hover target VM — hovering formula atom highlights
   }
   assert.equal(dbTrigger.classList.contains("xspec-decision-hover-target"), false);
 });
+
+test("renderInteractiveHtml VM — renders confidence %, rationale, Details bullets, and suppresses empty hover cards", () => {
+  const genericSpec = `---
+title: "Generic Option Descriptions Spec"
+decisions:
+  tier:
+    label: "Compute Tier"
+    status: "open"
+    selected: null
+    confidence:
+      standard: 50
+      performance: 50
+    rationale: "50/50 split pending load test benchmarks."
+    options:
+      standard:
+        label: "Standard (2 vCPU)"
+        summary: "Shared general-purpose nodes."
+        details:
+          - "4 GB RAM ceiling"
+      performance:
+        label: "Performance (8 vCPU)"
+        pros:
+          - "Dedicated CPU pinning"
+  tz:
+    label: "Display Timezone"
+    status: "open"
+    selected: null
+    options:
+      utc:
+        label: "UTC"
+      local:
+        label: "Browser Local"
+        summary: "Formats timestamps in viewer locale."
+---
+
+Tier: <Decision id="tier" /> / TZ: <Decision id="tz" />.
+`;
+
+  const html = renderInteractiveHtml(genericSpec);
+  const scriptMatch = html.match(/<script>([\s\S]*?)<\/script>/);
+  assert.ok(scriptMatch);
+
+  const elements = new Map();
+  const makeClassList = () => {
+    const set = new Set();
+    return {
+      add: (...n) => n.forEach((x) => set.add(x)),
+      remove: (...n) => n.forEach((x) => set.delete(x)),
+      toggle: (n, f) => (f === undefined ? (set.has(n) ? (set.delete(n), false) : (set.add(n), true)) : (f ? set.add(n) : set.delete(n), Boolean(f))),
+      contains: (n) => set.has(n),
+    };
+  };
+  const getEl = (id) => {
+    if (!elements.has(id)) {
+      elements.set(id, {
+        id,
+        textContent: "",
+        innerHTML: "",
+        value: "",
+        checked: false,
+        style: {},
+        classList: makeClassList(),
+        addEventListener() {},
+        querySelectorAll: () => [],
+        getBoundingClientRect: () => ({ left: 10, right: 200, top: 10, bottom: 34 }),
+      });
+    }
+    return elements.get(id);
+  };
+
+  const ctx = vm.createContext({
+    URLSearchParams,
+    navigator: { clipboard: { writeText: async () => {} } },
+    setTimeout,
+    console,
+    document: {
+      title: "",
+      getElementById: getEl,
+      querySelector: () => null,
+      querySelectorAll: () => [],
+      addEventListener() {},
+    },
+    window: { innerWidth: 1024, innerHeight: 768, location: { search: "" }, addEventListener() {} },
+  });
+
+  vm.runInContext(scriptMatch[1], ctx);
+
+  const trigger = {
+    classList: makeClassList(),
+    getBoundingClientRect: () => ({ left: 10, right: 120, top: 10, bottom: 32 }),
+  };
+
+  // Dropdown menu shows rationale + 50% badges
+  ctx.openDecisionMenu("tier", trigger);
+  const tierMenuHtml = getEl("decision-menu").innerHTML;
+  assert.match(tierMenuHtml, /50\/50 split pending load test benchmarks\./);
+  assert.equal((tierMenuHtml.match(/>50%</g) || []).length, 2);
+
+  // Hover card on `standard` renders Details + 50% badge and omits Pros/Cons headers
+  ctx.showOptionHoverCard("tier", "standard", trigger);
+  const standardHover = getEl("option-hover-card");
+  assert.equal(standardHover.classList.contains("hidden"), false);
+  assert.match(standardHover.innerHTML, />50%</);
+  assert.match(standardHover.innerHTML, />Details<\/div>/);
+  assert.match(standardHover.innerHTML, /• 4 GB RAM ceiling/);
+  assert.doesNotMatch(standardHover.innerHTML, />Pros<\/div>/);
+  assert.doesNotMatch(standardHover.innerHTML, />Cons<\/div>/);
+
+  // Hover card on `performance` renders Pros without Cons or Details
+  ctx.showOptionHoverCard("tier", "performance", trigger);
+  assert.match(standardHover.innerHTML, />Pros<\/div>/);
+  assert.doesNotMatch(standardHover.innerHTML, />Cons<\/div>/);
+  assert.doesNotMatch(standardHover.innerHTML, />Details<\/div>/);
+
+  // Hover card on label-only `utc` stays hidden instead of showing an empty box
+  ctx.showOptionHoverCard("tz", "utc", trigger);
+  assert.equal(standardHover.classList.contains("hidden"), true);
+  assert.equal(standardHover.innerHTML, "");
+});

@@ -28,12 +28,14 @@ Documents must begin on line 1 with `---`, use 2-space indentation (tabs are for
 - `category` *(string, optional, default `"Architecture"`)* — Grouping label.
 - `status` *(`"open" | "locked"`, required)* — Locked decisions require a non-null `selected` value and pass a SAT satisfiability guard before locking in the UI.
 - `selected` *(`string | null`, required if locked)* — Active option ID or `null`.
-- `rationale` *(string, optional)* — Decision rationale emitted in compiled Architecture Decision Records (ADRs).
+- `rationale` *(string, optional)* — Decision rationale shown in the dropdown header and emitted in compiled Architecture Decision Records (ADRs).
+- `confidence` *(Record<string, number>, optional)* — Relative non-negative preference weights across option IDs (with positive sum), normalized to `0%–100%` badges in dropdown menus, hover cards, and ADRs (e.g., `80 / 15 / 5`, `50 / 50`, or `1 / 1 / 1` -> `33% / 33% / 33%`). Omitted options default to `0`.
 - `options` *(object, required, >= 2 entries)* — Map of `<optionId>` keys (matching `/^[a-z][a-z0-9_]*$/`) to option specs:
   - `label` *(string, required)*
-  - `summary` *(string, optional)*
-  - `pros` *(string[], required, non-empty)*
-  - `cons` *(string[], required, non-empty)*
+  - `summary` *(string, optional)* — Short 1–2 sentence overview.
+  - `details` *(string[], optional)* — Neutral factual bullets (specs, quotas, pricing, fit conditions).
+  - `pros` *(string[], optional)* — Positive trade-off bullets (`[]` or omitted when not applicable).
+  - `cons` *(string[], optional)* — Negative trade-off bullets (`[]` or omitted when not applicable).
   - `tokens` *(Record<string, string>, optional)* — Named token substitutions referenced by `<Choice id="..." field="..." />`.
 
 ### Boolean Constraints (`constraints`)

@@ -15,8 +15,11 @@ Use this skill when creating, editing, validating, reviewing comments in, or mat
 
 1. **YAML Frontmatter:**
    - `title`, `version`
-   - `decisions.<id>`: `{ label, category, status: "open" | "locked", selected: "<optionId>" | null, rationale, options }`
-   - `decisions.<id>.options.<optId>`: `{ label, summary, pros: [...], cons: [...], tokens?: { ... } }`
+   - `decisions.<id>`: `{ label, category?, status: "open" | "locked", selected: "<optionId>" | null, confidence?: { <optId>: <number> }, rationale?, options }`
+   - `decisions.<id>.options.<optId>`: `{ label, summary?, details?: [...], pros?: [...], cons?: [...], tokens?: { ... } }`
+   - **Authoring Guidance:**
+     - Only `label` is required on an option. Use `summary` + `details` (`string[]`) for neutral facts/specs, and include `pros` and/or `cons` (`string[]`) only when genuine trade-offs exist—never invent filler downsides on simple choices.
+     - Express recommendations via `decisions.<id>.confidence` using coarse relative weights normalized to `%` (e.g., `{ cpp: 80, python: 15, java: 5 }` or `{ a: 50, b: 50 }` for a toss-up) alongside `rationale`; omit `confidence` on purely stylistic choices.
    - `constraints`: optional list of boolean expressions using `==`, `!=`, `!`, `&&`, `||`, `=>`, `<=>`, parentheses (e.g., `"lang == cpp => state_store == rocksdb"`).
    - `comments`: optional list of inline review threads (`{ id, target, text, resolved, created_at }`).
 

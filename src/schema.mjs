@@ -10,6 +10,7 @@ const ID_PATTERN = /^[a-z][a-z0-9_]*$/;
  * @typedef {Object} XspecOptionSpec
  * @property {string} label
  * @property {string} summary
+ * @property {string[]} details
  * @property {string[]} pros
  * @property {string[]} cons
  * @property {Record<string, string>} tokens
@@ -22,6 +23,7 @@ const ID_PATTERN = /^[a-z][a-z0-9_]*$/;
  * @property {"open" | "locked"} status
  * @property {string | null} selected
  * @property {string} rationale
+ * @property {Record<string, number>} [confidence]
  * @property {Record<string, XspecOptionSpec>} options
  */
 
@@ -54,14 +56,17 @@ function isPlainObject(value) {
 }
 
 /**
- * Validates that a string array is non-empty and contains only non-empty strings.
+ * Validates an optional array of non-empty strings, normalizing `undefined` and `[]` to `[]`.
  * @param {unknown} value
  * @param {string} contextLabel
  * @returns {string[]}
  */
-function requireNonEmptyStringList(value, contextLabel) {
-  if (!Array.isArray(value) || value.length === 0) {
-    throw new TypeError(`CRITICAL: ${contextLabel} must be a non-empty array of strings.`);
+function parseOptionalStringList(value, contextLabel) {
+  if (value === undefined) {
+    return [];
+  }
+  if (!Array.isArray(value)) {
+    throw new TypeError(`CRITICAL: ${contextLabel} must be an array of strings when provided.`);
   }
   return value.map((entry, idx) => {
     if (typeof entry !== "string" || !entry.trim()) {
@@ -71,6 +76,108 @@ function requireNonEmptyStringList(value, contextLabel) {
     }
     return entry.trim();
   });
+}
+
+/**
+ * Validates an optional decision-level `confidence` weight map against defined options.
+ * @param {unknown} rawConfidence
+ * @param {Record<string, XspecOptionSpec>} options
+ * @param {string} decisionId
+ * @returns {Record<string, number> | undefined}
+ */
+function validateDecisionConfidence(rawConfidence, options, decisionId) {
+  if (rawConfidence === undefined) {
+    return undefined;
+  }
+  if (!isPlainObject(rawConfidence)) {
+    throw new TypeError(
+      `CRITICAL: decisions.${decisionId}.confidence must be a plain object mapping option IDs to non-negative numbers.`
+    );
+  }
+  const optionIds = Object.keys(options);
+  /** @type {Record<string, number>} */
+  const normalized = {};
+  for (const optId of optionIds) {
+    normalized[optId] = 0;
+  }
+
+  let total = 0;
+  for (const [optKey, rawWeight] of Object.entries(rawConfidence)) {
+    if (!Object.prototype.hasOwnProperty.call(options, optKey)) {
+      throw new Error(
+        `CRITICAL: decisions.${decisionId}.confidence references unknown option '${optKey}' (expected one of [${optionIds.join(", ")}]).`
+      );
+    }
+    if (typeof rawWeight !== "number" || !Number.isFinite(rawWeight) || rawWeight < 0) {
+      throw new TypeError(
+        `CRITICAL: decisions.${decisionId}.confidence.${optKey} must be a non-negative finite number.`
+      );
+    }
+    normalized[optKey] = rawWeight;
+    total += rawWeight;
+  }
+
+  if (total <= 0) {
+    throw new Error(
+      `CRITICAL: decisions.${decisionId}.confidence must assign a positive weight to at least one option.`
+    );
+  }
+
+  return normalized;
+}
+
+/**
+ * Computes rounded integer percentages (`0`–`100`) from a decision's `confidence` weights,
+ * or returns `null` when `decision.confidence` is omitted.
+ * @param {{ confidence?: Record<string, number>, options: Record<string, unknown> }} decision
+ * @returns {Record<string, number> | null}
+ */
+export function computeConfidencePercentages(decision) {
+  if (!isPlainObject(decision) || !isPlainObject(decision.options)) {
+    throw new TypeError(
+      "CRITICAL: computeConfidencePercentages requires a decision object with an 'options' map."
+    );
+  }
+  const optionIds = Object.keys(decision.options);
+  if (optionIds.length < 2) {
+    throw new Error("CRITICAL: decision.options must contain at least 2 options.");
+  }
+  if (decision.confidence === undefined) {
+    return null;
+  }
+  if (!isPlainObject(decision.confidence)) {
+    throw new TypeError("CRITICAL: decision.confidence must be a plain object when provided.");
+  }
+
+  let total = 0;
+  /** @type {Record<string, number>} */
+  const weights = {};
+  for (const optId of optionIds) {
+    weights[optId] = 0;
+  }
+  for (const [optKey, weight] of Object.entries(decision.confidence)) {
+    if (!Object.prototype.hasOwnProperty.call(decision.options, optKey)) {
+      throw new Error(`CRITICAL: decision.confidence references unknown option '${optKey}'.`);
+    }
+    if (typeof weight !== "number" || !Number.isFinite(weight) || weight < 0) {
+      throw new TypeError(
+        `CRITICAL: decision.confidence.${optKey} must be a non-negative finite number.`
+      );
+    }
+    weights[optKey] = weight;
+    total += weight;
+  }
+
+  if (total <= 0) {
+    throw new Error("CRITICAL: decision.confidence must have a positive total weight.");
+  }
+
+  /** @type {Record<string, number>} */
+  const percentages = {};
+  for (const optId of optionIds) {
+    percentages[optId] = Math.round((weights[optId] / total) * 100);
+  }
+  return percentages;
 }
 
 /**
@@ -178,11 +285,15 @@ export function validateXspecMetadata(rawMetadata) {
         summary = rawOption.summary.trim();
       }
 
-      const pros = requireNonEmptyStringList(
+      const details = parseOptionalStringList(
+        rawOption.details,
+        `decisions.${decisionId}.options.${optionId}.details`
+      );
+      const pros = parseOptionalStringList(
         rawOption.pros,
         `decisions.${decisionId}.options.${optionId}.pros`
       );
-      const cons = requireNonEmptyStringList(
+      const cons = parseOptionalStringList(
         rawOption.cons,
         `decisions.${decisionId}.options.${optionId}.cons`
       );
@@ -208,11 +319,14 @@ export function validateXspecMetadata(rawMetadata) {
       options[optionId] = {
         label: rawOption.label.trim(),
         summary,
+        details,
         pros,
         cons,
         tokens,
       };
     }
+
+    const confidence = validateDecisionConfidence(rawDecision.confidence, options, decisionId);
 
     /** @type {string | null} */
     let selected = null;
@@ -242,6 +356,7 @@ export function validateXspecMetadata(rawMetadata) {
       status: rawDecision.status,
       selected,
       rationale,
+      ...(confidence !== undefined ? { confidence } : {}),
       options,
     };
   }
