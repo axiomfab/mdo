@@ -10,8 +10,9 @@ import {
   buildVsixPackage,
   syncExtensionSources,
   installVsixToIdes,
+  LEGACY_EXTENSION_IDS,
 } from "../scripts/build-extension.mjs";
-import { parseXspecAst } from "../src/compiler.mjs";
+import { parseMdoAst } from "../src/compiler.mjs";
 import { renderInteractiveHtml } from "../src/html-renderer.mjs";
 
 const require = createRequire(import.meta.url);
@@ -19,11 +20,11 @@ const {
   activate,
   readMarkdownPreviewConfig,
   renderErrorHtml,
-  XspecCustomEditorProvider,
+  MdoCustomEditorProvider,
 } = require("../extension/extension.js");
 
 const EDITOR_SAMPLE_MDO = `---
-title: "Extension Custom Editor Spec"
+title: "Extension Custom Editor Document"
 version: "0.1.0"
 # Top YAML comment preserved across edits and undo
 decisions:
@@ -414,11 +415,12 @@ function mountWebviewVm(html, onPostToHost) {
   };
 }
 
-test("extension manifest defines xspec.mdoEditor, mdo language, and editor/title openSource menu", () => {
+test("extension manifest defines mdo.editor, mdo language, and editor/title openSource menu", () => {
   const pkg = JSON.parse(fs.readFileSync(path.resolve("extension/package.json"), "utf8"));
-  assert.equal(pkg.name, "xspec-editor");
+  assert.equal(pkg.name, "mdo-editor");
+  assert.equal(pkg.displayName, "MDO Editor");
   assert.equal(pkg.publisher, "axiomfab");
-  assert.ok(pkg.activationEvents.includes("onCustomEditor:xspec.mdoEditor"));
+  assert.ok(pkg.activationEvents.includes("onCustomEditor:mdo.editor"));
   assert.ok(pkg.activationEvents.includes("onLanguage:mdo"));
 
   const lang = pkg.contributes.languages[0];
@@ -434,7 +436,7 @@ test("extension manifest defines xspec.mdoEditor, mdo language, and editor/title
   assert.equal(grammarJson.scopeName, "text.html.markdown.mdo");
   assert.ok(grammarJson.patterns.some((p) => p.include === "text.html.markdown"));
 
-  assert.equal(pkg.contributes.customEditors[0].viewType, "xspec.mdoEditor");
+  assert.equal(pkg.contributes.customEditors[0].viewType, "mdo.editor");
   assert.deepEqual(
     pkg.contributes.customEditors[0].selector.map((s) => s.filenamePattern),
     ["*.mdo", "*.opt.md"]
@@ -445,13 +447,13 @@ test("extension manifest defines xspec.mdoEditor, mdo language, and editor/title
   assert.ok(
     editorTitleMenu.some(
       (item) =>
-        item.command === "xspec.openSource" &&
-        item.when === "activeCustomEditorId == xspec.mdoEditor"
+        item.command === "mdo.openSource" &&
+        item.when === "activeCustomEditorId == mdo.editor"
     )
   );
 });
 
-test("buildVsixPackage syncs core src modules and produces non-empty dist/xspec-editor.vsix", () => {
+test("buildVsixPackage syncs core src modules and produces non-empty dist/mdo-editor.vsix", () => {
   syncExtensionSources();
   assert.ok(fs.existsSync(path.resolve("extension/src/html-renderer.mjs")));
   assert.ok(fs.existsSync(path.resolve("extension/src/sat-solver.mjs")));
@@ -459,6 +461,7 @@ test("buildVsixPackage syncs core src modules and produces non-empty dist/xspec-
 
   const { vsixPath, version } = buildVsixPackage();
   assert.equal(version, "0.1.0");
+  assert.equal(path.basename(vsixPath), "mdo-editor.vsix");
   assert.ok(fs.existsSync(vsixPath));
   assert.ok(fs.statSync(vsixPath).size > 1024);
 });
@@ -466,7 +469,7 @@ test("buildVsixPackage syncs core src modules and produces non-empty dist/xspec-
 test("synced extension/src executes standalone without node_modules", async () => {
   syncExtensionSources();
   const sample = fs.readFileSync(path.resolve("examples/telemetry-engine.mdo"), "utf8");
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "xspec-ext-isolated-"));
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "mdo-ext-isolated-"));
   try {
     const isolatedSrc = path.join(tmpDir, "src");
     fs.cpSync(path.resolve("extension/src"), isolatedSrc, { recursive: true });
@@ -475,23 +478,23 @@ test("synced extension/src executes standalone without node_modules", async () =
     const compilerMod = await import(pathToFileURL(path.join(isolatedSrc, "compiler.mjs")).href);
     const rendererMod = await import(pathToFileURL(path.join(isolatedSrc, "html-renderer.mjs")).href);
 
-    const parsed = compilerMod.parseXspecAst(sample);
+    const parsed = compilerMod.parseMdoAst(sample);
     assert.equal(parsed.tree.type, "root");
     const html = rendererMod.renderInteractiveHtml(sample, { vscodeWebview: true });
-    assert.match(html, /window\.XspecRuntime|XspecRuntime/);
+    assert.match(html, /window\.MdoRuntime|MdoRuntime/);
     assert.match(html, /Edge Telemetry &amp; Anomaly Engine|Edge Telemetry/);
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
 
-test("XspecCustomEditorProvider — happy path supports direct edit, live disk sync, Ctrl+Z/Ctrl+Y undo/redo, and FileSystemWatcher updates", async () => {
+test("MdoCustomEditorProvider — happy path supports direct edit, live disk sync, Ctrl+Z/Ctrl+Y undo/redo, and FileSystemWatcher updates", async () => {
   const harness = createMockVscodeHarness(path.resolve("examples/demo.mdo"), EDITOR_SAMPLE_MDO);
-  const provider = new XspecCustomEditorProvider(
+  const provider = new MdoCustomEditorProvider(
     { extensionPath: path.resolve("extension") },
     {
       vscodeApi: harness.vscodeApi,
-      moduleLoader: async () => ({ parseXspecAst, renderInteractiveHtml }),
+      moduleLoader: async () => ({ parseMdoAst, renderInteractiveHtml }),
       readDiskFile: async () => harness.getDiskText(),
       undoSaveDelayMs: 10,
     }
@@ -598,18 +601,18 @@ test("XspecCustomEditorProvider — happy path supports direct edit, live disk s
   harness.disposePanel();
 });
 
-test("XspecCustomEditorProvider — failure paths reject invalid arguments and recover cleanly from invalid edits", async () => {
+test("MdoCustomEditorProvider — failure paths reject invalid arguments and recover cleanly from invalid edits", async () => {
   const harness = createMockVscodeHarness(path.resolve("examples/broken.mdo"), "not valid frontmatter");
 
   // Failure path 1: strict input validation
   // @ts-expect-error testing runtime check
-  assert.throws(() => new XspecCustomEditorProvider(null), {
+  assert.throws(() => new MdoCustomEditorProvider(null), {
     name: "TypeError",
     message: /requires a context with a non-empty extensionPath/,
   });
   assert.throws(
     () =>
-      new XspecCustomEditorProvider(
+      new MdoCustomEditorProvider(
         { extensionPath: path.resolve("extension") },
         // @ts-expect-error testing runtime check
         { vscodeApi: harness.vscodeApi, bogusOption: true }
@@ -631,11 +634,11 @@ test("XspecCustomEditorProvider — failure paths reject invalid arguments and r
   });
 
   // Failure path 2: renders error fallback HTML with Ctrl+Z support and recovers when document becomes valid
-  const provider = new XspecCustomEditorProvider(
+  const provider = new MdoCustomEditorProvider(
     { extensionPath: path.resolve("extension") },
     {
       vscodeApi: harness.vscodeApi,
-      moduleLoader: async () => ({ parseXspecAst, renderInteractiveHtml }),
+      moduleLoader: async () => ({ parseMdoAst, renderInteractiveHtml }),
       undoSaveDelayMs: 10,
     }
   );
@@ -644,18 +647,19 @@ test("XspecCustomEditorProvider — failure paths reject invalid arguments and r
   assert.match(harness.webviewPanel.webview.html, /type:\s*"undo"/);
 
   await harness.vscodeApi.commands.executeCommand("rawEdit", EDITOR_SAMPLE_MDO);
-  assert.match(harness.webviewPanel.webview.html, /Extension Custom Editor Spec/);
+  assert.match(harness.webviewPanel.webview.html, /Extension Custom Editor Document/);
   assert.match(harness.webviewPanel.webview.html, /id="btn-undo"/);
   harness.disposePanel();
 });
 
-test("installVsixToIdes — happy path runs Windows/POSIX IDE commands and failure paths validate inputs", () => {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "xspec-ide-install-"));
+test("installVsixToIdes — happy path runs Windows/POSIX IDE commands, uninstalls legacy IDs, and failure paths validate inputs", () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "mdo-ide-install-"));
   try {
-    const fakeVsix = path.join(tmpDir, "xspec-editor.vsix");
+    const fakeVsix = path.join(tmpDir, "mdo-editor.vsix");
     fs.writeFileSync(fakeVsix, "fake-vsix", "utf8");
+    assert.deepEqual(LEGACY_EXTENSION_IDS, ["axiomfab.xspec-editor"]);
 
-    // Happy path: explicit candidates via injectable execCommand
+    // Happy path: explicit candidates via injectable execCommand install VSIX & uninstall legacy extension IDs
     /** @type {Array<{ bin: string, args: string[] }>} */
     const recorded = [];
     const installed = installVsixToIdes(fakeVsix, {
@@ -665,9 +669,13 @@ test("installVsixToIdes — happy path runs Windows/POSIX IDE commands and failu
       ],
       execCommand(bin, args) {
         recorded.push({ bin, args });
+        if (args.includes("--uninstall-extension")) {
+          throw new Error("not installed");
+        }
       },
     });
     assert.deepEqual(installed, ["Antigravity IDE", "VS Code"]);
+    assert.equal(recorded.length, 4);
     assert.equal(recorded[0].bin, "cmd.exe");
     assert.deepEqual(recorded[0].args, [
       "/c",
@@ -676,10 +684,31 @@ test("installVsixToIdes — happy path runs Windows/POSIX IDE commands and failu
       path.resolve(fakeVsix),
       "--force",
     ]);
-    assert.equal(recorded[1].bin, "code");
-    assert.deepEqual(recorded[1].args, ["--install-extension", path.resolve(fakeVsix), "--force"]);
+    assert.equal(recorded[1].bin, "cmd.exe");
+    assert.deepEqual(recorded[1].args, [
+      "/c",
+      "C:\\Programs\\Antigravity IDE\\bin\\antigravity-ide.cmd",
+      "--uninstall-extension",
+      "axiomfab.xspec-editor",
+    ]);
+    assert.equal(recorded[2].bin, "code");
+    assert.deepEqual(recorded[2].args, ["--install-extension", path.resolve(fakeVsix), "--force"]);
+    assert.equal(recorded[3].bin, "code");
+    assert.deepEqual(recorded[3].args, ["--uninstall-extension", "axiomfab.xspec-editor"]);
 
-    // Failure path 1: empty vsixPath or unknown option key
+    // Happy path 2: explicit empty legacyExtensionIds skips uninstall step
+    /** @type {Array<{ bin: string, args: string[] }>} */
+    const noLegacyCalls = [];
+    installVsixToIdes(fakeVsix, {
+      candidates: [{ name: "VS Code", bin: "code" }],
+      legacyExtensionIds: [],
+      execCommand(bin, args) {
+        noLegacyCalls.push({ bin, args });
+      },
+    });
+    assert.equal(noLegacyCalls.length, 1);
+
+    // Failure path 1: empty vsixPath, unknown option key, or invalid legacyExtensionIds
     assert.throws(() => installVsixToIdes(""), {
       name: "TypeError",
       message: /vsixPath must be a non-empty string/,
@@ -688,6 +717,15 @@ test("installVsixToIdes — happy path runs Windows/POSIX IDE commands and failu
     assert.throws(() => installVsixToIdes(fakeVsix, { unknownKey: true }), {
       name: "TypeError",
       message: /Unknown option 'unknownKey'/,
+    });
+    // @ts-expect-error testing runtime check
+    assert.throws(() => installVsixToIdes(fakeVsix, { legacyExtensionIds: "axiomfab.xspec-editor" }), {
+      name: "TypeError",
+      message: /legacyExtensionIds must be an array of non-empty extension ID strings/,
+    });
+    assert.throws(() => installVsixToIdes(fakeVsix, { legacyExtensionIds: ["  "] }), {
+      name: "TypeError",
+      message: /legacyExtensionIds must be an array of non-empty extension ID strings/,
     });
 
     // Failure path 2: missing .vsix file on disk
@@ -699,8 +737,8 @@ test("installVsixToIdes — happy path runs Windows/POSIX IDE commands and failu
   }
 });
 
-test("readMarkdownPreviewConfig & XspecCustomEditorProvider live config updates — happy path & failure paths", async () => {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "xspec-ext-cfg-"));
+test("readMarkdownPreviewConfig & MdoCustomEditorProvider live config updates — happy path & failure paths", async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "mdo-ext-cfg-"));
   try {
     const filePath = path.join(tmpDir, "cfg-test.mdo");
     fs.writeFileSync(filePath, EDITOR_SAMPLE_MDO, "utf8");
@@ -742,11 +780,11 @@ test("readMarkdownPreviewConfig & XspecCustomEditorProvider live config updates 
       lineHeight: 1.75,
     });
 
-    const provider = new XspecCustomEditorProvider(
+    const provider = new MdoCustomEditorProvider(
       { extensionPath: path.resolve("extension") },
       {
         vscodeApi: harness.vscodeApi,
-        moduleLoader: async () => ({ parseXspecAst, renderInteractiveHtml }),
+        moduleLoader: async () => ({ parseMdoAst, renderInteractiveHtml }),
       }
     );
     await provider.resolveCustomTextEditor(harness.document, harness.webviewPanel);

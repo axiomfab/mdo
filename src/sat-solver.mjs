@@ -199,13 +199,13 @@ export function parseConstraintExpr(expr, decisions) {
       }
       consume();
 
-      const decisionSpec = decisions[decTok.value];
-      if (!decisionSpec) {
+      const decisionDef = decisions[decTok.value];
+      if (!decisionDef) {
         throw new Error(
           `CRITICAL: Constraint '${expr}' references unknown decision '${decTok.value}'.`
         );
       }
-      if (!Object.prototype.hasOwnProperty.call(decisionSpec.options, optTok.value)) {
+      if (!Object.prototype.hasOwnProperty.call(decisionDef.options, optTok.value)) {
         throw new Error(
           `CRITICAL: Constraint '${expr}' references unknown option '${optTok.value}' on decision '${decTok.value}'.`
         );
@@ -422,7 +422,7 @@ export function astToCnfClauses(ast) {
  * @param {{ decisions: Record<string, any>, constraints?: string[] }} metadata
  * @returns {{ domainClauses: Array<Array<{ decisionId: string, optionId: string, negated: boolean }>>, constraintRules: Array<{ id: string, kind: "constraint", message: string, literals: Array<{ decisionId: string, optionId: string, negated: boolean }> }> }}
  */
-export function compileXspecClauses(metadata) {
+export function compileMdoClauses(metadata) {
   if (!satIsPlainObject(metadata) || !satIsPlainObject(metadata.decisions)) {
     throw new TypeError("CRITICAL: metadata.decisions must be a plain object.");
   }
@@ -573,8 +573,8 @@ export function solveSatAssignment(decisions, allClauses, fixedSelections) {
  * @param {Record<string, string | null>} [overrides={}]
  * @returns {{ effectiveSelections: Record<string, string | null>, impliedBy: Record<string, Array<{ sourceDecisionId: string, sourceOptionId: string, targetOptionId: string }>>, disabledOptions: Record<string, Record<string, Array<{ sourceDecisionId: string, sourceOptionId: string }>>>, conflicts: string[], decisionConflicts: Record<string, string[]>, isSatisfiable: boolean, validCompletion: Record<string, string> | null }}
  */
-export function resolveXspecSatState(metadata, overrides = {}) {
-  const { domainClauses, constraintRules } = compileXspecClauses(metadata);
+export function resolveMdoSatState(metadata, overrides = {}) {
+  const { domainClauses, constraintRules } = compileMdoClauses(metadata);
   const decisions = metadata.decisions;
   const decisionIds = Object.keys(decisions);
   const allClauses = [
@@ -692,7 +692,7 @@ export function resolveXspecSatState(metadata, overrides = {}) {
 
 /**
  * Checks whether picking `candidateOptionId` for `decisionId` would conflict with other
- * currently selected decisions or leave the spec unsatisfiable.
+ * currently selected decisions or leave the document unsatisfiable.
  * @param {{ decisions: Record<string, any>, constraints?: string[] }} metadata
  * @param {Record<string, string | null>} currentSelections
  * @param {string} decisionId
@@ -700,7 +700,7 @@ export function resolveXspecSatState(metadata, overrides = {}) {
  * @returns {{ wouldConflict: boolean, reasons: string[] }}
  */
 export function evaluateOptionCandidate(metadata, currentSelections, decisionId, candidateOptionId) {
-  const { domainClauses, constraintRules } = compileXspecClauses(metadata);
+  const { domainClauses, constraintRules } = compileMdoClauses(metadata);
   const allClauses = [
     ...domainClauses,
     ...constraintRules.map((r) => r.literals),
@@ -746,12 +746,12 @@ export function evaluateOptionCandidate(metadata, currentSelections, decisionId,
  * @returns {{ canLock: boolean, reason: string | null }}
  */
 export function canLockDecision(metadata, decisionId, candidateOptionId) {
-  const { domainClauses, constraintRules } = compileXspecClauses(metadata);
-  const decisionSpec = metadata.decisions[decisionId];
-  if (!decisionSpec) {
+  const { domainClauses, constraintRules } = compileMdoClauses(metadata);
+  const decisionDef = metadata.decisions[decisionId];
+  if (!decisionDef) {
     throw new Error(`CRITICAL: Unknown decision '${decisionId}' in canLockDecision.`);
   }
-  if (typeof candidateOptionId !== "string" || !Object.prototype.hasOwnProperty.call(decisionSpec.options, candidateOptionId)) {
+  if (typeof candidateOptionId !== "string" || !Object.prototype.hasOwnProperty.call(decisionDef.options, candidateOptionId)) {
     throw new Error(
       `CRITICAL: Unknown option '${String(candidateOptionId)}' for decision '${decisionId}' in canLockDecision.`
     );

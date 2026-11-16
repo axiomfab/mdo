@@ -1,15 +1,15 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  parseXspecDocument,
-  parseXspecDocumentWithOffsets,
+  parseMdoDocument,
+  parseMdoDocumentWithOffsets,
   formatCommentsYamlBlock,
-  serializeXspecDocument,
+  serializeMdoDocument,
 } from "../src/frontmatter.mjs";
 
-test("parseXspecDocument — happy path parses nested YAML maps, lists, null, booleans, and body", () => {
+test("parseMdoDocument — happy path parses nested YAML maps, lists, null, booleans, and body", () => {
   const raw = `---
-title: "Demo Spec"
+title: "Demo Document"
 version: "1.0.0"
 published: false
 count: 3
@@ -28,8 +28,8 @@ nested:
 Body paragraph.
 `;
 
-  const { metadata, body } = parseXspecDocument(raw);
-  assert.equal(metadata.title, "Demo Spec");
+  const { metadata, body } = parseMdoDocument(raw);
+  assert.equal(metadata.title, "Demo Document");
   assert.equal(metadata.version, "1.0.0");
   assert.equal(metadata.published, false);
   assert.equal(metadata.count, 3);
@@ -43,36 +43,36 @@ Body paragraph.
   assert.match(body, /^[\s]*# Heading/);
 });
 
-test("parseXspecDocument — failure path 1: throws TypeError on empty or non-string input", () => {
-  assert.throws(() => parseXspecDocument(""), {
+test("parseMdoDocument — failure path 1: throws TypeError on empty or non-string input", () => {
+  assert.throws(() => parseMdoDocument(""), {
     name: "TypeError",
     message: /rawSource must be a non-empty string/,
   });
   // @ts-expect-error testing invalid input runtime check
-  assert.throws(() => parseXspecDocument(null), {
+  assert.throws(() => parseMdoDocument(null), {
     name: "TypeError",
     message: /rawSource must be a non-empty string/,
   });
 });
 
-test("parseXspecDocument — failure path 2: throws Error on missing frontmatter fences or odd indentation", () => {
-  assert.throws(() => parseXspecDocument("# No Frontmatter\nHello"), {
+test("parseMdoDocument — failure path 2: throws Error on missing frontmatter fences or odd indentation", () => {
+  assert.throws(() => parseMdoDocument("# No Frontmatter\nHello"), {
     message: /must start with a '---' YAML frontmatter fence/,
   });
-  assert.throws(() => parseXspecDocument("---\ntitle: \"Unclosed\"\n# Body"), {
+  assert.throws(() => parseMdoDocument("---\ntitle: \"Unclosed\"\n# Body"), {
     message: /missing its closing '---' fence/,
   });
   assert.throws(
-    () => parseXspecDocument("---\nnested:\n   badIndent: true\n---\nBody"),
+    () => parseMdoDocument("---\nnested:\n   badIndent: true\n---\nBody"),
     {
       message: /Indentation must be a multiple of 2 spaces/,
     }
   );
 });
 
-test("serializeXspecDocument — happy path round-trips metadata and body deterministically", () => {
+test("serializeMdoDocument — happy path round-trips metadata and body deterministically", () => {
   const metadata = {
-    title: "Roundtrip Spec",
+    title: "Roundtrip Document",
     version: "0.1.0",
     decisions: {
       lang: {
@@ -82,31 +82,31 @@ test("serializeXspecDocument — happy path round-trips metadata and body determ
       },
     },
   };
-  const serialized = serializeXspecDocument(metadata, "# Title\n\nHello world.\n");
-  const reparsed = parseXspecDocument(serialized);
+  const serialized = serializeMdoDocument(metadata, "# Title\n\nHello world.\n");
+  const reparsed = parseMdoDocument(serialized);
   assert.deepEqual(reparsed.metadata, metadata);
   assert.equal(reparsed.body.trim(), "# Title\n\nHello world.");
 });
 
-test("serializeXspecDocument — failure path 1: rejects invalid metadata types or empty metadata", () => {
+test("serializeMdoDocument — failure path 1: rejects invalid metadata types or empty metadata", () => {
   // @ts-expect-error testing runtime check
-  assert.throws(() => serializeXspecDocument(null, "body"), {
+  assert.throws(() => serializeMdoDocument(null, "body"), {
     name: "TypeError",
     message: /metadata must be a non-null plain object/,
   });
-  assert.throws(() => serializeXspecDocument({}, "body"), {
+  assert.throws(() => serializeMdoDocument({}, "body"), {
     message: /metadata cannot be empty/,
   });
 });
 
-test("serializeXspecDocument — failure path 2: rejects non-string body or non-scalar array items", () => {
+test("serializeMdoDocument — failure path 2: rejects non-string body or non-scalar array items", () => {
   // @ts-expect-error testing runtime check
-  assert.throws(() => serializeXspecDocument({ title: "X" }, 42), {
+  assert.throws(() => serializeMdoDocument({ title: "X" }, 42), {
     name: "TypeError",
     message: /body must be a string/,
   });
   assert.throws(
-    () => serializeXspecDocument({ title: "X", badList: [{ nested: 1 }] }, "body"),
+    () => serializeMdoDocument({ title: "X", badList: [{ nested: 1 }] }, "body"),
     {
       name: "TypeError",
       message: /contains non-scalar element/,
@@ -114,9 +114,9 @@ test("serializeXspecDocument — failure path 2: rejects non-string body or non-
   );
 });
 
-test("parseXspecDocumentWithOffsets — happy path records LF and CRLF offsets including comments", () => {
+test("parseMdoDocumentWithOffsets — happy path records LF and CRLF offsets including comments", () => {
   const lfSource = `---
-title: "Offset Spec"
+title: "Offset Document"
 version: "0.1.0"
 # standalone YAML comment
 decisions:
@@ -138,7 +138,7 @@ decisions:
 Body content.
 `;
 
-  const lfParsed = parseXspecDocumentWithOffsets(lfSource);
+  const lfParsed = parseMdoDocumentWithOffsets(lfSource);
   assert.equal(lfParsed.offsets.eol, "\n");
   assert.equal(lfParsed.metadata.decisions.lang.label, "Language #1");
   assert.equal(lfParsed.metadata.decisions.lang.status, "open");
@@ -166,7 +166,7 @@ Body content.
   );
 
   const crlfSource = lfSource.replace(/\n/g, "\r\n");
-  const crlfParsed = parseXspecDocumentWithOffsets(crlfSource);
+  const crlfParsed = parseMdoDocumentWithOffsets(crlfSource);
   assert.equal(crlfParsed.offsets.eol, "\r\n");
   assert.equal(
     crlfSource.slice(
@@ -184,23 +184,23 @@ Body content.
   );
 });
 
-test("parseXspecDocumentWithOffsets — failure path 1 & 2: rejects invalid inputs, missing fences, tabs, and odd indentation", () => {
-  assert.throws(() => parseXspecDocumentWithOffsets(""), {
+test("parseMdoDocumentWithOffsets — failure path 1 & 2: rejects invalid inputs, missing fences, tabs, and odd indentation", () => {
+  assert.throws(() => parseMdoDocumentWithOffsets(""), {
     name: "TypeError",
     message: /rawSource must be a non-empty string/,
   });
   // @ts-expect-error testing invalid runtime input
-  assert.throws(() => parseXspecDocumentWithOffsets(42), {
+  assert.throws(() => parseMdoDocumentWithOffsets(42), {
     name: "TypeError",
     message: /rawSource must be a non-empty string/,
   });
-  assert.throws(() => parseXspecDocumentWithOffsets("# Missing frontmatter"), {
+  assert.throws(() => parseMdoDocumentWithOffsets("# Missing frontmatter"), {
     message: /must start with a '---' YAML frontmatter fence/,
   });
-  assert.throws(() => parseXspecDocumentWithOffsets("---\n\ttitle: Bad\n---\nBody"), {
+  assert.throws(() => parseMdoDocumentWithOffsets("---\n\ttitle: Bad\n---\nBody"), {
     message: /Tabs are forbidden in YAML frontmatter/,
   });
-  assert.throws(() => parseXspecDocumentWithOffsets("---\ntitle: \"A\"\n   bad: true\n---\nBody"), {
+  assert.throws(() => parseMdoDocumentWithOffsets("---\ntitle: \"A\"\n   bad: true\n---\nBody"), {
     message: /Indentation must be a multiple of 2 spaces/,
   });
 });
@@ -234,9 +234,9 @@ test("formatCommentsYamlBlock — happy path and failure paths", () => {
   });
 });
 
-test("parseXspecDocument — inline YAML flow mappings support happy path and fail fast on invalid syntax", () => {
+test("parseMdoDocument — inline YAML flow mappings support happy path and fail fast on invalid syntax", () => {
   const raw = `---
-title: "Flow Map Spec"
+title: "Flow Map Document"
 confidence: { cpp: 80, python: 15, java: 5 }
 tokens: { port: "4317/tcp", mode: 'strict' }
 emptyInline: {   }
@@ -244,28 +244,28 @@ emptyInline: {   }
 
 Body.
 `;
-  const { metadata } = parseXspecDocument(raw);
+  const { metadata } = parseMdoDocument(raw);
   assert.deepEqual(metadata.confidence, { cpp: 80, python: 15, java: 5 });
   assert.deepEqual(metadata.tokens, { port: "4317/tcp", mode: "strict" });
   assert.deepEqual(metadata.emptyInline, {});
 
   // Failure path 1: missing colon or duplicate key
   assert.throws(
-    () => parseXspecDocument("---\nconfidence: { cpp }\n---\nBody"),
+    () => parseMdoDocument("---\nconfidence: { cpp }\n---\nBody"),
     /Inline mapping entry must use 'key: value'/
   );
   assert.throws(
-    () => parseXspecDocument("---\nconfidence: { cpp: 50, cpp: 50 }\n---\nBody"),
+    () => parseMdoDocument("---\nconfidence: { cpp: 50, cpp: 50 }\n---\nBody"),
     /Duplicate inline mapping key 'cpp'/
   );
 
   // Failure path 2: nested non-scalar value or invalid key
   assert.throws(
-    () => parseXspecDocument("---\nconfidence: { cpp: [10, 20] }\n---\nBody"),
+    () => parseMdoDocument("---\nconfidence: { cpp: [10, 20] }\n---\nBody"),
     /Inline mapping values must be scalars/
   );
   assert.throws(
-    () => parseXspecDocument("---\nconfidence: { bad key: 50 }\n---\nBody"),
+    () => parseMdoDocument("---\nconfidence: { bad key: 50 }\n---\nBody"),
     /Invalid inline mapping key/
   );
 });

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * CLI entrypoint for validating, materializing, compiling, and rendering `.mdo` and `.opt.md` specifications.
+ * CLI entrypoint for validating, materializing, compiling, and rendering `.mdo` and `.opt.md` documents.
  * Commands:
  *   validate <input.mdo|input.opt.md|dir>
  *   compile <input.mdo|input.opt.md> [output.md] [--allow-open]
@@ -12,28 +12,28 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
-  parseXspecAst,
+  parseMdoAst,
   materializeDecisions,
   compileToMarkdown,
 } from "../src/compiler.mjs";
 import { renderInteractiveHtml } from "../src/html-renderer.mjs";
 import {
-  assertSupportedSpecPath,
-  discoverSpecFiles,
-  isSupportedSpecPath,
-  loadSpecFile,
+  assertSupportedMdoPath,
+  discoverMdoFiles,
+  isSupportedMdoPath,
+  loadMdoFile,
 } from "../src/file-loader.mjs";
 
 const VALID_COMMANDS = new Set(["validate", "compile", "materialize", "render-html"]);
 
 /**
- * Validates a single parsed specification string via the unified AST pipeline and returns a human-readable summary.
+ * Validates a single parsed MDO document string via the unified AST pipeline and returns a human-readable summary.
  * @param {string} rawSource
  * @param {string} [label]
  * @returns {string}
  */
 function formatValidationSummary(rawSource, label) {
-  const { metadata, constraintGraph } = parseXspecAst(rawSource);
+  const { metadata, constraintGraph } = parseMdoAst(rawSource);
   const resolved = constraintGraph.resolved;
   const total = Object.keys(metadata.decisions).length;
   const locked = Object.values(metadata.decisions).filter((d) => d.status === "locked").length;
@@ -42,7 +42,7 @@ function formatValidationSummary(rawSource, label) {
 }
 
 /**
- * Executes the xspec CLI with injectable I/O streams for deterministic testing.
+ * Executes the MDO CLI with injectable I/O streams for deterministic testing.
  * @param {string[]} argv
  * @param {{ stdout?: (msg: string) => void }} [io={}]
  * @returns {{ command: string, summary: string }}
@@ -50,7 +50,7 @@ function formatValidationSummary(rawSource, label) {
 export function runCli(argv, io = {}) {
   if (!Array.isArray(argv) || argv.length < 2) {
     throw new Error(
-      "CRITICAL: Usage: xspec-cli <validate|compile|materialize|render-html> <input.mdo|input.opt.md> [output] [flags]"
+      "CRITICAL: Usage: mdo-cli <validate|compile|materialize|render-html> <input.mdo|input.opt.md> [output] [flags]"
     );
   }
   if (typeof io !== "object" || io === null || Array.isArray(io)) {
@@ -80,26 +80,26 @@ export function runCli(argv, io = {}) {
   if (command === "validate") {
     const resolvedInput = path.resolve(inputPath.trim());
     if (fs.existsSync(resolvedInput) && fs.statSync(resolvedInput).isDirectory()) {
-      const specs = discoverSpecFiles(resolvedInput);
-      if (specs.length === 0) {
+      const docs = discoverMdoFiles(resolvedInput);
+      if (docs.length === 0) {
         throw new Error(
-          `CRITICAL: No .mdo or .opt.md specification files found in directory: ${resolvedInput}`
+          `CRITICAL: No .mdo or .opt.md documents found in directory: ${resolvedInput}`
         );
       }
-      for (const spec of specs) {
-        const { rawSource } = loadSpecFile(spec.path);
-        writeOut(formatValidationSummary(rawSource, spec.relPath));
+      for (const doc of docs) {
+        const { rawSource } = loadMdoFile(doc.path);
+        writeOut(formatValidationSummary(rawSource, doc.relPath));
       }
-      return { command, summary: `VALIDATED ${specs.length} specifications` };
+      return { command, summary: `VALIDATED ${docs.length} documents` };
     }
 
-    const { rawSource } = loadSpecFile(inputPath);
+    const { rawSource } = loadMdoFile(inputPath);
     const summary = formatValidationSummary(rawSource);
     writeOut(summary);
     return { command, summary };
   }
 
-  const { rawSource } = loadSpecFile(inputPath);
+  const { rawSource } = loadMdoFile(inputPath);
 
   if (command === "compile") {
     const allowOpen = flags.includes("--allow-open");
@@ -131,10 +131,10 @@ export function runCli(argv, io = {}) {
     );
     if (positional[0]) {
       if (!result.isFullyMaterialized) {
-        assertSupportedSpecPath(positional[0]);
+        assertSupportedMdoPath(positional[0]);
       } else {
         const outLower = path.basename(positional[0].trim()).toLowerCase();
-        if (!isSupportedSpecPath(positional[0]) && !outLower.endsWith(".md")) {
+        if (!isSupportedMdoPath(positional[0]) && !outLower.endsWith(".md")) {
           throw new Error(
             `CRITICAL: Output path '${positional[0]}' must use .md, .mdo, or .opt.md when fully materialized.`
           );

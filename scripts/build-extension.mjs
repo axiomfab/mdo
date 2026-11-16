@@ -13,6 +13,9 @@ const EXT_SRC_DIR = path.join(EXT_DIR, "src");
 const PLUGIN_SIDECAR_SRC_DIR = path.join(ROOT_DIR, "plugin", "sidecars", "panel", "src");
 const DIST_DIR = path.join(ROOT_DIR, "dist");
 
+export const LEGACY_EXTENSION_IDS = Object.freeze(["axiomfab.xspec-editor"]);
+const LEGACY_VSIX_FILENAME = "xspec-editor.vsix";
+
 /**
  * Checks whether a value is a non-null plain object.
  * @param {unknown} value
@@ -48,7 +51,7 @@ function validateRuntimeBundleOptions(options, callerName) {
 }
 
 /**
- * Builds the minified browser/webview runtime bundle (`XspecRuntime` global) with
+ * Builds the minified browser/webview runtime bundle (`MdoRuntime` global) with
  * pure-JS `decode-named-character-reference` resolution so it runs in both DOM and `node:vm`.
  * @returns {string}
  */
@@ -60,7 +63,7 @@ export function buildBrowserRuntimeBundleCode() {
     bundle: true,
     write: false,
     format: "iife",
-    globalName: "XspecRuntime",
+    globalName: "MdoRuntime",
     platform: "browser",
     target: ["es2020"],
     minify: true,
@@ -142,11 +145,11 @@ export function bundleSourcesToDir(targetDir, options = {}) {
 }
 
 /**
- * Bundles `scripts/xspec-cli.mjs` and `browser-runtime.bundle.js` into `targetDir`
+ * Bundles `scripts/mdo-cli.mjs` and `browser-runtime.bundle.js` into `targetDir`
  * so the installed global skill validator/CLI executes in any workspace with zero `node_modules`.
  * @param {string} targetDir
  * @param {{ runtimeBundleCode?: string }} [options={}]
- * @returns {string} Path to the bundled `xspec-cli.mjs` entrypoint
+ * @returns {string} Path to the bundled `mdo-cli.mjs` entrypoint
  */
 export function bundleSkillCliToDir(targetDir, options = {}) {
   if (typeof targetDir !== "string" || !targetDir.trim()) {
@@ -163,9 +166,9 @@ export function bundleSkillCliToDir(targetDir, options = {}) {
     "utf8"
   );
 
-  const outCliPath = path.join(resolvedTargetDir, "xspec-cli.mjs");
+  const outCliPath = path.join(resolvedTargetDir, "mdo-cli.mjs");
   esbuild.buildSync({
-    entryPoints: [path.join(ROOT_DIR, "scripts", "xspec-cli.mjs")],
+    entryPoints: [path.join(ROOT_DIR, "scripts", "mdo-cli.mjs")],
     outfile: outCliPath,
     bundle: true,
     format: "esm",
@@ -195,7 +198,7 @@ export function syncPluginSidecarSources() {
 }
 
 /**
- * Builds `dist/xspec-editor.vsix` as a self-contained extension package.
+ * Builds `dist/mdo-editor.vsix` as a self-contained extension package and cleans stale legacy VSIX output.
  * @returns {{ vsixPath: string, version: string }}
  */
 export function buildVsixPackage() {
@@ -203,7 +206,7 @@ export function buildVsixPackage() {
   syncExtensionSources();
 
   fs.mkdirSync(DIST_DIR, { recursive: true });
-  const stageDir = fs.mkdtempSync(path.join(os.tmpdir(), "xspec-vsix-"));
+  const stageDir = fs.mkdtempSync(path.join(os.tmpdir(), "mdo-vsix-"));
   const stageExtDir = path.join(stageDir, "extension");
 
   try {
@@ -223,7 +226,7 @@ export function buildVsixPackage() {
     <Identity Language="en-US" Id="${pkg.name}" Version="${pkg.version}" Publisher="${pkg.publisher}" />
     <DisplayName>${pkg.displayName}</DisplayName>
     <Description xml:space="preserve">${pkg.description}</Description>
-    <Tags>xspec,mdo,markdown,specifications</Tags>
+    <Tags>mdo,opt.md,markdown,decisions</Tags>
     <Categories>Other</Categories>
     <Properties>
       <Property Id="Microsoft.VisualStudio.Code.Engine" Value="${pkg.engines.vscode}" />
@@ -245,6 +248,7 @@ export function buildVsixPackage() {
 
     const vsixPath = path.join(DIST_DIR, `${pkg.name}.vsix`);
     fs.rmSync(vsixPath, { force: true });
+    fs.rmSync(path.join(DIST_DIR, LEGACY_VSIX_FILENAME), { force: true });
 
     if (process.platform === "win32") {
       const zipTemp = path.join(stageDir, `${pkg.name}.zip`);
@@ -287,13 +291,31 @@ function resolveDefaultIdeCandidates(platform, localAppData) {
 }
 
 /**
- * Installs the built `.vsix` into Antigravity IDE and/or VS Code when available.
+ * Executes an IDE CLI command via direct binary or `cmd.exe /c` shell wrapper on Windows.
+ * @param {typeof execFileSync} execCommand
+ * @param {{ name: string, bin: string, shell?: boolean }} target
+ * @param {string[]} ideArgs
+ * @param {"inherit" | "ignore"} stdio
+ * @returns {void}
+ */
+function runIdeCli(execCommand, target, ideArgs, stdio) {
+  if (target.shell) {
+    execCommand("cmd.exe", ["/c", target.bin, ...ideArgs], { stdio });
+  } else {
+    execCommand(target.bin, ideArgs, { stdio });
+  }
+}
+
+/**
+ * Installs the built `.vsix` into Antigravity IDE and/or VS Code when available,
+ * and uninstalls any legacy extension IDs listed in `legacyExtensionIds`.
  * @param {string} vsixPath
  * @param {{
  *   candidates?: Array<{ name: string, bin: string, shell?: boolean }>,
  *   execCommand?: typeof execFileSync,
  *   platform?: string,
- *   localAppData?: string
+ *   localAppData?: string,
+ *   legacyExtensionIds?: string[]
  * }} [options={}]
  * @returns {string[]} Installed target names
  */
@@ -309,7 +331,8 @@ export function installVsixToIdes(vsixPath, options = {}) {
       key !== "candidates" &&
       key !== "execCommand" &&
       key !== "platform" &&
-      key !== "localAppData"
+      key !== "localAppData" &&
+      key !== "legacyExtensionIds"
     ) {
       throw new TypeError(`CRITICAL: Unknown option '${key}' in installVsixToIdes.`);
     }
@@ -326,6 +349,16 @@ export function installVsixToIdes(vsixPath, options = {}) {
   if (options.localAppData !== undefined && typeof options.localAppData !== "string") {
     throw new TypeError("CRITICAL: options.localAppData must be a string when provided.");
   }
+  if (options.legacyExtensionIds !== undefined) {
+    if (
+      !Array.isArray(options.legacyExtensionIds) ||
+      options.legacyExtensionIds.some((id) => typeof id !== "string" || !id.trim())
+    ) {
+      throw new TypeError(
+        "CRITICAL: options.legacyExtensionIds must be an array of non-empty extension ID strings."
+      );
+    }
+  }
 
   const resolvedVsix = path.resolve(vsixPath.trim());
   if (!fs.existsSync(resolvedVsix) || !fs.statSync(resolvedVsix).isFile()) {
@@ -336,6 +369,9 @@ export function installVsixToIdes(vsixPath, options = {}) {
   const localAppData = options.localAppData ?? (process.env.LOCALAPPDATA || "");
   const execCommand = options.execCommand ?? execFileSync;
   const candidates = options.candidates ?? resolveDefaultIdeCandidates(platform, localAppData);
+  const legacyIds = (options.legacyExtensionIds ?? Array.from(LEGACY_EXTENSION_IDS)).map((id) =>
+    id.trim()
+  );
 
   /** @type {string[]} */
   const installed = [];
@@ -351,21 +387,20 @@ export function installVsixToIdes(vsixPath, options = {}) {
       throw new TypeError(`CRITICAL: candidates[${i}] must have non-empty string 'name' and 'bin'.`);
     }
     try {
-      if (target.shell) {
-        execCommand("cmd.exe", ["/c", target.bin, "--install-extension", resolvedVsix, "--force"], {
-          stdio: "inherit",
-        });
-      } else {
-        execCommand(target.bin, ["--install-extension", resolvedVsix, "--force"], {
-          stdio: "inherit",
-        });
-      }
+      runIdeCli(execCommand, target, ["--install-extension", resolvedVsix, "--force"], "inherit");
       installed.push(target.name);
+      for (const legacyId of legacyIds) {
+        try {
+          runIdeCli(execCommand, target, ["--uninstall-extension", legacyId], "ignore");
+        } catch {
+          // Ignore when legacy extension ID is not installed
+        }
+      }
     } catch (err) {
       const code = err && typeof err === "object" && "code" in err ? err.code : undefined;
       if (code !== "ENOENT") {
         console.warn(
-          `[xspec] Skipping ${target.name} VSIX install (${err instanceof Error ? err.message : String(err)})`
+          `[mdo] Skipping ${target.name} VSIX install (${err instanceof Error ? err.message : String(err)})`
         );
       }
     }
@@ -382,7 +417,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     console.log(
       installed.length > 0
         ? `Installed extension into: ${installed.join(", ")}`
-        : "No supported IDE CLI found to auto-install; install dist/xspec-editor.vsix manually."
+        : "No supported IDE CLI found to auto-install; install dist/mdo-editor.vsix manually."
     );
   }
 }

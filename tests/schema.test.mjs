@@ -1,14 +1,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  validateXspecMetadata,
+  validateMdoMetadata,
   resolveDecisionState,
   computeConfidencePercentages,
 } from "../src/schema.mjs";
 
 function makeValidMetadata() {
   return {
-    title: "Service Spec",
+    title: "Service Config",
     version: "0.1.0",
     decisions: {
       lang: {
@@ -71,9 +71,11 @@ function makeValidMetadata() {
   };
 }
 
-test("validateXspecMetadata — happy path validates complete schema with constraints", () => {
-  const validated = validateXspecMetadata(makeValidMetadata());
-  assert.equal(validated.title, "Service Spec");
+test("validateMdoMetadata — happy path validates complete schema with constraints and defaults category to General", () => {
+  const validated = validateMdoMetadata(makeValidMetadata());
+  assert.equal(validated.title, "Service Config");
+  assert.equal(validated.decisions.lang.category, "Runtime");
+  assert.equal(validated.decisions.store.category, "General");
   assert.equal(Object.keys(validated.decisions).length, 3);
   assert.deepEqual(validated.constraints, [
     "lang == cpp => store == rocksdb",
@@ -81,32 +83,32 @@ test("validateXspecMetadata — happy path validates complete schema with constr
   ]);
 });
 
-test("validateXspecMetadata — failure path 1: rejects locked decision with null selected or < 2 options", () => {
+test("validateMdoMetadata — failure path 1: rejects locked decision with null selected or < 2 options", () => {
   const lockedNull = makeValidMetadata();
   lockedNull.decisions.store.status = "locked";
   lockedNull.decisions.store.selected = null;
-  assert.throws(() => validateXspecMetadata(lockedNull), {
+  assert.throws(() => validateMdoMetadata(lockedNull), {
     message: /has status 'locked' but selected is null/,
   });
 
   const singleOption = makeValidMetadata();
   delete singleOption.decisions.store.options.rocksdb;
-  assert.throws(() => validateXspecMetadata(singleOption), {
+  assert.throws(() => validateMdoMetadata(singleOption), {
     message: /must define at least 2 options/,
   });
 });
 
-test("validateXspecMetadata — failure path 2: rejects invalid constraint references or malformed pros/cons/details types", () => {
+test("validateMdoMetadata — failure path 2: rejects invalid constraint references or malformed pros/cons/details types", () => {
   const badConstraint = makeValidMetadata();
   badConstraint.constraints = ["unknown_decision == foo"];
-  assert.throws(() => validateXspecMetadata(badConstraint), {
+  assert.throws(() => validateMdoMetadata(badConstraint), {
     message: /unknown decision 'unknown_decision'/,
   });
 
   const nonArrayPros = makeValidMetadata();
   // @ts-expect-error testing runtime check
   nonArrayPros.decisions.store.options.sqlite.pros = "not-an-array";
-  assert.throws(() => validateXspecMetadata(nonArrayPros), {
+  assert.throws(() => validateMdoMetadata(nonArrayPros), {
     name: "TypeError",
     message: /pros must be an array of strings when provided/,
   });
@@ -114,15 +116,15 @@ test("validateXspecMetadata — failure path 2: rejects invalid constraint refer
   const blankDetail = makeValidMetadata();
   // @ts-expect-error testing runtime check
   blankDetail.decisions.store.options.sqlite.details = ["   "];
-  assert.throws(() => validateXspecMetadata(blankDetail), {
+  assert.throws(() => validateMdoMetadata(blankDetail), {
     name: "TypeError",
     message: /details\[0\] must be a non-empty string/,
   });
 });
 
-test("validateXspecMetadata & computeConfidencePercentages — supports optional pros/cons, details, and relative confidence splits", () => {
+test("validateMdoMetadata & computeConfidencePercentages — supports optional pros/cons, details, and relative confidence splits", () => {
   const raw = {
-    title: "Optional Pros/Cons & Confidence Spec",
+    title: "Optional Pros/Cons & Confidence Test",
     decisions: {
       theme: {
         label: "Theme",
@@ -167,7 +169,7 @@ test("validateXspecMetadata & computeConfidencePercentages — supports optional
     },
   };
 
-  const validated = validateXspecMetadata(raw);
+  const validated = validateMdoMetadata(raw);
   assert.deepEqual(validated.decisions.theme.options.light.pros, []);
   assert.deepEqual(validated.decisions.theme.options.light.cons, []);
   assert.deepEqual(validated.decisions.theme.options.light.details, []);
@@ -191,18 +193,18 @@ test("validateXspecMetadata & computeConfidencePercentages — supports optional
     c: 33,
   });
 
-  // Failure path 1: unknown option ID or non-object confidence in validateXspecMetadata
+  // Failure path 1: unknown option ID or non-object confidence in validateMdoMetadata
   const badOptConfidence = makeValidMetadata();
   // @ts-expect-error testing runtime check
   badOptConfidence.decisions.lang.confidence = { unknown_opt: 100 };
-  assert.throws(() => validateXspecMetadata(badOptConfidence), {
+  assert.throws(() => validateMdoMetadata(badOptConfidence), {
     message: /confidence references unknown option 'unknown_opt'/,
   });
 
   const nonObjConfidence = makeValidMetadata();
   // @ts-expect-error testing runtime check
   nonObjConfidence.decisions.lang.confidence = [50, 50];
-  assert.throws(() => validateXspecMetadata(nonObjConfidence), {
+  assert.throws(() => validateMdoMetadata(nonObjConfidence), {
     name: "TypeError",
     message: /confidence must be a plain object/,
   });
@@ -211,7 +213,7 @@ test("validateXspecMetadata & computeConfidencePercentages — supports optional
   const negativeConfidence = makeValidMetadata();
   // @ts-expect-error testing runtime check
   negativeConfidence.decisions.lang.confidence = { python: -10, cpp: 110 };
-  assert.throws(() => validateXspecMetadata(negativeConfidence), {
+  assert.throws(() => validateMdoMetadata(negativeConfidence), {
     name: "TypeError",
     message: /must be a non-negative finite number/,
   });
@@ -219,7 +221,7 @@ test("validateXspecMetadata & computeConfidencePercentages — supports optional
   const zeroSumConfidence = makeValidMetadata();
   // @ts-expect-error testing runtime check
   zeroSumConfidence.decisions.lang.confidence = { python: 0, cpp: 0 };
-  assert.throws(() => validateXspecMetadata(zeroSumConfidence), {
+  assert.throws(() => validateMdoMetadata(zeroSumConfidence), {
     message: /must assign a positive weight to at least one option/,
   });
 
@@ -243,7 +245,7 @@ test("validateXspecMetadata & computeConfidencePercentages — supports optional
 });
 
 test("resolveDecisionState — happy path propagates implications to unselected open decisions and reports conflicts when violated", () => {
-  const meta = validateXspecMetadata(makeValidMetadata());
+  const meta = validateMdoMetadata(makeValidMetadata());
   const resolved = resolveDecisionState(meta);
   assert.equal(resolved.effectiveSelections.lang, "cpp");
   assert.equal(resolved.effectiveSelections.store, "rocksdb");
@@ -261,38 +263,38 @@ test("resolveDecisionState — happy path propagates implications to unselected 
   assert.ok(conflicted.decisionConflicts.packaging.length >= 1);
 });
 
-test("validateXspecMetadata — validates boolean constraints array", () => {
+test("validateMdoMetadata — validates boolean constraints array", () => {
   const validWithConstraints = makeValidMetadata();
   validWithConstraints.constraints = ["lang == cpp => store == rocksdb"];
-  const validated = validateXspecMetadata(validWithConstraints);
+  const validated = validateMdoMetadata(validWithConstraints);
   assert.deepEqual(validated.constraints, ["lang == cpp => store == rocksdb"]);
 
   const invalidConstraints = makeValidMetadata();
   invalidConstraints.constraints = ["lang == unknown_option"];
-  assert.throws(() => validateXspecMetadata(invalidConstraints), /unknown option 'unknown_option'/);
+  assert.throws(() => validateMdoMetadata(invalidConstraints), /unknown option 'unknown_option'/);
 });
 
-test("validateXspecMetadata — validates optional comments array", () => {
+test("validateMdoMetadata — validates optional comments array", () => {
   const withComments = makeValidMetadata();
   withComments.comments = [
     { id: "c1", target: "lang", text: "Check ARM64 latency", resolved: false }
   ];
-  const validated = validateXspecMetadata(withComments);
+  const validated = validateMdoMetadata(withComments);
   assert.equal(validated.comments.length, 1);
   assert.equal(validated.comments[0].id, "c1");
 
   const nonArrayComments = makeValidMetadata();
   // @ts-expect-error testing runtime check
   nonArrayComments.comments = "bad";
-  assert.throws(() => validateXspecMetadata(nonArrayComments), /metadata\.comments must be an array/);
+  assert.throws(() => validateMdoMetadata(nonArrayComments), /metadata\.comments must be an array/);
 
   const missingText = makeValidMetadata();
   missingText.comments = [{ id: "c1", target: "lang", text: "" }];
-  assert.throws(() => validateXspecMetadata(missingText), /metadata\.comments\[0\]\.text must be a non-empty string/);
+  assert.throws(() => validateMdoMetadata(missingText), /metadata\.comments\[0\]\.text must be a non-empty string/);
 });
 
 test("resolveDecisionState — failure path 1: rejects non-object overrides", () => {
-  const meta = validateXspecMetadata(makeValidMetadata());
+  const meta = validateMdoMetadata(makeValidMetadata());
   // @ts-expect-error testing runtime check
   assert.throws(() => resolveDecisionState(meta, "invalid"), {
     name: "TypeError",
@@ -301,7 +303,7 @@ test("resolveDecisionState — failure path 1: rejects non-object overrides", ()
 });
 
 test("resolveDecisionState — failure path 2: rejects unknown decision ID or unknown option ID in overrides", () => {
-  const meta = validateXspecMetadata(makeValidMetadata());
+  const meta = validateMdoMetadata(makeValidMetadata());
   assert.throws(() => resolveDecisionState(meta, { nonexistent: "python" }), {
     message: /Override references unknown decision 'nonexistent'/,
   });

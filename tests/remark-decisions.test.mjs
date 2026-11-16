@@ -90,7 +90,7 @@ test("isSupportedContainerType — happy path and failure paths", () => {
 test("remarkDecisions — happy path transforms LF & CRLF documents and preserves exact offsets", () => {
   for (const rawSource of [SAMPLE_DOC_LF, SAMPLE_DOC_LF.replace(/\n/g, "\r\n")]) {
     const { tree, file } = parseWithRemarkDecisions(rawSource);
-    assert.ok(file.data.xspecFrontmatterOffsets);
+    assert.ok(file.data.mdoFrontmatterOffsets);
 
     /** @type {Array<{ type: string, source?: string, expression?: string, id?: string, position?: { start: { line: number, column: number, offset?: number }, end: { line: number, column: number, offset?: number } } }>} */
     const custom = [];
@@ -186,7 +186,7 @@ test("remarkDecisions — failure path 1: rejects invalid options and non-root t
   });
 });
 
-test("remarkDecisions — failure path 2: rejects malformed xspec JSX tags and mismatched When blocks", () => {
+test("remarkDecisions — failure path 2: rejects malformed MDO JSX tags and mismatched When blocks", () => {
   const wrap = (body) => `---
 title: "Invalid"
 version: "0.1.0"

@@ -3,20 +3,20 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import { unified } from "unified";
 import rehypeStringify from "rehype-stringify";
-import { parseXspecAst } from "../src/compiler.mjs";
+import { parseMdoAst } from "../src/compiler.mjs";
 import {
   renderFormulaHast,
   renderFormulaHtml,
   matchesWhenCondition,
   resolveChoiceValue,
-  createXspecToHastHandlers,
-  applyXspecHastTheme,
-  mdastToXspecHast,
+  createMdoToHastHandlers,
+  applyMdoHastTheme,
+  mdastToMdoHast,
   renderMdastToHtml,
-} from "../src/rehype-xspec.mjs";
+} from "../src/rehype-mdo.mjs";
 
-const REHYPE_SPEC = `---
-title: "Rehype Test Spec"
+const REHYPE_DOC = `---
+title: "Rehype Test Document"
 version: "0.1.0"
 decisions:
   lang:
@@ -80,7 +80,7 @@ Rust branch hidden by default.
 `;
 
 test("matchesWhenCondition — happy path (boolean expr, SAT-entailed null, undecided) and failure paths", () => {
-  const parsed = parseXspecAst(REHYPE_SPEC);
+  const parsed = parseMdoAst(REHYPE_DOC);
   const { metadata, constraintGraph } = parsed;
 
   assert.equal(
@@ -110,9 +110,6 @@ test("matchesWhenCondition — happy path (boolean expr, SAT-entailed null, unde
     ),
     true
   );
-  // cache is open & selected: null, so under raw metadata without SAT implication it is contingent (not strictly true)
-  // unless SAT constraints entail it: note lang == ts => cache == redis IS in metadata.constraints,
-  // so SAT knows cache == redis is ALREADY entailed even when cache is null!
   assert.equal(
     matchesWhenCondition(
       { type: "when", expression: "cache == redis", openRaw: "", closeRaw: "</When>", children: [] },
@@ -128,7 +125,6 @@ test("matchesWhenCondition — happy path (boolean expr, SAT-entailed null, unde
     ),
     true
   );
-  // With unconstrained metadata (no implication forcing cache), cache == redis is contingent -> false
   const unconstrainedMeta = { ...metadata, constraints: [] };
   assert.equal(
     matchesWhenCondition(
@@ -170,7 +166,7 @@ test("matchesWhenCondition — happy path (boolean expr, SAT-entailed null, unde
 });
 
 test("resolveChoiceValue — happy path (label, summary, token, undecided) and failure paths", () => {
-  const parsed = parseXspecAst(REHYPE_SPEC);
+  const parsed = parseMdoAst(REHYPE_DOC);
   const { metadata, constraintGraph } = parsed;
 
   assert.equal(
@@ -215,9 +211,9 @@ test("resolveChoiceValue — happy path (label, summary, token, undecided) and f
   );
 });
 
-test("createXspecToHastHandlers, applyXspecHastTheme, mdastToXspecHast, and renderMdastToHtml — happy paths and security", () => {
-  const parsed = parseXspecAst(REHYPE_SPEC);
-  const handlers = createXspecToHastHandlers({
+test("createMdoToHastHandlers, applyMdoHastTheme, mdastToMdoHast, and renderMdastToHtml — happy paths and security", () => {
+  const parsed = parseMdoAst(REHYPE_DOC);
+  const handlers = createMdoToHastHandlers({
     metadata: parsed.metadata,
     resolved: parsed.constraintGraph.resolved,
     highlightReactive: true,
@@ -232,16 +228,16 @@ test("createXspecToHastHandlers, applyXspecHastTheme, mdastToXspecHast, and rend
     resolved: parsed.constraintGraph.resolved,
     highlightReactive: true,
   });
-  assert.match(defaultHtml, /<xspec-decision[^>]*data-decision-id="lang"/);
+  assert.match(defaultHtml, /<mdo-decision[^>]*data-decision-id="lang"/);
   assert.match(defaultHtml, /data-decision-trigger="lang"/);
   assert.match(defaultHtml, /aria-label="Locked"/);
   assert.doesNotMatch(defaultHtml, /🔒/);
-  assert.match(defaultHtml, /<xspec-choice[^>]*data-choice-id="lang"/);
-  assert.match(defaultHtml, /xspec-reactive-highlight/);
+  assert.match(defaultHtml, /<mdo-choice[^>]*data-choice-id="lang"/);
+  assert.match(defaultHtml, /mdo-reactive-highlight/);
   assert.match(defaultHtml, /TypeScript branch active/);
   assert.doesNotMatch(defaultHtml, /Rust branch hidden by default/);
-  assert.match(defaultHtml, /<xspec-constraint\b[\s\S]*?data-source="body" hidden><\/xspec-constraint>/);
-  assert.match(defaultHtml, /xspec-heading xspec-h1/);
+  assert.match(defaultHtml, /<mdo-constraint\b[\s\S]*?data-source="body" hidden><\/mdo-constraint>/);
+  assert.match(defaultHtml, /mdo-heading mdo-h1/);
   assert.match(defaultHtml, /target="_blank"/);
   assert.match(defaultHtml, /rel="noopener noreferrer"/);
   // Zero allowDangerousHtml ensures raw <script> tags do not pass through
@@ -256,28 +252,28 @@ test("createXspecToHastHandlers, applyXspecHastTheme, mdastToXspecHast, and rend
   });
   assert.match(materializedAndInactiveHtml, /data-unmaterialize="lang"/);
   assert.match(materializedAndInactiveHtml, /Rust branch hidden by default/);
-  assert.match(materializedAndInactiveHtml, /xspec-when-inactive/);
-  assert.doesNotMatch(materializedAndInactiveHtml, /xspec-heading/);
+  assert.match(materializedAndInactiveHtml, /mdo-when-inactive/);
+  assert.doesNotMatch(materializedAndInactiveHtml, /mdo-heading/);
 
-  const unthemedHast = mdastToXspecHast(parsed.tree, {
+  const unthemedHast = mdastToMdoHast(parsed.tree, {
     metadata: parsed.metadata,
     applyTheme: false,
   });
-  const themedHast = applyXspecHastTheme(unthemedHast);
+  const themedHast = applyMdoHastTheme(unthemedHast);
   assert.equal(themedHast.type, "root");
 });
 
-test("rehype-xspec exports — failure paths reject invalid trees, handlers contexts, and options", () => {
-  const parsed = parseXspecAst(REHYPE_SPEC);
+test("rehype-mdo exports — failure paths reject invalid trees, handlers contexts, and options", () => {
+  const parsed = parseMdoAst(REHYPE_DOC);
 
   assert.throws(
     // @ts-expect-error testing runtime check
-    () => createXspecToHastHandlers(null),
+    () => createMdoToHastHandlers(null),
     { name: "TypeError", message: /requires an options context object/ }
   );
   assert.throws(
     () =>
-      createXspecToHastHandlers({
+      createMdoToHastHandlers({
         metadata: parsed.metadata,
         // @ts-expect-error testing runtime check
         materializedSet: ["lang"],
@@ -287,18 +283,18 @@ test("rehype-xspec exports — failure paths reject invalid trees, handlers cont
 
   assert.throws(
     // @ts-expect-error testing runtime check
-    () => applyXspecHastTheme({ type: "element", tagName: "p", children: [] }),
+    () => applyMdoHastTheme({ type: "element", tagName: "p", children: [] }),
     { name: "TypeError", message: /requires a valid HAST Root tree/ }
   );
   assert.throws(
     // @ts-expect-error testing runtime check
-    () => applyXspecHastTheme(null),
+    () => applyMdoHastTheme(null),
     { name: "TypeError", message: /requires a valid HAST Root tree/ }
   );
 
   assert.throws(
     // @ts-expect-error testing runtime check
-    () => mdastToXspecHast({ type: "paragraph", children: [] }, { metadata: parsed.metadata }),
+    () => mdastToMdoHast({ type: "paragraph", children: [] }, { metadata: parsed.metadata }),
     { name: "TypeError", message: /requires a valid mdast Root tree/ }
   );
   assert.throws(
@@ -314,7 +310,7 @@ test("rehype-xspec exports — failure paths reject invalid trees, handlers cont
 
 test("renderMdastToHtml Option 2 SAT branch grouping — splits adjacent protocol/store groups, marks cardinality, and emits inline peek badges", () => {
   const groupedDoc = `---
-title: "SAT Grouping Spec"
+title: "SAT Grouping Document"
 version: "0.1.0"
 decisions:
   protocol:
@@ -367,24 +363,24 @@ SQLite WAL config.
 RocksDB TTL config.
 </When>
 `;
-  const parsed = parseXspecAst(groupedDoc);
+  const parsed = parseMdoAst(groupedDoc);
   const html = renderMdastToHtml(parsed.tree, {
     metadata: parsed.metadata,
     resolved: parsed.constraintGraph.resolved,
   });
 
   // Inline contingent <When> renders collapsed ? if badge with boxed parameter pill + hidden inline preview
-  assert.match(html, /class="xspec-when-inline-badge"/);
-  assert.match(html, /<span class="xspec-when-inline-prefix">\? if <\/span>/);
-  assert.match(html, /class="xspec-formula"/);
+  assert.match(html, /class="mdo-when-inline-badge"/);
+  assert.match(html, /<span class="mdo-when-inline-prefix">\? if <\/span>/);
+  assert.match(html, /class="mdo-formula"/);
   assert.match(
     html,
-    /<span class="xspec-formula-atom" title="Wire Protocol = gRPC" data-decision-id="protocol" data-option-id="grpc"><span class="xspec-formula-val">gRPC<\/span><\/span>/
+    /<span class="mdo-formula-atom" title="Wire Protocol = gRPC" data-decision-id="protocol" data-option-id="grpc"><span class="mdo-formula-val">gRPC<\/span><\/span>/
   );
-  assert.match(html, /class="xspec-when-inline-preview hidden"/);
+  assert.match(html, /class="mdo-when-inline-preview hidden"/);
 
-  // Adjacent protocol (2 of 2 -> exactly_one) and store (2 of 3 -> at_most_one) split into two <xspec-when-group> elements
-  const groups = Array.from(html.matchAll(/<xspec-when-group\b[^>]*>/g)).map((m) => m[0]);
+  // Adjacent protocol (2 of 2 -> exactly_one) and store (2 of 3 -> at_most_one) split into two <mdo-when-group> elements
+  const groups = Array.from(html.matchAll(/<mdo-when-group\b[^>]*>/g)).map((m) => m[0]);
   assert.equal(groups.length, 2);
   assert.match(groups[0], /data-cardinality="exactly_one"/);
   assert.match(groups[0], /data-branch-count="2"/);
@@ -392,12 +388,12 @@ RocksDB TTL config.
   assert.match(groups[1], /data-branch-count="2"/);
 
   assert.match(html, /1 of 2 branches pending Wire Protocol:/);
-  assert.match(html, /class="xspec-when-branch-btn" title="Wire Protocol = gRPC" data-decision-id="protocol"/);
+  assert.match(html, /class="mdo-when-branch-btn" title="Wire Protocol = gRPC" data-decision-id="protocol"/);
   assert.match(html, /0–1 of 2 branches pending Local Store:/);
 });
 
 test("renderFormulaHast — happy path renders boxed atoms, operators, parentheses & failure paths reject invalid inputs", () => {
-  const { metadata } = parseXspecAst(REHYPE_SPEC);
+  const { metadata } = parseMdoAst(REHYPE_DOC);
   const formulaTree = renderFormulaHast(
     "(lang == ts || lang == rust) && cache != mem",
     metadata.decisions
@@ -408,17 +404,17 @@ test("renderFormulaHast — happy path renders boxed atoms, operators, parenthes
       .stringify({ type: "root", children: [formulaTree] })
   );
 
-  assert.match(formulaHtml, /class="xspec-formula"/);
-  assert.match(formulaHtml, /<span class="xspec-formula-paren">\(<\/span>/);
+  assert.match(formulaHtml, /class="mdo-formula"/);
+  assert.match(formulaHtml, /<span class="mdo-formula-paren">\(<\/span>/);
   assert.match(
     formulaHtml,
-    /<span class="xspec-formula-atom" title="Programming Language = TypeScript" data-decision-id="lang" data-option-id="ts"><span class="xspec-formula-val">TypeScript<\/span><\/span>/
+    /<span class="mdo-formula-atom" title="Programming Language = TypeScript" data-decision-id="lang" data-option-id="ts"><span class="mdo-formula-val">TypeScript<\/span><\/span>/
   );
-  assert.match(formulaHtml, /<span class="xspec-formula-op">or<\/span>/);
-  assert.match(formulaHtml, /<span class="xspec-formula-op">and<\/span>/);
+  assert.match(formulaHtml, /<span class="mdo-formula-op">or<\/span>/);
+  assert.match(formulaHtml, /<span class="mdo-formula-op">and<\/span>/);
   assert.match(
     formulaHtml,
-    /<span class="xspec-formula-atom xspec-formula-atom-neg" title="Cache ≠ In-Memory" data-decision-id="cache" data-option-id="mem"><span class="xspec-formula-val">In-Memory<\/span><\/span>/
+    /<span class="mdo-formula-atom mdo-formula-atom-neg" title="Cache ≠ In-Memory" data-decision-id="cache" data-option-id="mem"><span class="mdo-formula-val">In-Memory<\/span><\/span>/
   );
 
   // Failure path 1: empty / non-string expression
@@ -444,8 +440,8 @@ test("renderFormulaHast — happy path renders boxed atoms, operators, parenthes
 
   // renderFormulaHtml happy path & failure paths
   const directHtml = renderFormulaHtml("lang == ts => cache == redis", metadata.decisions);
-  assert.match(directHtml, /<span class="xspec-formula-atom" title="Programming Language = TypeScript"/);
-  assert.match(directHtml, /<span class="xspec-formula-op">⇒<\/span>/);
+  assert.match(directHtml, /<span class="mdo-formula-atom" title="Programming Language = TypeScript"/);
+  assert.match(directHtml, /<span class="mdo-formula-op">⇒<\/span>/);
   assert.throws(() => renderFormulaHtml("", metadata.decisions), {
     name: "TypeError",
     message: /requires a non-empty formula string/,
@@ -460,24 +456,20 @@ test("renderFormulaHast — happy path renders boxed atoms, operators, parenthes
 test("starter-template.opt.md strips settled 0/1 clauses and narrows Section 3 when exposure is selected", () => {
   const starterRaw = fs.readFileSync("examples/starter-template.opt.md", "utf8");
 
-  // With exposure = null, rate_limiter = null, auth_mode = jwt_oidc -> Section 3 shows compound boxed formulas,
-  // with auth_mode == mtls eliminated and (exposure != public_edge && exposure != partner_b2b) collapsed
-  const initialParsed = parseXspecAst(starterRaw, {
+  const initialParsed = parseMdoAst(starterRaw, {
     overrides: { auth_mode: "jwt_oidc", rate_limiter: null, exposure: null },
   });
   const initialHtml = renderMdastToHtml(initialParsed.tree, {
     metadata: initialParsed.metadata,
     resolved: initialParsed.constraintGraph.resolved,
   });
-  assert.match(initialHtml, /xspec-when-group-compound/);
-  assert.match(initialHtml, /class="xspec-when-branch-btn xspec-when-branch-formula"/);
-  assert.match(initialHtml, /class="xspec-when-branch-chevron"/);
+  assert.match(initialHtml, /mdo-when-group-compound/);
+  assert.match(initialHtml, /class="mdo-when-branch-btn mdo-when-branch-formula"/);
+  assert.match(initialHtml, /class="mdo-when-branch-chevron"/);
   assert.match(initialHtml, /data-option-id="internal_mesh"/);
   assert.doesNotMatch(initialHtml, /Mutual TLS \(SPIFFE\)/);
 
-  // When exposure = internal_mesh is chosen, Section 3 eliminates exposure atoms completely
-  // and narrows the remaining 2 branches down to Rate Limiting Strategy chips!
-  const withMeshParsed = parseXspecAst(starterRaw, {
+  const withMeshParsed = parseMdoAst(starterRaw, {
     overrides: { auth_mode: "jwt_oidc", rate_limiter: null, exposure: "internal_mesh" },
   });
   const withMeshHtml = renderMdastToHtml(withMeshParsed.tree, {
@@ -488,7 +480,7 @@ test("starter-template.opt.md strips settled 0/1 clauses and narrows Section 3 w
   assert.ok(sec3Idx >= 0);
   const sec3Html = withMeshHtml.slice(sec3Idx);
   assert.match(sec3Html, /1 of 2 branches pending Rate Limiting Strategy:/);
-  assert.doesNotMatch(sec3Html, /xspec-when-group-compound/);
+  assert.doesNotMatch(sec3Html, /mdo-when-group-compound/);
   assert.doesNotMatch(sec3Html, /Ingress Exposure/);
   assert.doesNotMatch(sec3Html, /Mutual TLS/);
 });

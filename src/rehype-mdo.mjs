@@ -1,6 +1,6 @@
 // @ts-check
 /**
- * Unified `mdast` -> `hast` renderer bridge (`rehype-xspec`) translating custom xspec
+ * Unified `mdast` -> `hast` renderer bridge (`rehype-mdo`) translating custom MDO
  * AST nodes (`decision`, `choice`, `when`, `constraint`) into pure-HAST interactive elements
  * and semantic HTML via `remark-rehype` + `rehype-stringify` without `allowDangerousHtml`.
  */
@@ -25,7 +25,7 @@ import { evaluateWhenExpression, analyzeWhenBranchGroup } from "./when-evaluator
  * @typedef {import("./ast-types.d.ts").ChoiceNode} ChoiceNode
  * @typedef {import("./ast-types.d.ts").WhenNode} WhenNode
  * @typedef {import("./ast-types.d.ts").ConstraintNode} ConstraintNode
- * @typedef {import("./ast-types.d.ts").ValidatedXspecMetadata} ValidatedXspecMetadata
+ * @typedef {import("./ast-types.d.ts").ValidatedMdoMetadata} ValidatedMdoMetadata
  * @typedef {import("./ast-types.d.ts").ResolvedDecisionState} ResolvedDecisionState
  * @typedef {import("./ast-types.d.ts").HastRenderOptions} HastRenderOptions
  */
@@ -105,9 +105,9 @@ function hasBlockChildren(whenNode) {
 }
 
 /**
- * Type guard verifying a `ValidatedXspecMetadata` object.
+ * Type guard verifying a `ValidatedMdoMetadata` object.
  * @param {unknown} value
- * @returns {value is ValidatedXspecMetadata}
+ * @returns {value is ValidatedMdoMetadata}
  */
 function isValidatedMetadata(value) {
   return isPlainObject(value) && isPlainObject(value.decisions);
@@ -123,42 +123,42 @@ function isResolvedDecisionState(value) {
 }
 
 /**
- * Validates and extracts a `ValidatedXspecMetadata` object.
+ * Validates and extracts a `ValidatedMdoMetadata` object.
  * @param {unknown} metadata
  * @param {string} caller
- * @returns {ValidatedXspecMetadata}
+ * @returns {ValidatedMdoMetadata}
  */
 function assertMetadata(metadata, caller) {
   if (!isValidatedMetadata(metadata)) {
-    throw new TypeError(`CRITICAL: ${caller} requires a valid xspec metadata object with 'decisions'.`);
+    throw new TypeError(`CRITICAL: ${caller} requires a valid MDO metadata object with 'decisions'.`);
   }
   return metadata;
 }
 
 /**
  * Builds a normalized selection map from `resolved.effectiveSelections` or raw `metadata.decisions`.
- * @param {ValidatedXspecMetadata} metadata
+ * @param {ValidatedMdoMetadata} metadata
  * @param {ResolvedDecisionState | undefined} [resolved]
  * @returns {Record<string, string | null>}
  */
 function buildEffectiveSelections(metadata, resolved) {
   /** @type {Record<string, string | null>} */
   const selections = {};
-  for (const [id, decSpec] of Object.entries(metadata.decisions)) {
+  for (const [id, decDef] of Object.entries(metadata.decisions)) {
     if (resolved && Object.prototype.hasOwnProperty.call(resolved.effectiveSelections, id)) {
       selections[id] = resolved.effectiveSelections[id] ?? null;
     } else {
-      selections[id] = decSpec.selected ?? null;
+      selections[id] = decDef.selected ?? null;
     }
   }
   return selections;
 }
 
 /**
- * Renders a boolean `<When expr="...">` formula as structured `<span class="xspec-formula">` HAST nodes
- * with `.xspec-formula-atom` parameter boxes, relational operators, logical connectors, and parentheses.
+ * Renders a boolean `<When expr="...">` formula as structured `<span class="mdo-formula">` HAST nodes
+ * with `.mdo-formula-atom` parameter boxes, relational operators, logical connectors, and parentheses.
  * @param {string} expr
- * @param {ValidatedXspecMetadata["decisions"]} decisions
+ * @param {ValidatedMdoMetadata["decisions"]} decisions
  * @returns {HastElement}
  */
 export function renderFormulaHast(expr, decisions) {
@@ -178,21 +178,21 @@ export function renderFormulaHast(expr, decisions) {
    * @returns {HastElement}
    */
   function buildAtomElement(decId, optId, negated) {
-    const decSpec = decisions[decId];
-    const optSpec = decSpec && isPlainObject(decSpec.options) ? decSpec.options[optId] : null;
+    const decDef = decisions[decId];
+    const optDef = decDef && isPlainObject(decDef.options) ? decDef.options[optId] : null;
     const decLabel =
-      decSpec && typeof decSpec.label === "string" && decSpec.label.trim()
-        ? decSpec.label.trim()
+      decDef && typeof decDef.label === "string" && decDef.label.trim()
+        ? decDef.label.trim()
         : decId;
     const optLabel =
-      isPlainObject(optSpec) && typeof optSpec.label === "string" && optSpec.label.trim()
-        ? optSpec.label.trim()
+      isPlainObject(optDef) && typeof optDef.label === "string" && optDef.label.trim()
+        ? optDef.label.trim()
         : optId;
     return {
       type: "element",
       tagName: "span",
       properties: {
-        className: negated ? ["xspec-formula-atom", "xspec-formula-atom-neg"] : ["xspec-formula-atom"],
+        className: negated ? ["mdo-formula-atom", "mdo-formula-atom-neg"] : ["mdo-formula-atom"],
         title: `${decLabel} ${negated ? "≠" : "="} ${optLabel}`,
         dataDecisionId: decId,
         dataOptionId: optId,
@@ -201,7 +201,7 @@ export function renderFormulaHast(expr, decisions) {
         {
           type: "element",
           tagName: "span",
-          properties: { className: ["xspec-formula-val"] },
+          properties: { className: ["mdo-formula-val"] },
           children: [{ type: "text", value: optLabel }],
         },
       ],
@@ -216,7 +216,7 @@ export function renderFormulaHast(expr, decisions) {
     return {
       type: "element",
       tagName: "span",
-      properties: { className: ["xspec-formula-op"] },
+      properties: { className: ["mdo-formula-op"] },
       children: [{ type: "text", value: text }],
     };
   }
@@ -229,7 +229,7 @@ export function renderFormulaHast(expr, decisions) {
     return {
       type: "element",
       tagName: "span",
-      properties: { className: ["xspec-formula-paren"] },
+      properties: { className: ["mdo-formula-paren"] },
       children: [{ type: "text", value: paren }],
     };
   }
@@ -298,7 +298,7 @@ export function renderFormulaHast(expr, decisions) {
   return {
     type: "element",
     tagName: "span",
-    properties: { className: ["xspec-formula"] },
+    properties: { className: ["mdo-formula"] },
     children: renderAstTokens(ast),
   };
 }
@@ -306,7 +306,7 @@ export function renderFormulaHast(expr, decisions) {
 /**
  * Renders a boolean expression into an HTML string using `renderFormulaHast` and `rehype-stringify`.
  * @param {string} expr
- * @param {ValidatedXspecMetadata["decisions"]} decisions
+ * @param {ValidatedMdoMetadata["decisions"]} decisions
  * @returns {string}
  */
 export function renderFormulaHtml(expr, decisions) {
@@ -318,7 +318,7 @@ export function renderFormulaHtml(expr, decisions) {
 /**
  * Evaluates whether a `<When expr="...">` node evaluates strictly to `true` under SAT + current selections.
  * @param {WhenNode} node
- * @param {ValidatedXspecMetadata} metadata
+ * @param {ValidatedMdoMetadata} metadata
  * @param {ResolvedDecisionState | undefined} [resolved]
  * @returns {boolean}
  */
@@ -338,7 +338,7 @@ export function matchesWhenCondition(node, metadata, resolved) {
 /**
  * Resolves the display string for a `<Choice>` node, or `null` if the referenced decision is undecided.
  * @param {ChoiceNode} node
- * @param {ValidatedXspecMetadata} metadata
+ * @param {ValidatedMdoMetadata} metadata
  * @param {ResolvedDecisionState | undefined} [resolved]
  * @returns {string | null}
  */
@@ -351,35 +351,35 @@ export function resolveChoiceValue(node, metadata, resolved) {
     throw new TypeError("CRITICAL: resolveChoiceValue received an invalid resolved state object.");
   }
 
-  const decisionSpec = validatedMeta.decisions[node.id];
-  if (!decisionSpec) {
+  const decisionDef = validatedMeta.decisions[node.id];
+  if (!decisionDef) {
     throw new Error(`CRITICAL: Unknown decision '${node.id}' referenced by ChoiceNode.`);
   }
 
   const selectedId =
     resolved && Object.prototype.hasOwnProperty.call(resolved.effectiveSelections, node.id)
       ? resolved.effectiveSelections[node.id]
-      : decisionSpec.selected;
+      : decisionDef.selected;
 
   if (!selectedId) {
     return null;
   }
 
-  const optionSpec = decisionSpec.options[selectedId];
-  if (!optionSpec) {
+  const optionDef = decisionDef.options[selectedId];
+  if (!optionDef) {
     throw new Error(
       `CRITICAL: Selected option '${selectedId}' does not exist on decision '${node.id}'.`
     );
   }
 
   if (node.field === "label") {
-    return optionSpec.label;
+    return optionDef.label;
   }
   if (node.field === "summary") {
-    return optionSpec.summary;
+    return optionDef.summary;
   }
-  if (Object.prototype.hasOwnProperty.call(optionSpec.tokens, node.field)) {
-    return optionSpec.tokens[node.field];
+  if (Object.prototype.hasOwnProperty.call(optionDef.tokens, node.field)) {
+    return optionDef.tokens[node.field];
   }
 
   throw new Error(
@@ -388,7 +388,7 @@ export function resolveChoiceValue(node, metadata, resolved) {
 }
 
 /**
- * Creates a pure-HAST padlock icon `<span class="xspec-lock-icon" aria-label="Locked">` without raw HTML strings.
+ * Creates a pure-HAST padlock icon `<span class="mdo-lock-icon" aria-label="Locked">` without raw HTML strings.
  * @returns {HastElement}
  */
 function buildLockIconElement() {
@@ -396,7 +396,7 @@ function buildLockIconElement() {
     type: "element",
     tagName: "span",
     properties: {
-      className: ["xspec-lock-icon"],
+      className: ["mdo-lock-icon"],
       ariaLabel: "Locked",
       title: "Decision Locked (Read-Only)",
     },
@@ -440,13 +440,13 @@ function buildLockIconElement() {
  * @param {HastRenderOptions} context
  * @returns {RemarkRehypeHandlers}
  */
-export function createXspecToHastHandlers(context) {
+export function createMdoToHastHandlers(context) {
   if (typeof context !== "object" || context === null || Array.isArray(context)) {
-    throw new TypeError("CRITICAL: createXspecToHastHandlers requires an options context object.");
+    throw new TypeError("CRITICAL: createMdoToHastHandlers requires an options context object.");
   }
-  const metadata = assertMetadata(context.metadata, "createXspecToHastHandlers");
+  const metadata = assertMetadata(context.metadata, "createMdoToHastHandlers");
   if (context.resolved !== undefined && !isResolvedDecisionState(context.resolved)) {
-    throw new TypeError("CRITICAL: createXspecToHastHandlers received invalid resolved state.");
+    throw new TypeError("CRITICAL: createMdoToHastHandlers received invalid resolved state.");
   }
   /** @type {ResolvedDecisionState | undefined} */
   const resolved = context.resolved;
@@ -462,37 +462,37 @@ export function createXspecToHastHandlers(context) {
   let blockWhenSeq = 0;
 
   /**
-   * Maps a `DecisionNode` into `<xspec-decision>` wrapping either materialized text or an interactive pill.
+   * Maps a `DecisionNode` into `<mdo-decision>` wrapping either materialized text or an interactive pill.
    * @param {MdastToHastState} state
    * @param {unknown} rawNode
    * @returns {HastElement}
    */
   function handleDecision(state, rawNode) {
     const node = /** @type {DecisionNode} */ (rawNode);
-    const decisionSpec = metadata.decisions[node.id];
-    if (!decisionSpec) {
+    const decisionDef = metadata.decisions[node.id];
+    if (!decisionDef) {
       throw new Error(`CRITICAL: Unknown decision '${node.id}' during HAST rendering.`);
     }
 
     const effectiveId = resolved
       ? (resolved.effectiveSelections[node.id] ?? null)
-      : (decisionSpec.selected ?? null);
-    const selectedOption = effectiveId ? decisionSpec.options[effectiveId] : undefined;
-    const isLocked = decisionSpec.status === "locked";
+      : (decisionDef.selected ?? null);
+    const selectedOption = effectiveId ? decisionDef.options[effectiveId] : undefined;
+    const isLocked = decisionDef.status === "locked";
     const isMaterialized = materializedSet.has(node.id);
     const hasImplied =
-      Boolean(resolved?.impliedBy?.[node.id]?.length) && decisionSpec.selected === null;
+      Boolean(resolved?.impliedBy?.[node.id]?.length) && decisionDef.selected === null;
     const conflicts = resolved?.decisionConflicts?.[node.id] ?? [];
     const hasConflict = conflicts.length > 0;
 
     if (isMaterialized) {
-      const resolvedLabel = selectedOption ? selectedOption.label : decisionSpec.label || node.id;
+      const resolvedLabel = selectedOption ? selectedOption.label : decisionDef.label || node.id;
       /** @type {HastElement} */
       const el = {
         type: "element",
-        tagName: "xspec-decision",
+        tagName: "mdo-decision",
         properties: {
-          className: ["xspec-decision", "xspec-decision-materialized"],
+          className: ["mdo-decision", "mdo-decision-materialized"],
           dataDecisionId: node.id,
           dataMaterialized: "true",
           dataSelected: effectiveId ?? "",
@@ -503,7 +503,7 @@ export function createXspecToHastHandlers(context) {
             tagName: "button",
             properties: {
               type: "button",
-              className: ["xspec-materialized-value"],
+              className: ["mdo-materialized-value"],
               dataDecisionId: node.id,
               dataUnmaterialize: node.id,
               title: "Materialized to Markdown (click to re-open)",
@@ -517,21 +517,21 @@ export function createXspecToHastHandlers(context) {
     }
 
     /** @type {string[]} */
-    const pillClasses = ["xspec-decision-pill"];
+    const pillClasses = ["mdo-decision-pill"];
     if (hasConflict) {
-      pillClasses.push("xspec-pill-conflict");
+      pillClasses.push("mdo-pill-conflict");
     } else if (isLocked) {
-      pillClasses.push("xspec-pill-locked");
+      pillClasses.push("mdo-pill-locked");
     } else if (effectiveId) {
-      pillClasses.push("xspec-pill-open");
+      pillClasses.push("mdo-pill-open");
     } else {
-      pillClasses.push("xspec-pill-undecided");
+      pillClasses.push("mdo-pill-undecided");
     }
     if (hasImplied) {
-      pillClasses.push("xspec-pill-implied");
+      pillClasses.push("mdo-pill-implied");
     }
 
-    const displayName = decisionSpec.label || node.id;
+    const displayName = decisionDef.label || node.id;
     const displayValue = selectedOption
       ? `${selectedOption.label}${hasImplied ? " (implied)" : ""}`
       : "Choose...";
@@ -545,13 +545,13 @@ export function createXspecToHastHandlers(context) {
       {
         type: "element",
         tagName: "span",
-        properties: { className: ["xspec-pill-title"] },
+        properties: { className: ["mdo-pill-title"] },
         children: [{ type: "text", value: `${displayName}: ` }],
       },
       {
         type: "element",
         tagName: "span",
-        properties: { className: ["xspec-pill-value"] },
+        properties: { className: ["mdo-pill-value"] },
         children: [{ type: "text", value: displayValue }],
       }
     );
@@ -559,11 +559,11 @@ export function createXspecToHastHandlers(context) {
     /** @type {HastElement} */
     const el = {
       type: "element",
-      tagName: "xspec-decision",
+      tagName: "mdo-decision",
       properties: {
-        className: ["xspec-decision"],
+        className: ["mdo-decision"],
         dataDecisionId: node.id,
-        dataStatus: decisionSpec.status,
+        dataStatus: decisionDef.status,
         dataSelected: effectiveId ?? "",
       },
       children: [
@@ -575,7 +575,7 @@ export function createXspecToHastHandlers(context) {
             className: pillClasses,
             dataDecisionId: node.id,
             dataDecisionTrigger: node.id,
-            dataStatus: decisionSpec.status,
+            dataStatus: decisionDef.status,
             dataSelected: effectiveId ?? "",
             ariaHasPopup: "listbox",
             ariaExpanded: "false",
@@ -589,15 +589,15 @@ export function createXspecToHastHandlers(context) {
   }
 
   /**
-   * Maps a `ChoiceNode` into `<xspec-choice>` containing either its resolved value or pending placeholder.
+   * Maps a `ChoiceNode` into `<mdo-choice>` containing either its resolved value or pending placeholder.
    * @param {MdastToHastState} state
    * @param {unknown} rawNode
    * @returns {HastElement}
    */
   function handleChoice(state, rawNode) {
     const node = /** @type {ChoiceNode} */ (rawNode);
-    const decisionSpec = metadata.decisions[node.id];
-    if (!decisionSpec) {
+    const decisionDef = metadata.decisions[node.id];
+    if (!decisionDef) {
       throw new Error(`CRITICAL: Unknown decision '${node.id}' during Choice HAST rendering.`);
     }
 
@@ -609,9 +609,9 @@ export function createXspecToHastHandlers(context) {
       /** @type {HastElement} */
       const el = {
         type: "element",
-        tagName: "xspec-choice",
+        tagName: "mdo-choice",
         properties: {
-          className: ["xspec-choice", "xspec-choice-materialized"],
+          className: ["mdo-choice", "mdo-choice-materialized"],
           dataChoiceId: node.id,
           dataField: node.field,
           dataMaterialized: "true",
@@ -624,19 +624,19 @@ export function createXspecToHastHandlers(context) {
 
     /** @type {string[]} */
     const badgeClasses = [
-      "xspec-choice-chip",
-      isResolved ? "xspec-choice-resolved" : "xspec-choice-pending",
+      "mdo-choice-chip",
+      isResolved ? "mdo-choice-resolved" : "mdo-choice-pending",
     ];
     if (highlightReactive) {
-      badgeClasses.push("xspec-reactive-highlight");
+      badgeClasses.push("mdo-reactive-highlight");
     }
 
     /** @type {HastElement} */
     const el = {
       type: "element",
-      tagName: "xspec-choice",
+      tagName: "mdo-choice",
       properties: {
-        className: ["xspec-choice"],
+        className: ["mdo-choice"],
         dataChoiceId: node.id,
         dataField: node.field,
         dataResolved: isResolved ? "true" : "false",
@@ -650,7 +650,7 @@ export function createXspecToHastHandlers(context) {
             className: badgeClasses,
             dataDecisionId: node.id,
             dataChoiceField: node.field,
-            title: `Bound to ${decisionSpec.label || node.id} (${node.field})`,
+            title: `Bound to ${decisionDef.label || node.id} (${node.field})`,
           },
           children: [{ type: "text", value: resolvedText ?? `[${node.id}.${node.field}]` }],
         },
@@ -661,7 +661,7 @@ export function createXspecToHastHandlers(context) {
   }
 
   /**
-   * Maps a `WhenNode` into `<xspec-when>` using SAT 3-valued evaluation (`true` / `false` / `unknown`).
+   * Maps a `WhenNode` into `<mdo-when>` using SAT 3-valued evaluation (`true` / `false` / `unknown`).
    * Contingent (`unknown`) blocks emit markers that `groupContingentWhenBlocks` groups via SAT.
    * @param {MdastToHastState} state
    * @param {unknown} rawNode
@@ -686,9 +686,9 @@ export function createXspecToHastHandlers(context) {
         /** @type {HastElement} */
         const el = {
           type: "element",
-          tagName: "xspec-when",
+          tagName: "mdo-when",
           properties: {
-            className: ["xspec-when", "xspec-when-inline", "xspec-when-contingent-inline"],
+            className: ["mdo-when", "mdo-when-inline", "mdo-when-contingent-inline"],
             dataExpression: node.expression,
             dataResidualExpression: residualExpr,
             dataStatus: "unknown",
@@ -700,7 +700,7 @@ export function createXspecToHastHandlers(context) {
               tagName: "button",
               properties: {
                 type: "button",
-                className: ["xspec-when-inline-badge"],
+                className: ["mdo-when-inline-badge"],
                 dataWhenPeekToggle: inlineId,
                 ariaExpanded: "false",
                 title: "Conditional inline text (undecided) — click to peek",
@@ -709,7 +709,7 @@ export function createXspecToHastHandlers(context) {
                 {
                   type: "element",
                   tagName: "span",
-                  properties: { className: ["xspec-when-inline-prefix"] },
+                  properties: { className: ["mdo-when-inline-prefix"] },
                   children: [{ type: "text", value: "? if " }],
                 },
                 renderFormulaHast(residualExpr, metadata.decisions),
@@ -719,7 +719,7 @@ export function createXspecToHastHandlers(context) {
               type: "element",
               tagName: "span",
               properties: {
-                className: ["xspec-when-inline-preview", "hidden"],
+                className: ["mdo-when-inline-preview", "hidden"],
                 dataWhenPeekPanel: inlineId,
               },
               children,
@@ -734,9 +734,9 @@ export function createXspecToHastHandlers(context) {
       /** @type {HastElement} */
       const el = {
         type: "element",
-        tagName: "xspec-when",
+        tagName: "mdo-when",
         properties: {
-          className: ["xspec-when", "xspec-when-block", "xspec-when-contingent"],
+          className: ["mdo-when", "mdo-when-block", "mdo-when-contingent"],
           dataWhenId: blockId,
           dataExpression: node.expression,
           dataResidualExpression: residualExpr,
@@ -753,19 +753,19 @@ export function createXspecToHastHandlers(context) {
     const isActive = ev.status === "true";
     /** @type {string[]} */
     const classes = [
-      "xspec-when",
-      isBlock ? "xspec-when-block" : "xspec-when-inline",
-      isActive ? "xspec-when-active" : "xspec-when-inactive",
+      "mdo-when",
+      isBlock ? "mdo-when-block" : "mdo-when-inline",
+      isActive ? "mdo-when-active" : "mdo-when-inactive",
     ];
     if (highlightReactive && isActive) {
-      classes.push("xspec-when-reactive");
+      classes.push("mdo-when-reactive");
     }
 
     const children = /** @type {HastElementContent[]} */ (state.all(node));
     /** @type {HastElement} */
     const el = {
       type: "element",
-      tagName: "xspec-when",
+      tagName: "mdo-when",
       properties: {
         className: classes,
         dataExpression: node.expression,
@@ -781,7 +781,7 @@ export function createXspecToHastHandlers(context) {
   }
 
   /**
-   * Maps a `ConstraintNode` into a hidden `<xspec-constraint>` metadata element in HAST.
+   * Maps a `ConstraintNode` into a hidden `<mdo-constraint>` metadata element in HAST.
    * @param {MdastToHastState} state
    * @param {unknown} rawNode
    * @returns {HastElement}
@@ -791,9 +791,9 @@ export function createXspecToHastHandlers(context) {
     /** @type {HastElement} */
     const el = {
       type: "element",
-      tagName: "xspec-constraint",
+      tagName: "mdo-constraint",
       properties: {
-        className: ["xspec-constraint"],
+        className: ["mdo-constraint"],
         dataExpression: node.expression,
         dataSource: node.source,
         hidden: true,
@@ -813,7 +813,7 @@ export function createXspecToHastHandlers(context) {
 }
 
 /**
- * Recursively decorates standard HTML elements inside a HAST container with semantic `xspec-*` classes.
+ * Recursively decorates standard HTML elements inside a HAST container with semantic `mdo-*` classes.
  * @param {HastElement | HastRoot} container
  * @param {string | null} parentTag
  * @returns {void}
@@ -835,25 +835,25 @@ function themeHastContainer(container, parentTag) {
       case "h4":
       case "h5":
       case "h6":
-        addElementClasses(child, ["xspec-heading", `xspec-${child.tagName}`]);
+        addElementClasses(child, ["mdo-heading", `mdo-${child.tagName}`]);
         break;
       case "p":
-        addElementClasses(child, ["xspec-prose-p"]);
+        addElementClasses(child, ["mdo-prose-p"]);
         break;
       case "pre":
-        addElementClasses(child, ["xspec-code-block"]);
+        addElementClasses(child, ["mdo-code-block"]);
         break;
       case "code":
-        addElementClasses(child, [parentTag === "pre" ? "xspec-code-pre" : "xspec-inline-code"]);
+        addElementClasses(child, [parentTag === "pre" ? "mdo-code-pre" : "mdo-inline-code"]);
         break;
       case "blockquote":
-        addElementClasses(child, ["xspec-blockquote"]);
+        addElementClasses(child, ["mdo-blockquote"]);
         break;
       case "table":
-        addElementClasses(child, ["xspec-table"]);
+        addElementClasses(child, ["mdo-table"]);
         break;
       case "a": {
-        addElementClasses(child, ["xspec-link"]);
+        addElementClasses(child, ["mdo-link"]);
         const href = child.properties?.href;
         if (typeof href === "string" && /^https?:\/\//i.test(href)) {
           child.properties.target = "_blank";
@@ -863,7 +863,7 @@ function themeHastContainer(container, parentTag) {
       }
       case "ul":
       case "ol":
-        addElementClasses(child, ["xspec-list"]);
+        addElementClasses(child, ["mdo-list"]);
         break;
       default:
         break;
@@ -874,13 +874,13 @@ function themeHastContainer(container, parentTag) {
 }
 
 /**
- * Applies semantic `xspec-*` typography and link attributes across a HAST root tree using pure AST transforms.
+ * Applies semantic `mdo-*` typography and link attributes across a HAST root tree using pure AST transforms.
  * @param {HastRoot} hastTree
  * @returns {HastRoot}
  */
-export function applyXspecHastTheme(hastTree) {
+export function applyMdoHastTheme(hastTree) {
   if (!hastTree || hastTree.type !== "root" || !Array.isArray(hastTree.children)) {
-    throw new TypeError("CRITICAL: applyXspecHastTheme requires a valid HAST Root tree.");
+    throw new TypeError("CRITICAL: applyMdoHastTheme requires a valid HAST Root tree.");
   }
   themeHastContainer(hastTree, null);
   return hastTree;
@@ -895,7 +895,7 @@ function validateHastRenderOptions(options) {
   if (typeof options !== "object" || options === null || Array.isArray(options)) {
     throw new TypeError("CRITICAL: Render options must be a plain object.");
   }
-  assertMetadata(options.metadata, "mdastToXspecHast");
+  assertMetadata(options.metadata, "mdastToMdoHast");
 
   if (options.resolved !== undefined && !isResolvedDecisionState(options.resolved)) {
     throw new TypeError("CRITICAL: options.resolved must be a valid ResolvedDecisionState object.");
@@ -916,7 +916,7 @@ function validateHastRenderOptions(options) {
 }
 
 /**
- * Checks whether a HAST node is a contingent block `<xspec-when>` element ready for Option 2 SAT grouping.
+ * Checks whether a HAST node is a contingent block `<mdo-when>` element ready for Option 2 SAT grouping.
  * @param {unknown} node
  * @returns {node is HastElement}
  */
@@ -924,7 +924,7 @@ function isContingentBlockWhenElement(node) {
   return (
     isPlainObject(node) &&
     node.type === "element" &&
-    node.tagName === "xspec-when" &&
+    node.tagName === "mdo-when" &&
     isPlainObject(node.properties) &&
     node.properties.dataStatus === "unknown" &&
     node.properties.dataLayout === "block" &&
@@ -933,7 +933,7 @@ function isContingentBlockWhenElement(node) {
 }
 
 /**
- * Checks whether a HAST node is pure whitespace text between adjacent block `<xspec-when>` elements.
+ * Checks whether a HAST node is pure whitespace text between adjacent block `<mdo-when>` elements.
  * @param {unknown} node
  * @returns {boolean}
  */
@@ -942,11 +942,11 @@ function isWhitespaceHastText(node) {
 }
 
 /**
- * Formats a compact chip label for a branch inside a mutually exclusive `<xspec-when-group>`.
+ * Formats a compact chip label for a branch inside a mutually exclusive `<mdo-when-group>`.
  * @param {string} expr
  * @param {string} readable
  * @param {string | null} sharedDecisionId
- * @param {ValidatedXspecMetadata} metadata
+ * @param {ValidatedMdoMetadata} metadata
  * @returns {string}
  */
 function formatCompactBranchLabel(expr, readable, sharedDecisionId, metadata) {
@@ -954,9 +954,9 @@ function formatCompactBranchLabel(expr, readable, sharedDecisionId, metadata) {
     try {
       const ast = parseConstraintExpr(expr, metadata.decisions);
       if (ast.type === "atom" && ast.decisionId === sharedDecisionId) {
-        const optSpec = metadata.decisions[sharedDecisionId]?.options?.[String(ast.optionId)];
-        if (optSpec && typeof optSpec.label === "string" && optSpec.label.trim()) {
-          return optSpec.label.trim();
+        const optDef = metadata.decisions[sharedDecisionId]?.options?.[String(ast.optionId)];
+        if (optDef && typeof optDef.label === "string" && optDef.label.trim()) {
+          return optDef.label.trim();
         }
       }
     } catch {
@@ -967,10 +967,10 @@ function formatCompactBranchLabel(expr, readable, sharedDecisionId, metadata) {
 }
 
 /**
- * Builds an `<xspec-when-group>` HAST element (either a multi-branch switcher or a single collapsed stub).
+ * Builds an `<mdo-when-group>` HAST element (either a multi-branch switcher or a single collapsed stub).
  * @param {HastElement[]} group
  * @param {string} groupId
- * @param {ValidatedXspecMetadata} metadata
+ * @param {ValidatedMdoMetadata} metadata
  * @param {Record<string, string | null>} selections
  * @returns {HastElement}
  */
@@ -986,9 +986,9 @@ function buildWhenGroupElement(group, groupId, metadata, selections) {
     const branchId = `${groupId}:0`;
     return {
       type: "element",
-      tagName: "xspec-when-group",
+      tagName: "mdo-when-group",
       properties: {
-        className: ["xspec-when-group", "xspec-when-group-single"],
+        className: ["mdo-when-group", "mdo-when-group-single"],
         dataGroupId: groupId,
         dataCardinality: groupInfo.cardinality,
         dataBranchCount: "1",
@@ -997,14 +997,14 @@ function buildWhenGroupElement(group, groupId, metadata, selections) {
         {
           type: "element",
           tagName: "div",
-          properties: { className: ["xspec-when-group-bar"] },
+          properties: { className: ["mdo-when-group-bar"] },
           children: [
             {
               type: "element",
               tagName: "button",
               properties: {
                 type: "button",
-                className: ["xspec-when-single-toggle"],
+                className: ["mdo-when-single-toggle"],
                 dataWhenGroup: groupId,
                 dataWhenBranch: branchId,
                 ariaExpanded: "false",
@@ -1013,13 +1013,13 @@ function buildWhenGroupElement(group, groupId, metadata, selections) {
                 {
                   type: "element",
                   tagName: "span",
-                  properties: { className: ["xspec-when-branch-chevron"], ariaHidden: "true" },
+                  properties: { className: ["mdo-when-branch-chevron"], ariaHidden: "true" },
                   children: [{ type: "text", value: "▸" }],
                 },
                 {
                   type: "element",
                   tagName: "span",
-                  properties: { className: ["xspec-when-single-label"] },
+                  properties: { className: ["mdo-when-single-label"] },
                   children: [{ type: "text", value: "Conditional section (undecided) — When " }],
                 },
                 renderFormulaHast(expr, metadata.decisions),
@@ -1031,7 +1031,7 @@ function buildWhenGroupElement(group, groupId, metadata, selections) {
           type: "element",
           tagName: "div",
           properties: {
-            className: ["xspec-when-branch-panel", "hidden"],
+            className: ["mdo-when-branch-panel", "hidden"],
             dataWhenGroupPanel: groupId,
             dataWhenBranchPanel: branchId,
           },
@@ -1084,7 +1084,7 @@ function buildWhenGroupElement(group, groupId, metadata, selections) {
         tagName: "button",
         properties: {
           type: "button",
-          className: ["xspec-when-branch-btn"],
+          className: ["mdo-when-branch-btn"],
           title: readable,
           dataDecisionId: groupInfo.sharedDecisionId || undefined,
           dataWhenGroup: groupId,
@@ -1099,7 +1099,7 @@ function buildWhenGroupElement(group, groupId, metadata, selections) {
         tagName: "button",
         properties: {
           type: "button",
-          className: ["xspec-when-branch-btn", "xspec-when-branch-formula"],
+          className: ["mdo-when-branch-btn", "mdo-when-branch-formula"],
           dataWhenGroup: groupId,
           dataWhenBranch: branchId,
           ariaExpanded: "false",
@@ -1108,7 +1108,7 @@ function buildWhenGroupElement(group, groupId, metadata, selections) {
           {
             type: "element",
             tagName: "span",
-            properties: { className: ["xspec-when-branch-chevron"], ariaHidden: "true" },
+            properties: { className: ["mdo-when-branch-chevron"], ariaHidden: "true" },
             children: [{ type: "text", value: "▸" }],
           },
           renderFormulaHast(expr, metadata.decisions),
@@ -1120,7 +1120,7 @@ function buildWhenGroupElement(group, groupId, metadata, selections) {
       type: "element",
       tagName: "div",
       properties: {
-        className: ["xspec-when-branch-panel", "hidden"],
+        className: ["mdo-when-branch-panel", "hidden"],
         dataWhenGroupPanel: groupId,
         dataWhenBranchPanel: branchId,
       },
@@ -1128,12 +1128,12 @@ function buildWhenGroupElement(group, groupId, metadata, selections) {
         {
           type: "element",
           tagName: "div",
-          properties: { className: ["xspec-when-branch-caption"] },
+          properties: { className: ["mdo-when-branch-caption"] },
           children: [
             {
               type: "element",
               tagName: "span",
-              properties: { className: ["xspec-when-caption-prefix"] },
+              properties: { className: ["mdo-when-caption-prefix"] },
               children: [{ type: "text", value: "Previewing undecided branch — When " }],
             },
             renderFormulaHast(expr, metadata.decisions),
@@ -1146,11 +1146,11 @@ function buildWhenGroupElement(group, groupId, metadata, selections) {
 
   return {
     type: "element",
-    tagName: "xspec-when-group",
+    tagName: "mdo-when-group",
     properties: {
       className: allSimpleSharedAtoms
-        ? ["xspec-when-group", "xspec-when-group-multi"]
-        : ["xspec-when-group", "xspec-when-group-multi", "xspec-when-group-compound"],
+        ? ["mdo-when-group", "mdo-when-group-multi"]
+        : ["mdo-when-group", "mdo-when-group-multi", "mdo-when-group-compound"],
       dataGroupId: groupId,
       dataCardinality: groupInfo.cardinality,
       dataBranchCount: String(group.length),
@@ -1159,18 +1159,18 @@ function buildWhenGroupElement(group, groupId, metadata, selections) {
       {
         type: "element",
         tagName: "div",
-        properties: { className: ["xspec-when-group-bar"] },
+        properties: { className: ["mdo-when-group-bar"] },
         children: [
           {
             type: "element",
             tagName: "span",
-            properties: { className: ["xspec-when-group-title"] },
+            properties: { className: ["mdo-when-group-title"] },
             children: [{ type: "text", value: titleText }],
           },
           {
             type: "element",
             tagName: "div",
-            properties: { className: ["xspec-when-group-tabs"], role: "tablist" },
+            properties: { className: ["mdo-when-group-tabs"], role: "tablist" },
             children: tabButtons,
           },
         ],
@@ -1181,10 +1181,10 @@ function buildWhenGroupElement(group, groupId, metadata, selections) {
 }
 
 /**
- * Groups consecutive contingent block `<xspec-when>` elements in a HAST tree using DPLL SAT
+ * Groups consecutive contingent block `<mdo-when>` elements in a HAST tree using DPLL SAT
  * mutual-exclusion and exhaustiveness checks.
  * @param {HastRoot} hastTree
- * @param {ValidatedXspecMetadata} metadata
+ * @param {ValidatedMdoMetadata} metadata
  * @param {Record<string, string | null>} selections
  * @returns {HastRoot}
  */
@@ -1277,18 +1277,18 @@ function groupContingentWhenBlocks(hastTree, metadata, selections) {
 }
 
 /**
- * Converts an xspec `mdast` root tree to an xspec `hast` root tree using `remark-rehype`.
+ * Converts an MDO `mdast` root tree to an MDO `hast` root tree using `remark-rehype`.
  * @param {MdastRoot} mdastTree
  * @param {HastRenderOptions} options
  * @returns {HastRoot}
  */
-export function mdastToXspecHast(mdastTree, options) {
+export function mdastToMdoHast(mdastTree, options) {
   if (!mdastTree || mdastTree.type !== "root" || !Array.isArray(mdastTree.children)) {
-    throw new TypeError("CRITICAL: mdastToXspecHast requires a valid mdast Root tree.");
+    throw new TypeError("CRITICAL: mdastToMdoHast requires a valid mdast Root tree.");
   }
   const validated = validateHastRenderOptions(options);
-  const validatedMeta = assertMetadata(validated.metadata, "mdastToXspecHast");
-  const handlers = createXspecToHastHandlers(validated);
+  const validatedMeta = assertMetadata(validated.metadata, "mdastToMdoHast");
+  const handlers = createMdoToHastHandlers(validated);
 
   const bridge = unified().use(remarkRehype, { handlers });
   const hastTree = /** @type {HastRoot} */ (bridge.runSync(mdastTree));
@@ -1297,21 +1297,21 @@ export function mdastToXspecHast(mdastTree, options) {
     groupContingentWhenBlocks(hastTree, validatedMeta, selections);
   }
   if (validated.applyTheme !== false) {
-    applyXspecHastTheme(hastTree);
+    applyMdoHastTheme(hastTree);
   }
   return hastTree;
 }
 
 /**
- * Renders an xspec `mdast` root tree to an HTML string via `remark-rehype` + `rehype-stringify`.
+ * Renders an MDO `mdast` root tree to an HTML string via `remark-rehype` + `rehype-stringify`.
  * @param {MdastRoot} mdastTree
  * @param {HastRenderOptions} options
  * @returns {string}
  */
 export function renderMdastToHtml(mdastTree, options) {
-  const hastTree = mdastToXspecHast(mdastTree, options);
+  const hastTree = mdastToMdoHast(mdastTree, options);
   const serializer = unified().use(rehypeStringify);
   return String(serializer.stringify(hastTree));
 }
 
-export default mdastToXspecHast;
+export default mdastToMdoHast;

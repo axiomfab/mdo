@@ -5,7 +5,7 @@
  */
 
 import { fileURLToPath } from "node:url";
-import { isDirectExecution, runCli } from "../../../../scripts/xspec-cli.mjs";
+import { isDirectExecution, runCli } from "../../../../scripts/mdo-cli.mjs";
 
 export { isDirectExecution, runCli };
 

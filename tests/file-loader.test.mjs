@@ -7,12 +7,12 @@ import {
   PRIMARY_EXTENSION,
   ALIAS_EXTENSION,
   SUPPORTED_EXTENSIONS,
-  getSpecExtension,
-  isSupportedSpecPath,
-  assertSupportedSpecPath,
-  loadSpecFile,
-  discoverSpecFiles,
-  resolveWorkspaceSpec,
+  getMdoExtension,
+  isSupportedMdoPath,
+  assertSupportedMdoPath,
+  loadMdoFile,
+  discoverMdoFiles,
+  resolveWorkspaceMdo,
 } from "../src/file-loader.mjs";
 
 test("extension constants expose .mdo primary and .opt.md alias", () => {
@@ -21,116 +21,116 @@ test("extension constants expose .mdo primary and .opt.md alias", () => {
   assert.deepEqual(SUPPORTED_EXTENSIONS, [".mdo", ".opt.md"]);
 });
 
-test("getSpecExtension and isSupportedSpecPath — happy path & failure paths", () => {
+test("getMdoExtension and isSupportedMdoPath — happy path & failure paths", () => {
   // Happy path: .mdo and .opt.md (case-insensitive, with directory prefixes)
-  assert.equal(getSpecExtension("arch.mdo"), ".mdo");
-  assert.equal(getSpecExtension("dir/ARCH.MDO"), ".mdo");
-  assert.equal(getSpecExtension("guide.opt.md"), ".opt.md");
-  assert.equal(getSpecExtension("dir\\GUIDE.OPT.MD"), ".opt.md");
-  assert.equal(isSupportedSpecPath("arch.mdo"), true);
-  assert.equal(isSupportedSpecPath("guide.opt.md"), true);
+  assert.equal(getMdoExtension("arch.mdo"), ".mdo");
+  assert.equal(getMdoExtension("dir/ARCH.MDO"), ".mdo");
+  assert.equal(getMdoExtension("guide.opt.md"), ".opt.md");
+  assert.equal(getMdoExtension("dir\\GUIDE.OPT.MD"), ".opt.md");
+  assert.equal(isSupportedMdoPath("arch.mdo"), true);
+  assert.equal(isSupportedMdoPath("guide.opt.md"), true);
 
-  // Failure path 1: rejects plain .md, legacy .xspec.mdx, and stemless extension filenames
-  assert.equal(getSpecExtension("README.md"), null);
-  assert.equal(getSpecExtension("legacy.xspec.mdx"), null);
-  assert.equal(getSpecExtension(".mdo"), null);
-  assert.equal(getSpecExtension(".opt.md"), null);
-  assert.equal(isSupportedSpecPath("README.md"), false);
-  assert.equal(isSupportedSpecPath("legacy.xspec.mdx"), false);
+  // Failure path 1: rejects plain .md, legacy .doc.mdx, and stemless extension filenames
+  assert.equal(getMdoExtension("README.md"), null);
+  assert.equal(getMdoExtension("legacy.doc.mdx"), null);
+  assert.equal(getMdoExtension(".mdo"), null);
+  assert.equal(getMdoExtension(".opt.md"), null);
+  assert.equal(isSupportedMdoPath("README.md"), false);
+  assert.equal(isSupportedMdoPath("legacy.doc.mdx"), false);
 
   // Failure path 2: throws TypeError on empty or non-string paths
-  assert.throws(() => getSpecExtension(""), {
+  assert.throws(() => getMdoExtension(""), {
     name: "TypeError",
     message: /filePath must be a non-empty string/,
   });
   // @ts-expect-error testing runtime check
-  assert.throws(() => isSupportedSpecPath(null), {
+  assert.throws(() => isSupportedMdoPath(null), {
     name: "TypeError",
     message: /filePath must be a non-empty string/,
   });
 });
 
-test("assertSupportedSpecPath — happy path & failure paths", () => {
-  assert.equal(assertSupportedSpecPath("spec.mdo"), ".mdo");
-  assert.equal(assertSupportedSpecPath("spec.opt.md"), ".opt.md");
+test("assertSupportedMdoPath — happy path & failure paths", () => {
+  assert.equal(assertSupportedMdoPath("doc.mdo"), ".mdo");
+  assert.equal(assertSupportedMdoPath("doc.opt.md"), ".opt.md");
 
-  assert.throws(() => assertSupportedSpecPath("README.md"), {
-    message: /Unsupported specification file extension.*expected \.mdo or \.opt\.md/,
+  assert.throws(() => assertSupportedMdoPath("README.md"), {
+    message: /Unsupported document file extension.*expected \.mdo or \.opt\.md/,
   });
-  assert.throws(() => assertSupportedSpecPath("legacy.xspec.mdx"), {
-    message: /Unsupported specification file extension/,
+  assert.throws(() => assertSupportedMdoPath("legacy.doc.mdx"), {
+    message: /Unsupported document file extension/,
   });
-  assert.throws(() => assertSupportedSpecPath("   "), {
+  assert.throws(() => assertSupportedMdoPath("   "), {
     name: "TypeError",
     message: /filePath must be a non-empty string/,
   });
 });
 
-test("loadSpecFile — happy path loads .mdo and .opt.md examples, failure paths reject unsupported/missing/dir", () => {
-  const mdoLoaded = loadSpecFile("examples/telemetry-engine.mdo");
+test("loadMdoFile — happy path loads .mdo and .opt.md examples, failure paths reject unsupported/missing/dir", () => {
+  const mdoLoaded = loadMdoFile("examples/telemetry-engine.mdo");
   assert.equal(mdoLoaded.extension, ".mdo");
   assert.match(mdoLoaded.rawSource, /Edge Telemetry & Anomaly Engine/);
 
-  const optLoaded = loadSpecFile("examples/starter-template.opt.md");
+  const optLoaded = loadMdoFile("examples/starter-template.opt.md");
   assert.equal(optLoaded.extension, ".opt.md");
   assert.match(optLoaded.rawSource, /API Gateway Rollout Template/);
 
-  // Failure path 1: unsupported extension (plain .md or legacy .xspec.mdx)
-  assert.throws(() => loadSpecFile("README.md"), {
-    message: /Unsupported specification file extension/,
+  // Failure path 1: unsupported extension (plain .md or unsupported .doc.mdx)
+  assert.throws(() => loadMdoFile("README.md"), {
+    message: /Unsupported document file extension/,
   });
-  assert.throws(() => loadSpecFile("examples/telemetry-engine.xspec.mdx"), {
-    message: /Unsupported specification file extension/,
+  assert.throws(() => loadMdoFile("examples/telemetry-engine.doc.mdx"), {
+    message: /Unsupported document file extension/,
   });
 
   // Failure path 2: nonexistent .mdo file or directory named *.mdo
-  assert.throws(() => loadSpecFile("examples/missing-spec.mdo"), {
-    message: /Input specification file does not exist/,
+  assert.throws(() => loadMdoFile("examples/missing-doc.mdo"), {
+    message: /Input document file does not exist/,
   });
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "xspec-loader-dir-"));
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "mdo-loader-dir-"));
   try {
     const dirNamedMdo = path.join(tmpDir, "folder.mdo");
     fs.mkdirSync(dirNamedMdo);
-    assert.throws(() => loadSpecFile(dirNamedMdo), {
-      message: /Expected a specification file but found non-file path/,
+    assert.throws(() => loadMdoFile(dirNamedMdo), {
+      message: /Expected a document file but found non-file path/,
     });
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
 
-test("discoverSpecFiles and resolveWorkspaceSpec — happy path & failure paths", () => {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "xspec-discover-"));
-  const outsideDir = fs.mkdtempSync(path.join(os.tmpdir(), "xspec-outside-"));
+test("discoverMdoFiles and resolveWorkspaceMdo — happy path & failure paths", () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "mdo-discover-"));
+  const outsideDir = fs.mkdtempSync(path.join(os.tmpdir(), "mdo-outside-"));
   try {
-    const nestedDir = path.join(tmpDir, "specs");
+    const nestedDir = path.join(tmpDir, "docs");
     fs.mkdirSync(nestedDir, { recursive: true });
     fs.writeFileSync(path.join(tmpDir, "primary.mdo"), "---\ntitle: A\n---\n", "utf8");
     fs.writeFileSync(path.join(nestedDir, "alias.opt.md"), "---\ntitle: B\n---\n", "utf8");
     fs.writeFileSync(path.join(tmpDir, "README.md"), "# Ignore plain md\n", "utf8");
-    fs.writeFileSync(path.join(tmpDir, "legacy.xspec.mdx"), "---\ntitle: Old\n---\n", "utf8");
+    fs.writeFileSync(path.join(tmpDir, "legacy.doc.mdx"), "---\ntitle: Old\n---\n", "utf8");
     fs.writeFileSync(path.join(outsideDir, "secret.mdo"), "---\ntitle: Outside\n---\n", "utf8");
 
-    const discovered = discoverSpecFiles(tmpDir);
+    const discovered = discoverMdoFiles(tmpDir);
     assert.equal(discovered.length, 2);
     assert.deepEqual(
       discovered.map((d) => d.relPath).sort(),
-      ["primary.mdo", "specs/alias.opt.md"]
+      ["docs/alias.opt.md", "primary.mdo"]
     );
     assert.equal(discovered.find((d) => d.relPath === "primary.mdo")?.extension, ".mdo");
-    assert.equal(discovered.find((d) => d.relPath === "specs/alias.opt.md")?.extension, ".opt.md");
+    assert.equal(discovered.find((d) => d.relPath === "docs/alias.opt.md")?.extension, ".opt.md");
 
     // Resolves requested .opt.md and falls back safely for unsupported or traversal paths
-    const resolvedAlias = resolveWorkspaceSpec(tmpDir, "specs/alias.opt.md");
+    const resolvedAlias = resolveWorkspaceMdo(tmpDir, "docs/alias.opt.md");
     assert.ok(resolvedAlias);
-    assert.equal(resolvedAlias.relPath, "specs/alias.opt.md");
+    assert.equal(resolvedAlias.relPath, "docs/alias.opt.md");
     assert.equal(resolvedAlias.extension, ".opt.md");
 
-    const rejectedPlainMd = resolveWorkspaceSpec(tmpDir, "README.md");
+    const rejectedPlainMd = resolveWorkspaceMdo(tmpDir, "README.md");
     assert.ok(rejectedPlainMd);
     assert.notEqual(rejectedPlainMd.relPath, "README.md");
 
-    const traversal = resolveWorkspaceSpec(
+    const traversal = resolveWorkspaceMdo(
       tmpDir,
       path.relative(tmpDir, path.join(outsideDir, "secret.mdo"))
     );
@@ -138,22 +138,22 @@ test("discoverSpecFiles and resolveWorkspaceSpec — happy path & failure paths"
     assert.notEqual(path.dirname(traversal.path), outsideDir);
 
     // Failure path 1: invalid workspaceRoot or options
-    assert.throws(() => discoverSpecFiles(""), {
+    assert.throws(() => discoverMdoFiles(""), {
       name: "TypeError",
       message: /workspaceRoot must be a non-empty string/,
     });
     // @ts-expect-error testing runtime check
-    assert.throws(() => discoverSpecFiles(tmpDir, { maxDepth: -1 }), {
+    assert.throws(() => discoverMdoFiles(tmpDir, { maxDepth: -1 }), {
       name: "TypeError",
       message: /options\.maxDepth must be a non-negative integer/,
     });
 
     // Failure path 2: missing directory or non-string requestedRelPath
-    assert.throws(() => discoverSpecFiles(path.join(tmpDir, "does-not-exist")), {
+    assert.throws(() => discoverMdoFiles(path.join(tmpDir, "does-not-exist")), {
       message: /Workspace directory does not exist/,
     });
     // @ts-expect-error testing runtime check
-    assert.throws(() => resolveWorkspaceSpec(tmpDir, 42), {
+    assert.throws(() => resolveWorkspaceMdo(tmpDir, 42), {
       name: "TypeError",
       message: /requestedRelPath must be a string/,
     });

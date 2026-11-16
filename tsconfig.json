@@ -13,7 +13,7 @@
     "src/ast-types.d.ts",
     "src/remark-decisions.mjs",
     "src/remark-constraint-graph.mjs",
-    "src/rehype-xspec.mjs",
+    "src/rehype-mdo.mjs",
     "src/persistence.mjs",
     "src/frontmatter.mjs",
     "src/compiler.mjs",

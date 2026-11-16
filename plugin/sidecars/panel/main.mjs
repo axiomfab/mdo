@@ -1,11 +1,11 @@
 import { existsSync, readFileSync, statSync, watchFile, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { parseXspecAst } from "./src/compiler.mjs";
+import { parseMdoAst } from "./src/compiler.mjs";
 import {
-  assertSupportedSpecPath,
-  discoverSpecFiles,
-  resolveWorkspaceSpec,
+  assertSupportedMdoPath,
+  discoverMdoFiles,
+  resolveWorkspaceMdo,
 } from "./src/file-loader.mjs";
 import { renderInteractiveHtml } from "./src/html-renderer.mjs";
 
@@ -72,15 +72,15 @@ export function resolveSidecarWorkspace(data, fallbackDir = process.cwd()) {
 }
 
 /**
- * Lists all `.mdo` and `.opt.md` specification files inside `workspaceRoot`.
+ * Lists all `.mdo` and `.opt.md` documents inside `workspaceRoot`.
  * @param {string} workspaceRoot
  * @returns {{
  *   workspace: string,
  *   files: Array<{ name: string, path: string, relPath: string, extension: ".mdo" | ".opt.md", mtime: number, size: number }>
  * }}
  */
-export function listWorkspaceSpecs(workspaceRoot) {
-  const files = discoverSpecFiles(workspaceRoot);
+export function listWorkspaceDocuments(workspaceRoot) {
+  const files = discoverMdoFiles(workspaceRoot);
   return {
     workspace: path.resolve(workspaceRoot.trim()),
     files,
@@ -88,7 +88,7 @@ export function listWorkspaceSpecs(workspaceRoot) {
 }
 
 /**
- * Reads the resolved target `.mdo` or `.opt.md` specification payload and full workspace file list.
+ * Reads the resolved target `.mdo` or `.opt.md` document payload and full workspace file list.
  * @param {string} workspaceRoot
  * @param {string | undefined} requestedRelPath
  * @returns {{
@@ -101,12 +101,12 @@ export function listWorkspaceSpecs(workspaceRoot) {
  *   files: string[]
  * } | null}
  */
-export function readWorkspaceSpecPayload(workspaceRoot, requestedRelPath) {
-  const { workspace, files } = listWorkspaceSpecs(workspaceRoot);
+export function readWorkspaceDocumentPayload(workspaceRoot, requestedRelPath) {
+  const { workspace, files } = listWorkspaceDocuments(workspaceRoot);
   if (files.length === 0) {
     return null;
   }
-  const target = resolveWorkspaceSpec(workspace, requestedRelPath);
+  const target = resolveWorkspaceMdo(workspace, requestedRelPath);
   if (!target) {
     return null;
   }
@@ -124,14 +124,14 @@ export function readWorkspaceSpecPayload(workspaceRoot, requestedRelPath) {
 }
 
 /**
- * Validates path containment, `.mdo`/`.opt.md` extension, and `unified`/`remark` xspec AST schema
- * before persisting updated specification text to disk.
+ * Validates path containment, `.mdo`/`.opt.md` extension, and `unified`/`remark` MDO AST schema
+ * before persisting updated document text to disk.
  * @param {string} workspaceRoot
  * @param {string} requestedRelPath
  * @param {string} content
  * @returns {{ ok: true, file: string, path: string, mtime: number }}
  */
-export function saveWorkspaceSpecPayload(workspaceRoot, requestedRelPath, content) {
+export function saveWorkspaceDocumentPayload(workspaceRoot, requestedRelPath, content) {
   if (typeof workspaceRoot !== "string" || !workspaceRoot.trim()) {
     throw new TypeError("CRITICAL: workspaceRoot must be a non-empty string.");
   }
@@ -139,7 +139,7 @@ export function saveWorkspaceSpecPayload(workspaceRoot, requestedRelPath, conten
     throw new TypeError("CRITICAL: requestedRelPath must be a non-empty string.");
   }
   if (typeof content !== "string" || !content.trim()) {
-    throw new TypeError("CRITICAL: content must be a non-empty specification string.");
+    throw new TypeError("CRITICAL: content must be a non-empty document string.");
   }
 
   const rootResolved = path.resolve(workspaceRoot.trim());
@@ -151,15 +151,15 @@ export function saveWorkspaceSpecPayload(workspaceRoot, requestedRelPath, conten
   const rel = path.relative(rootResolved, candidate);
   if (rel === "" || rel.startsWith("..") || path.isAbsolute(rel)) {
     throw new Error(
-      `CRITICAL: Refusing to write specification outside workspace root: ${requestedRelPath}`
+      `CRITICAL: Refusing to write document outside workspace root: ${requestedRelPath}`
     );
   }
-  assertSupportedSpecPath(candidate);
+  assertSupportedMdoPath(candidate);
   if (!existsSync(candidate) || !statSync(candidate).isFile()) {
-    throw new Error(`CRITICAL: Target specification file does not exist: ${candidate}`);
+    throw new Error(`CRITICAL: Target document file does not exist: ${candidate}`);
   }
 
-  parseXspecAst(content);
+  parseMdoAst(content);
   writeFileSync(candidate, content, "utf8");
   const stat = statSync(candidate);
 
@@ -193,15 +193,15 @@ if (isSidecar) {
   const { Response, SidecarApp } = await import("sidecar_sdk");
   const app = new SidecarApp();
 
-  const renderSpecPage = (data) => {
+  const renderDocPage = (data) => {
     const ws = resolveSidecarWorkspace(data);
-    const payload = readWorkspaceSpecPayload(ws, typeof data?.file === "string" ? data.file : undefined);
+    const payload = readWorkspaceDocumentPayload(ws, typeof data?.file === "string" ? data.file : undefined);
     if (!payload) {
       return new Response(
         `<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8" /><script src="/preload.js"></script></head><body style="font-family:system-ui,sans-serif;padding:24px;background:#0d1117;color:#e6edf3;">
-          <h3 style="margin-top:0;">No .mdo or .opt.md specifications found</h3>
+          <h3 style="margin-top:0;">No .mdo or .opt.md documents found</h3>
           <p style="color:#8b949e;">Workspace: <code>${escapeHtml(ws)}</code></p>
-          <p style="color:#8b949e;">Create a <code>*.mdo</code> or <code>*.opt.md</code> specification in your workspace to explore its interactive dropdowns here.</p>
+          <p style="color:#8b949e;">Create a <code>*.mdo</code> or <code>*.opt.md</code> document in your workspace to explore its interactive dropdowns here.</p>
         </body></html>`,
         { contentType: "text/html; charset=utf-8", headers: NO_CACHE_HEADERS }
       );
@@ -220,11 +220,11 @@ if (isSidecar) {
 
   app.page("/", (data) => {
     if (data?.workspaceUri || data?.workspacePath) {
-      return renderSpecPage(data);
+      return renderDocPage(data);
     }
     return new Response(
       `<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8" /><script src="/preload.js"></script></head><body style="font-family:system-ui,sans-serif;padding:24px;background:#0d1117;color:#e6edf3;">
-        <div id="status" style="color:#8b949e;font-size:13px;">Loading workspace .mdo / .opt.md specifications…</div>
+        <div id="status" style="color:#8b949e;font-size:13px;">Loading workspace .mdo / .opt.md documents…</div>
         <script>
           (async () => {
             let loaded = false;
@@ -273,18 +273,18 @@ if (isSidecar) {
     );
   });
 
-  app.api("/api/render", (data) => renderSpecPage(data), "GET");
+  app.api("/api/render", (data) => renderDocPage(data), "GET");
 
   app.api("/api/list", (data) => {
     const ws = resolveSidecarWorkspace(data);
-    return listWorkspaceSpecs(ws);
+    return listWorkspaceDocuments(ws);
   }, "GET");
 
-  app.api("/api/spec", (data) => {
+  app.api("/api/doc", (data) => {
     const ws = resolveSidecarWorkspace(data);
-    const payload = readWorkspaceSpecPayload(ws, typeof data?.file === "string" ? data.file : undefined);
+    const payload = readWorkspaceDocumentPayload(ws, typeof data?.file === "string" ? data.file : undefined);
     if (!payload) {
-      return new Response(JSON.stringify({ error: "No .mdo or .opt.md specification found." }), {
+      return new Response(JSON.stringify({ error: "No .mdo or .opt.md document found." }), {
         contentType: "application/json",
         status: 404,
       });
@@ -294,7 +294,7 @@ if (isSidecar) {
 
   app.api("/api/poll", (data) => {
     const ws = resolveSidecarWorkspace(data);
-    const payload = readWorkspaceSpecPayload(ws, typeof data?.file === "string" ? data.file : undefined);
+    const payload = readWorkspaceDocumentPayload(ws, typeof data?.file === "string" ? data.file : undefined);
     if (!payload) {
       return { files: [] };
     }
@@ -304,7 +304,7 @@ if (isSidecar) {
   app.api("/api/save", (data) => {
     try {
       const ws = resolveSidecarWorkspace(data);
-      return saveWorkspaceSpecPayload(
+      return saveWorkspaceDocumentPayload(
         ws,
         typeof data?.file === "string" ? data.file : "",
         typeof data?.content === "string" ? data.content : ""

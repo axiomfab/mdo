@@ -11,7 +11,7 @@ import {
 import { installAll } from "../scripts/install-all.mjs";
 
 test("resolveGitHooksDir and installGitHooks — happy path handles standard repos and linked worktrees", () => {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "xspec-hooks-test-"));
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "mdo-hooks-test-"));
   try {
     // Standard .git directory
     const standardRepo = path.join(tmpDir, "standard-repo");
@@ -44,6 +44,7 @@ test("resolveGitHooksDir and installGitHooks — happy path handles standard rep
     const scriptText = fs.readFileSync(hookPath, "utf8");
     assert.equal(scriptText, buildPostCommitHookScript());
     assert.equal(scriptText.includes("\r\n"), false);
+    assert.match(scriptText, /\[mdo\] Updating/);
     assert.match(scriptText, /node scripts\/install-all\.mjs --from-hook/);
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
@@ -51,7 +52,7 @@ test("resolveGitHooksDir and installGitHooks — happy path handles standard rep
 });
 
 test("resolveGitHooksDir and installGitHooks — failure paths reject invalid paths and unknown options", () => {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "xspec-hooks-fail-"));
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "mdo-hooks-fail-"));
   try {
     // Failure path 1: invalid repoDir or missing .git
     assert.throws(() => resolveGitHooksDir(""), {
@@ -85,18 +86,23 @@ test("resolveGitHooksDir and installGitHooks — failure paths reject invalid pa
   }
 });
 
-test("installAll — happy path installs plugin, vsix, IDEs, and git hook; respects skip flags", () => {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "xspec-install-all-"));
+test("installAll — happy path installs plugin, vsix, IDEs, git hook, and cleans legacy artifacts; respects skip flags", () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "mdo-install-all-"));
   try {
     const pluginTargetDir = path.join(tmpDir, "plugin-dest");
+    const legacyPluginDir = path.join(tmpDir, "legacy-xspec-plugin");
+    fs.mkdirSync(legacyPluginDir, { recursive: true });
+    fs.writeFileSync(path.join(legacyPluginDir, "plugin.json"), '{"name":"xspec"}', "utf8");
+
     const hooksDir = path.join(tmpDir, "hooks");
-    const fakeVsix = path.join(tmpDir, "xspec-editor.vsix");
+    const fakeVsix = path.join(tmpDir, "mdo-editor.vsix");
     fs.writeFileSync(fakeVsix, "vsix-bytes", "utf8");
 
     /** @type {Array<{ cmd: string, args: string[] }>} */
     const calls = [];
     const result = installAll({
       pluginTargetDir,
+      legacyPluginDir,
       hooksDir,
       vsixBuilder: () => ({ vsixPath: fakeVsix, version: "0.1.0" }),
       ideCandidates: [{ name: "Mock IDE", bin: "mock-ide" }],
@@ -106,6 +112,7 @@ test("installAll — happy path installs plugin, vsix, IDEs, and git hook; respe
     });
 
     assert.equal(result.pluginPath, path.resolve(pluginTargetDir));
+    assert.equal(fs.existsSync(legacyPluginDir), false);
     assert.equal(fs.existsSync(path.join(pluginTargetDir, "plugin.json")), true);
     assert.equal(fs.existsSync(path.join(pluginTargetDir, "sidecars", "panel", "sidecar.json")), true);
     assert.equal(
@@ -115,18 +122,22 @@ test("installAll — happy path installs plugin, vsix, IDEs, and git hook; respe
     assert.equal(result.vsixPath, fakeVsix);
     assert.equal(result.version, "0.1.0");
     assert.deepEqual(result.installedIdes, ["Mock IDE"]);
-    assert.equal(calls.length, 1);
+    assert.equal(calls.length, 2);
     assert.equal(calls[0].cmd, "mock-ide");
     assert.deepEqual(calls[0].args, ["--install-extension", path.resolve(fakeVsix), "--force"]);
+    assert.equal(calls[1].cmd, "mock-ide");
+    assert.deepEqual(calls[1].args, ["--uninstall-extension", "axiomfab.xspec-editor"]);
     assert.equal(result.hookPath, path.join(hooksDir, "post-commit"));
     assert.equal(fs.existsSync(result.hookPath), true);
 
-    // --from-hook / --skip-ide semantics
+    // --from-hook / --skip-ide semantics + custom legacyExtensionIds
     const hookModeRes = installAll({
       pluginTargetDir,
+      legacyPluginDir: null,
       hooksDir,
       skipHooks: true,
       skipIdeInstall: true,
+      legacyExtensionIds: [],
       vsixBuilder: () => ({ vsixPath: fakeVsix, version: "0.1.0" }),
     });
     assert.deepEqual(hookModeRes.installedIdes, []);
@@ -154,9 +165,12 @@ test("installAll — failure paths reject bad options, invalid vsixBuilder retur
     message: /options\.skipHooks must be a boolean/,
   });
 
-  // Failure path 2: bad vsixBuilder return or empty pluginTargetDir
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "xspec-install-all-fail-"));
+  // Failure path 2: bad vsixBuilder return, invalid legacyExtensionIds, or empty pluginTargetDir
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "mdo-install-all-fail-"));
   try {
+    const fakeVsix = path.join(tmpDir, "mdo-editor.vsix");
+    fs.writeFileSync(fakeVsix, "vsix-bytes", "utf8");
+
     assert.throws(
       () =>
         installAll({
@@ -173,6 +187,20 @@ test("installAll — failure paths reject bad options, invalid vsixBuilder retur
       {
         name: "TypeError",
         message: /options\.targetDir must be a non-empty string/,
+      }
+    );
+    assert.throws(
+      () =>
+        installAll({
+          pluginTargetDir: path.join(tmpDir, "plugin"),
+          skipHooks: true,
+          // @ts-expect-error testing runtime check
+          legacyExtensionIds: "not-array",
+          vsixBuilder: () => ({ vsixPath: fakeVsix, version: "0.1.0" }),
+        }),
+      {
+        name: "TypeError",
+        message: /legacyExtensionIds must be an array of non-empty extension ID strings/,
       }
     );
   } finally {

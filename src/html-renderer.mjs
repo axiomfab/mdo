@@ -1,14 +1,14 @@
 /**
- * Self-contained interactive HTML explorer generator for `.mdo` and `.opt.md` specifications.
+ * Self-contained interactive HTML explorer generator for `.mdo` and `.opt.md` documents.
  * Uses the `unified` / `remark` / `rehype` AST pipeline for initial HAST rendering and embeds
- * the bundled `XspecRuntime` browser script for live SAT resolution and offset-based persistence.
+ * the bundled `MdoRuntime` browser script for live SAT resolution and offset-based persistence.
  */
 
 import fs from "node:fs";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
-import { parseXspecAst } from "./compiler.mjs";
-import { renderMdastToHtml } from "./rehype-xspec.mjs";
+import { parseMdoAst } from "./compiler.mjs";
+import { renderMdastToHtml } from "./rehype-mdo.mjs";
 import { renderViewerStylesheet, validateMarkdownPreviewConfig } from "./html-styles.mjs";
 
 let cachedBrowserRuntime = null;
@@ -39,7 +39,7 @@ function loadBrowserRuntimeBundle() {
     bundle: true,
     write: false,
     format: "iife",
-    globalName: "XspecRuntime",
+    globalName: "MdoRuntime",
     platform: "browser",
     target: ["es2020"],
     minify: true,
@@ -157,7 +157,7 @@ function validateRendererOptions(options) {
 }
 
 /**
- * Renders the client-side interactive script powered by `XspecRuntime` and offset splicing.
+ * Renders the client-side interactive script powered by `MdoRuntime` and offset splicing.
  * Top-level declarations are intentionally global so `node:vm` viewer tests inspect helpers directly.
  * @param {Record<string, unknown>} initialPayload
  * @param {string} browserRuntimeBundle
@@ -169,7 +169,7 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
 
     const INITIAL = ${safeJsonEmbed(initialPayload)};
     const {
-      parseXspecAst,
+      parseMdoAst,
       renderMdastToHtml,
       renderFormulaHtml,
       compileToMarkdown,
@@ -177,16 +177,16 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
       spliceDecisionStatus,
       spliceCommentsUpdate,
       spliceMaterializeDecisions,
-      resolveXspecSatState,
+      resolveMdoSatState,
       evaluateOptionCandidate,
       canLockDecision,
       formatConstraintExpr,
       computeConfidencePercentages
-    } = XspecRuntime;
+    } = MdoRuntime;
 
     const vscode = INITIAL.vscodeWebview && typeof acquireVsCodeApi === "function" ? acquireVsCodeApi() : null;
     let liveSource = INITIAL.rawSource;
-    let parsedAst = parseXspecAst(liveSource);
+    let parsedAst = parseMdoAst(liveSource);
     let sidecarUndoStack = [];
     let sidecarRedoStack = [];
     let pendingSidecarSaves = 0;
@@ -221,7 +221,7 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
     function showViewerFileError(message) {
       const box = document.getElementById("viewer-file-error");
       const textEl = document.getElementById("viewer-file-error-text");
-      if (textEl) textEl.textContent = String(message || "Failed to load specification file.");
+      if (textEl) textEl.textContent = String(message || "Failed to load document file.");
       if (box) box.classList.remove("hidden");
     }
 
@@ -242,11 +242,11 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
 
     function applyLoadedViewerSource(fileName, rawText) {
       if (!isSupportedViewerFileName(fileName)) {
-        showViewerFileError("Unsupported file '" + String(fileName || "") + "'. Expected a .mdo or .opt.md specification.");
+        showViewerFileError("Unsupported file '" + String(fileName || "") + "'. Expected a .mdo or .opt.md document.");
         return false;
       }
       try {
-        const nextAst = parseXspecAst(rawText);
+        const nextAst = parseMdoAst(rawText);
         INITIAL.rawSource = rawText;
         INITIAL.activeFile = fileName;
         liveSource = rawText;
@@ -256,7 +256,7 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
         state.openWhenBranches = {};
         state.openInlineWhens = new Set();
         state.showComments = Array.isArray(nextAst.metadata.comments) && nextAst.metadata.comments.length > 0;
-        document.title = nextAst.metadata.title + " — xspec";
+        document.title = nextAst.metadata.title + " — MDO";
         hideViewerFileError();
         closeDecisionMenu();
         renderAll();
@@ -273,7 +273,7 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
         return false;
       }
       if (!isSupportedViewerFileName(file.name)) {
-        showViewerFileError("Unsupported file '" + file.name + "'. Expected a .mdo or .opt.md specification.");
+        showViewerFileError("Unsupported file '" + file.name + "'. Expected a .mdo or .opt.md document.");
         return false;
       }
       try {
@@ -361,7 +361,7 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
               })
             });
           } catch (err) {
-            console.error("[xspec] sidecar save failed:", err);
+            console.error("[mdo] sidecar save failed:", err);
           } finally {
             pendingSidecarSaves = Math.max(0, pendingSidecarSaves - 1);
           }
@@ -401,7 +401,7 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
 
     function closeDecisionMenu() {
       if (state.openTriggerEl) {
-        state.openTriggerEl.classList.remove("xspec-pill-active-trigger");
+        state.openTriggerEl.classList.remove("mdo-pill-active-trigger");
       }
       state.openMenuDecisionId = null;
       state.openTriggerEl = null;
@@ -420,13 +420,13 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
       const step = 100 / 3;
       const stars = [0, 1, 2].map((idx) => {
         const fill = Math.max(0, Math.min(100, ((pct - idx * step) / step) * 100));
-        return '<span class="xspec-star-slot">' +
-          '<svg width="11" height="11" viewBox="0 0 24 24" class="xspec-star-bg" fill="currentColor" aria-hidden="true"><path d="' + STAR_SVG_PATH + '"/></svg>' +
-          '<span class="xspec-star-fill" style="width:' + fill.toFixed(1) + '%"><svg width="11" height="11" viewBox="0 0 24 24" class="xspec-star-fg" fill="currentColor" aria-hidden="true"><path d="' + STAR_SVG_PATH + '"/></svg></span>' +
+        return '<span class="mdo-star-slot">' +
+          '<svg width="11" height="11" viewBox="0 0 24 24" class="mdo-star-bg" fill="currentColor" aria-hidden="true"><path d="' + STAR_SVG_PATH + '"/></svg>' +
+          '<span class="mdo-star-fill" style="width:' + fill.toFixed(1) + '%"><svg width="11" height="11" viewBox="0 0 24 24" class="mdo-star-fg" fill="currentColor" aria-hidden="true"><path d="' + STAR_SVG_PATH + '"/></svg></span>' +
         "</span>";
       }).join("");
       const tip = "Recommendation: " + pct + "%";
-      return '<span class="xspec-confidence-stars" title="' + escapeHtml(tip) + '" aria-label="' + escapeHtml(tip) + '">' + stars + "</span>";
+      return '<span class="mdo-confidence-stars" title="' + escapeHtml(tip) + '" aria-label="' + escapeHtml(tip) + '">' + stars + "</span>";
     }
 
     function renderConstraintMessageHtml(msg) {
@@ -524,10 +524,10 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
       const meta = parsedAst.metadata;
       const d = meta.decisions[decisionId];
       if (!d) return;
-      if (state.openTriggerEl) state.openTriggerEl.classList.remove("xspec-pill-active-trigger");
+      if (state.openTriggerEl) state.openTriggerEl.classList.remove("mdo-pill-active-trigger");
       state.openMenuDecisionId = decisionId;
       state.openTriggerEl = triggerEl;
-      triggerEl.classList.add("xspec-pill-active-trigger");
+      triggerEl.classList.add("mdo-pill-active-trigger");
       hideHoverCard();
 
       const resolved = parsedAst.constraintGraph.resolved;
@@ -546,16 +546,16 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
         const isSelected = activeOptId === optId;
         const canDeselect = isSelected && !isLocked;
         const candidateCheck = evaluateOptionCandidate(meta, resolved.effectiveSelections, decisionId, optId);
-        const rowBg = isSelected && hasConflict ? "xspec-option-conflict font-semibold text-[var(--error)]" : isSelected ? "xspec-option-selected font-semibold" : "";
+        const rowBg = isSelected && hasConflict ? "mdo-option-conflict font-semibold text-[var(--error)]" : isSelected ? "mdo-option-selected font-semibold" : "";
         const sym = isSelected && hasConflict
-          ? (canDeselect ? '<span class="xspec-opt-sym-default">!</span><span class="xspec-opt-sym-hover">×</span>' : "!")
+          ? (canDeselect ? '<span class="mdo-opt-sym-default">!</span><span class="mdo-opt-sym-hover">×</span>' : "!")
           : isSelected
-            ? (isLocked ? LOCK_ICON_SVG : '<span class="xspec-opt-sym-default">✓</span><span class="xspec-opt-sym-hover">×</span>')
+            ? (isLocked ? LOCK_ICON_SVG : '<span class="mdo-opt-sym-default">✓</span><span class="mdo-opt-sym-hover">×</span>')
             : (candidateCheck.wouldConflict ? "!" : "");
         const pct = confidencePctMap ? confidencePctMap[optId] : null;
         const starsHtml = typeof pct === "number" ? renderConfidenceStarsHtml(pct) : "";
         const statusHint = canDeselect
-          ? '<span class="xspec-opt-deselect-hint text-[10px] font-normal shrink-0">Click to clear</span>'
+          ? '<span class="mdo-opt-deselect-hint text-[10px] font-normal shrink-0">Click to clear</span>'
           : (impliedTargets.has(optId) && !isSelected ? '<span class="text-[10px] text-[var(--accent)] shrink-0">Implied</span>' : "");
         const rightHint = starsHtml || statusHint
           ? '<span class="flex items-center gap-1.5 shrink-0">' + statusHint + starsHtml + "</span>"
@@ -564,7 +564,7 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
           (isSelected ? 'data-selected-opt="true" ' : "") +
           (canDeselect ? 'title="Click again to leave undecided" ' : "") +
           (isLocked ? 'data-disabled-opt="true" ' : "") +
-          'class="option-row xspec-option-row ' + (canDeselect ? "xspec-option-toggleable " : "") + 'w-full text-left px-3 py-2 flex items-center justify-between gap-2 ' + rowBg + '">' +
+          'class="option-row mdo-option-row ' + (canDeselect ? "mdo-option-toggleable " : "") + 'w-full text-left px-3 py-2 flex items-center justify-between gap-2 ' + rowBg + '">' +
           '<span class="flex items-center gap-2 min-w-0"><span class="w-4 shrink-0 inline-flex items-center justify-center">' + sym + '</span><span class="truncate">' + escapeHtml(opt.label) + '</span></span>' +
           rightHint + "</button>";
       }).join("");
@@ -576,10 +576,10 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
       const lockTitle = isLocked ? "Unlock choice" : lockCheck.canLock ? "Lock choice" : (lockCheck.reason || "Select an option first.");
       const menu = document.getElementById("decision-menu");
       menu.innerHTML =
-        '<div class="px-3 py-2 xspec-popover-header flex items-center justify-between"><span class="font-semibold truncate">' + escapeHtml(d.label) + "</span></div>" +
+        '<div class="px-3 py-2 mdo-popover-header flex items-center justify-between"><span class="font-semibold truncate">' + escapeHtml(d.label) + "</span></div>" +
         rationaleHtml +
         '<div id="decision-options-list" class="divide-y divide-[var(--border)]">' + rowsHtml + "</div>" +
-        '<div class="px-3 py-2 xspec-popover-header border-t border-[var(--border)] border-b-0 flex items-center justify-between gap-2">' +
+        '<div class="px-3 py-2 mdo-popover-header border-t border-[var(--border)] border-b-0 flex items-center justify-between gap-2">' +
           '<button type="button" data-lock="' + escapeHtml(decisionId) + '" aria-label="' + escapeHtml(lockTitle) + '" title="' + escapeHtml(lockTitle) + '" ' + (!isLocked && !lockCheck.canLock ? "disabled " : "") + 'class="px-2 py-1.5 rounded border border-[var(--border)] bg-[var(--card)] inline-flex items-center justify-center' + (!isLocked && !lockCheck.canLock ? " opacity-45 cursor-not-allowed" : "") + '">' + (isLocked ? UNLOCK_ICON_SVG : LOCK_ICON_SVG) + "</button>" +
           '<div class="flex gap-1.5"><button type="button" data-comment-decision="' + escapeHtml(decisionId) + '" class="px-2 py-1 rounded border border-[var(--border)] bg-[var(--card)]">Comment</button>' +
           (isLocked ? '<button type="button" data-materialize-one="' + escapeHtml(decisionId) + '" class="px-2 py-1 rounded bg-[var(--primary)] text-[var(--primary-foreground)]">Materialize</button>' : "") +
@@ -628,7 +628,7 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
         const activeBranch = groupId ? state.openWhenBranches[groupId] : null;
         const isOpen = Boolean(branchId && activeBranch === branchId);
         if (btn.classList && typeof btn.classList.toggle === "function") {
-          btn.classList.toggle("xspec-when-branch-btn-active", isOpen);
+          btn.classList.toggle("mdo-when-branch-btn-active", isOpen);
         }
         if (typeof btn.setAttribute === "function") {
           btn.setAttribute("aria-expanded", isOpen ? "true" : "false");
@@ -672,7 +672,7 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
       if (sourceTabBtn) sourceTabBtn.textContent = extLabel;
       const sourceExtCode = document.getElementById("source-ext-label");
       if (sourceExtCode) sourceExtCode.textContent = extLabel;
-      const copySourceBtn = document.getElementById("btn-copy-xspec");
+      const copySourceBtn = document.getElementById("btn-copy-source");
       if (copySourceBtn && copySourceBtn.textContent !== "Copied!") copySourceBtn.textContent = "Copy " + extLabel;
       renderCommentsPanel();
 
@@ -682,7 +682,7 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
       });
       const commentsBtn = document.getElementById("btn-toggle-comments");
       if (commentsBtn && commentsBtn.classList) {
-        commentsBtn.classList.toggle("xspec-toolbar-btn-active", state.showComments);
+        commentsBtn.classList.toggle("mdo-toolbar-btn-active", state.showComments);
       }
       document.getElementById("pane-interactive").classList.toggle("hidden", state.activeTab !== "interactive");
       document.getElementById("pane-markdown").classList.toggle("hidden", state.activeTab !== "markdown");
@@ -699,7 +699,7 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
       } else if (state.activeTab === "markdown") {
         document.getElementById("md-output").textContent = compileToMarkdown(liveSource, { requireAllSelected: false });
       } else {
-        document.getElementById("xspec-output").textContent = computeLiveOutput();
+        document.getElementById("source-output").textContent = computeLiveOutput();
       }
     }
 
@@ -711,7 +711,7 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
         sidecarRedoStack = [];
       }
       liveSource = mutated.output;
-      parsedAst = parseXspecAst(liveSource);
+      parsedAst = parseMdoAst(liveSource);
       return { baseSource, edits: mutated.edits };
     }
 
@@ -720,7 +720,7 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
       const prev = sidecarUndoStack.pop();
       sidecarRedoStack.push(liveSource);
       liveSource = prev;
-      parsedAst = parseXspecAst(liveSource);
+      parsedAst = parseMdoAst(liveSource);
       state.materializedSet = new Set();
       closeDecisionMenu();
       renderAll();
@@ -733,7 +733,7 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
       const next = sidecarRedoStack.pop();
       sidecarUndoStack.push(liveSource);
       liveSource = next;
-      parsedAst = parseXspecAst(liveSource);
+      parsedAst = parseMdoAst(liveSource);
       state.materializedSet = new Set();
       closeDecisionMenu();
       renderAll();
@@ -750,19 +750,19 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
     });
 
     function setHighlightedDecisionTarget(decisionId) {
-      document.querySelectorAll("[data-decision-trigger].xspec-decision-hover-target").forEach((el) => {
-        if (el.classList) el.classList.remove("xspec-decision-hover-target");
+      document.querySelectorAll("[data-decision-trigger].mdo-decision-hover-target").forEach((el) => {
+        if (el.classList) el.classList.remove("mdo-decision-hover-target");
       });
       if (typeof decisionId === "string" && decisionId) {
         document.querySelectorAll('[data-decision-trigger="' + decisionId + '"]').forEach((el) => {
-          if (el.classList) el.classList.add("xspec-decision-hover-target");
+          if (el.classList) el.classList.add("mdo-decision-hover-target");
         });
       }
     }
 
     document.addEventListener("mouseover", (e) => {
       const pill = e.target && typeof e.target.closest === "function"
-        ? e.target.closest(".xspec-formula-atom[data-decision-id], .xspec-when-branch-btn[data-decision-id]")
+        ? e.target.closest(".mdo-formula-atom[data-decision-id], .mdo-when-branch-btn[data-decision-id]")
         : null;
       if (pill) {
         setHighlightedDecisionTarget(pill.getAttribute("data-decision-id"));
@@ -771,11 +771,11 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
 
     document.addEventListener("mouseout", (e) => {
       const pill = e.target && typeof e.target.closest === "function"
-        ? e.target.closest(".xspec-formula-atom[data-decision-id], .xspec-when-branch-btn[data-decision-id]")
+        ? e.target.closest(".mdo-formula-atom[data-decision-id], .mdo-when-branch-btn[data-decision-id]")
         : null;
       if (!pill) return;
       const related = e.relatedTarget && typeof e.relatedTarget.closest === "function"
-        ? e.relatedTarget.closest(".xspec-formula-atom[data-decision-id], .xspec-when-branch-btn[data-decision-id]")
+        ? e.relatedTarget.closest(".mdo-formula-atom[data-decision-id], .mdo-when-branch-btn[data-decision-id]")
         : null;
       if (related !== pill) {
         setHighlightedDecisionTarget(related ? related.getAttribute("data-decision-id") : null);
@@ -860,7 +860,7 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
         if (btn.id === "btn-reset") {
           const baseSource = computeLiveOutput();
           liveSource = INITIAL.rawSource;
-          parsedAst = parseXspecAst(liveSource);
+          parsedAst = parseMdoAst(liveSource);
           state.materializedSet = new Set();
           state.openWhenBranches = {};
           state.openInlineWhens = new Set();
@@ -870,7 +870,7 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
           return;
         }
         if (btn.id === "btn-copy-md") { navigator.clipboard.writeText(document.getElementById("md-output").textContent || ""); btn.textContent = "Copied!"; setTimeout(() => { btn.textContent = "Copy .md"; }, 1200); return; }
-        if (btn.id === "btn-copy-xspec") { navigator.clipboard.writeText(document.getElementById("xspec-output").textContent || ""); btn.textContent = "Copied!"; setTimeout(() => { btn.textContent = "Copy " + getActiveSourceExtLabel(); }, 1200); return; }
+        if (btn.id === "btn-copy-source") { navigator.clipboard.writeText(document.getElementById("source-output").textContent || ""); btn.textContent = "Copied!"; setTimeout(() => { btn.textContent = "Copy " + getActiveSourceExtLabel(); }, 1200); return; }
         const tab = btn.getAttribute("data-tab");
         if (tab) { state.activeTab = tab; closeDecisionMenu(); renderAll(); return; }
 
@@ -995,11 +995,11 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
         if (msg.rawSource === liveSource && state.materializedSet.size === 0) {
           return;
         }
-        const nextAst = parseXspecAst(msg.rawSource);
+        const nextAst = parseMdoAst(msg.rawSource);
         liveSource = msg.rawSource;
         parsedAst = nextAst;
         state.materializedSet = new Set();
-        document.title = nextAst.metadata.title + " — xspec";
+        document.title = nextAst.metadata.title + " — MDO";
         if (Array.isArray(nextAst.metadata.comments) && nextAst.metadata.comments.some((c) => !c.resolved)) {
           state.showComments = true;
         }
@@ -1035,7 +1035,7 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
             const wsUri = await getSidecarWorkspaceUri();
             if (wsUri) params.set("workspaceUri", wsUri);
             params.set("file", nextFile);
-            const res = await fetchFn("/api/spec?" + params.toString());
+            const res = await fetchFn("/api/doc?" + params.toString());
             if (!res || !res.ok) throw new Error("Failed to load " + nextFile);
             const payload = await res.json();
             if (payload && typeof payload.rawSource === "string") {
@@ -1071,10 +1071,10 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
               payload.rawSource !== liveSource &&
               state.materializedSet.size === 0
             ) {
-              const nextAst = parseXspecAst(payload.rawSource);
+              const nextAst = parseMdoAst(payload.rawSource);
               liveSource = payload.rawSource;
               parsedAst = nextAst;
-              document.title = nextAst.metadata.title + " — xspec";
+              document.title = nextAst.metadata.title + " — MDO";
               if (Array.isArray(nextAst.metadata.comments) && nextAst.metadata.comments.some((c) => !c.resolved)) {
                 state.showComments = true;
               }
@@ -1130,7 +1130,7 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
  */
 export function renderInteractiveHtml(rawSource, options = {}) {
   const opts = validateRendererOptions(options);
-  const parsedAst = parseXspecAst(rawSource);
+  const parsedAst = parseMdoAst(rawSource);
   const { metadata, tree, constraintGraph } = parsedAst;
   const embeddedHost = opts.vscodeWebview || opts.sidecarMode;
   const initialSourceExt = opts.activeFile.trim().toLowerCase().endsWith(".opt.md") ? ".opt.md" : ".mdo";
@@ -1152,7 +1152,7 @@ export function renderInteractiveHtml(rawSource, options = {}) {
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>${escapeHtmlText(metadata.title)} — xspec</title>
+  <title>${escapeHtmlText(metadata.title)} — MDO</title>
   ${opts.sidecarMode ? '<script src="/preload.js"></script>' : ""}
   <script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
   ${renderViewerStylesheet({
@@ -1161,30 +1161,30 @@ export function renderInteractiveHtml(rawSource, options = {}) {
     markdownPreviewConfig: opts.markdownPreviewConfig,
   })}
 </head>
-<body class="xspec-viewer-body antialiased min-h-screen">
-  <header id="xspec-top-panel">
-    <div class="xspec-panel-group">
-      <nav class="xspec-panel-tabs" role="tablist">
+<body class="mdo-viewer-body antialiased min-h-screen">
+  <header id="mdo-top-panel">
+    <div class="mdo-panel-group">
+      <nav class="mdo-panel-tabs" role="tablist">
         <button data-tab="interactive" type="button" class="tab-btn tab-btn-active">Preview</button>
         <button data-tab="markdown" type="button" class="tab-btn">Compiled .md</button>
         <button id="tab-btn-source" data-tab="source" type="button" class="tab-btn">${initialSourceExt}</button>
       </nav>
       ${opts.sidecarMode
-        ? `<select id="sidecar-file-select" aria-label="Active workspace specification">${sidecarSelectFiles.map((f) => `<option value="${escapeHtmlText(f)}"${f === opts.activeFile ? " selected" : ""}>${escapeHtmlText(f)}</option>`).join("")}</select>`
+        ? `<select id="sidecar-file-select" aria-label="Active workspace document">${sidecarSelectFiles.map((f) => `<option value="${escapeHtmlText(f)}"${f === opts.activeFile ? " selected" : ""}>${escapeHtmlText(f)}</option>`).join("")}</select>`
         : ""}
-      <span class="xspec-toolbar-sep" aria-hidden="true"></span>
+      <span class="mdo-toolbar-sep" aria-hidden="true"></span>
       <span id="maturity-badge"></span>
     </div>
-    <div class="xspec-panel-group">
-      <label class="xspec-toolbar-toggle">
+    <div class="mdo-panel-group">
+      <label class="mdo-toolbar-toggle">
         <input id="toggle-reactive" type="checkbox" class="accent-[var(--primary)]" /> Show reactive bounds
       </label>
-      <span class="xspec-toolbar-sep" aria-hidden="true"></span>
-      ${!embeddedHost ? '<input id="viewer-file-input" type="file" accept=".mdo,.opt.md" class="hidden" /><button id="btn-open-file" type="button" class="xspec-toolbar-btn">Open File</button>' : ""}
-      <button id="btn-toggle-comments" type="button" class="xspec-toolbar-btn">Comments (<span id="comments-count">0</span>)</button>
+      <span class="mdo-toolbar-sep" aria-hidden="true"></span>
+      ${!embeddedHost ? '<input id="viewer-file-input" type="file" accept=".mdo,.opt.md" class="hidden" /><button id="btn-open-file" type="button" class="mdo-toolbar-btn">Open File</button>' : ""}
+      <button id="btn-toggle-comments" type="button" class="mdo-toolbar-btn">Comments (<span id="comments-count">0</span>)</button>
       ${embeddedHost
-        ? `<button id="btn-undo" type="button" title="Undo (Ctrl+Z)" class="xspec-toolbar-btn">Undo</button><button id="btn-redo" type="button" title="Redo (Ctrl+Y / Ctrl+Shift+Z)" class="xspec-toolbar-btn">Redo</button>${opts.vscodeWebview ? '<button id="btn-open-source" type="button" class="xspec-toolbar-btn">Raw Source</button>' : ""}`
-        : '<button id="btn-reset" type="button" class="xspec-toolbar-btn">Reset</button>'}
+        ? `<button id="btn-undo" type="button" title="Undo (Ctrl+Z)" class="mdo-toolbar-btn">Undo</button><button id="btn-redo" type="button" title="Redo (Ctrl+Y / Ctrl+Shift+Z)" class="mdo-toolbar-btn">Redo</button>${opts.vscodeWebview ? '<button id="btn-open-source" type="button" class="mdo-toolbar-btn">Raw Source</button>' : ""}`
+        : '<button id="btn-reset" type="button" class="mdo-toolbar-btn">Reset</button>'}
     </div>
   </header>
   <section id="comments-panel" class="hidden space-y-2.5">
@@ -1201,29 +1201,29 @@ export function renderInteractiveHtml(rawSource, options = {}) {
   </section>
   <div id="viewer-file-error" role="alert" class="hidden">
     <span id="viewer-file-error-text" class="break-words"></span>
-    <button id="btn-dismiss-file-error" type="button" class="xspec-toolbar-btn shrink-0">Dismiss</button>
+    <button id="btn-dismiss-file-error" type="button" class="mdo-toolbar-btn shrink-0">Dismiss</button>
   </div>
-  <div id="xspec-document-shell">
+  <div id="mdo-document-shell">
     <main id="pane-interactive">${initialInteractiveHtml}</main>
     <section id="pane-markdown" class="hidden">
-      <div class="xspec-subpane-bar">
-        <span class="text-[var(--muted-foreground)]">Compiled Markdown + Architecture Decision Records</span>
+      <div class="mdo-subpane-bar">
+        <span class="text-[var(--muted-foreground)]">Compiled Markdown + Decision Records</span>
         <button id="btn-copy-md" type="button" class="px-2.5 py-1 rounded font-medium border border-[var(--border)] bg-[var(--background)] text-[var(--foreground)]">Copy .md</button>
       </div>
       <pre id="md-output"></pre>
     </section>
     <section id="pane-source" class="hidden">
-      <div class="xspec-subpane-bar">
+      <div class="mdo-subpane-bar">
         <span class="text-[var(--muted-foreground)]">Live <code id="source-ext-label" class="text-[var(--code-foreground)]">${initialSourceExt}</code> source</span>
-        <button id="btn-copy-xspec" type="button" class="px-2.5 py-1 rounded font-medium border border-[var(--border)] bg-[var(--background)] text-[var(--foreground)]">Copy ${initialSourceExt}</button>
+        <button id="btn-copy-source" type="button" class="px-2.5 py-1 rounded font-medium border border-[var(--border)] bg-[var(--background)] text-[var(--foreground)]">Copy ${initialSourceExt}</button>
       </div>
-      <pre id="xspec-output"></pre>
+      <pre id="source-output"></pre>
     </section>
   </div>
-  ${!embeddedHost ? `<div id="viewer-drop-overlay" class="hidden fixed inset-0 z-50 flex items-center justify-center bg-[var(--background)]/85 backdrop-blur-sm pointer-events-none"><div class="rounded-lg border-2 border-dashed border-[var(--primary)] bg-[var(--card)] px-8 py-6 text-center shadow-lg"><div class="text-sm font-semibold text-[var(--foreground)]">Drop a .mdo or .opt.md specification to open</div><div class="text-xs text-[var(--muted-foreground)] mt-1">Supports primary .mdo and Markdown-compatible .opt.md files</div></div></div>` : ""}
-  <div id="menu-backdrop" class="hidden fixed inset-0 z-40 xspec-backdrop"></div>
-  <div id="decision-menu" class="hidden fixed z-50 w-64 rounded-lg xspec-popover-surface overflow-hidden text-xs"></div>
-  <div id="option-hover-card" class="hidden fixed z-50 w-80 rounded-lg xspec-popover-surface p-3.5 space-y-2.5 text-xs pointer-events-none"></div>
+  ${!embeddedHost ? `<div id="viewer-drop-overlay" class="hidden fixed inset-0 z-50 flex items-center justify-center bg-[var(--background)]/85 backdrop-blur-sm pointer-events-none"><div class="rounded-lg border-2 border-dashed border-[var(--primary)] bg-[var(--card)] px-8 py-6 text-center shadow-lg"><div class="text-sm font-semibold text-[var(--foreground)]">Drop a .mdo or .opt.md document to open</div><div class="text-xs text-[var(--muted-foreground)] mt-1">Supports primary .mdo and Markdown-compatible .opt.md files</div></div></div>` : ""}
+  <div id="menu-backdrop" class="hidden fixed inset-0 z-40 mdo-backdrop"></div>
+  <div id="decision-menu" class="hidden fixed z-50 w-64 rounded-lg mdo-popover-surface overflow-hidden text-xs"></div>
+  <div id="option-hover-card" class="hidden fixed z-50 w-80 rounded-lg mdo-popover-surface p-3.5 space-y-2.5 text-xs pointer-events-none"></div>
   ${renderClientScript({ rawSource, highlightReactiveDefault: opts.highlightReactiveDefault, vscodeWebview: opts.vscodeWebview, sidecarMode: opts.sidecarMode, activeFile: opts.activeFile }, browserRuntimeBundle)}
 </body>
 </html>`;
