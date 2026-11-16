@@ -5,8 +5,8 @@ decisions:
   lang:
     label: "Programming Language"
     category: "Runtime"
-    status: "locked"
-    selected: "python"
+    status: locked
+    selected: java
     rationale: ""
     options:
       python:
@@ -78,7 +78,7 @@ decisions:
     label: "Local Store"
     category: "Storage"
     status: "open"
-    selected: "sqlite_wal"
+    selected: duckdb
     rationale: ""
     options:
       sqlite_wal:

@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
 import { fileURLToPath } from "node:url";
+import { bundleSourcesToDir } from "./build-extension.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = path.resolve(__dirname, "..");
@@ -18,10 +19,54 @@ function isPlainObject(value) {
 }
 
 /**
- * Validates that an Antigravity plugin source directory contains a valid agent-only bundle
- * without legacy `sidecars/` UI artifacts.
+ * Synchronizes `srcDir` into `destDir` in place (pruning stale files while preserving in-use
+ * directory handles on Windows when Antigravity's sidecar process has `cwd` inside `destDir`).
+ * @param {string} srcDir
+ * @param {string} destDir
+ * @returns {void}
+ */
+function syncDirectoryInPlace(srcDir, destDir) {
+  fs.mkdirSync(destDir, { recursive: true });
+  const srcEntries = fs.readdirSync(srcDir, { withFileTypes: true });
+  const srcNames = new Set(srcEntries.map((e) => e.name));
+
+  for (const existing of fs.readdirSync(destDir, { withFileTypes: true })) {
+    if (!srcNames.has(existing.name)) {
+      const stalePath = path.join(destDir, existing.name);
+      if (existing.isDirectory()) {
+        for (const child of fs.readdirSync(stalePath, { withFileTypes: true })) {
+          fs.rmSync(path.join(stalePath, child.name), { recursive: true, force: true });
+        }
+        try {
+          fs.rmdirSync(stalePath);
+        } catch (err) {
+          const code = err && typeof err === "object" && "code" in err ? err.code : "";
+          if (code !== "EPERM" && code !== "EBUSY") {
+            throw err;
+          }
+        }
+      } else {
+        fs.rmSync(stalePath, { force: true });
+      }
+    }
+  }
+
+  for (const entry of srcEntries) {
+    const fromPath = path.join(srcDir, entry.name);
+    const toPath = path.join(destDir, entry.name);
+    if (entry.isDirectory()) {
+      syncDirectoryInPlace(fromPath, toPath);
+    } else {
+      fs.copyFileSync(fromPath, toPath);
+    }
+  }
+}
+
+/**
+ * Validates that an Antigravity plugin source directory contains a valid `plugin.json`,
+ * `skills/xspec/SKILL.md`, and `sidecars/panel/` (`sidecar.json` + `main.mjs`) UI bundle.
  * @param {string} pluginDir
- * @returns {{ pluginDir: string, manifest: Record<string, unknown> }}
+ * @returns {{ pluginDir: string, manifest: Record<string, unknown>, sidecarConfig: Record<string, unknown> }}
  */
 export function validatePluginBundle(pluginDir) {
   if (typeof pluginDir !== "string" || !pluginDir.trim()) {
@@ -31,13 +76,6 @@ export function validatePluginBundle(pluginDir) {
   const resolvedPluginDir = path.resolve(pluginDir.trim());
   if (!fs.existsSync(resolvedPluginDir) || !fs.statSync(resolvedPluginDir).isDirectory()) {
     throw new Error(`CRITICAL: Plugin source directory does not exist: ${resolvedPluginDir}`);
-  }
-
-  const legacySidecarDir = path.join(resolvedPluginDir, "sidecars");
-  if (fs.existsSync(legacySidecarDir)) {
-    throw new Error(
-      `CRITICAL: Legacy plugin/sidecars directory must not be present in agent-only plugin bundle: ${legacySidecarDir}`
-    );
   }
 
   const manifestPath = path.join(resolvedPluginDir, "plugin.json");
@@ -67,7 +105,7 @@ export function validatePluginBundle(pluginDir) {
 
   if (manifest.logo !== undefined) {
     if (typeof manifest.logo !== "string" || !manifest.logo.trim()) {
-      throw new Error(`CRITICAL: Plugin manifest 'logo' must be a non-empty relative path.`);
+      throw new Error("CRITICAL: Plugin manifest 'logo' must be a non-empty relative path.");
     }
     const logoPath = path.resolve(resolvedPluginDir, manifest.logo);
     const relLogo = path.relative(resolvedPluginDir, logoPath);
@@ -81,12 +119,47 @@ export function validatePluginBundle(pluginDir) {
     throw new Error(`CRITICAL: Missing agent skill file at ${skillPath}`);
   }
 
-  return { pluginDir: resolvedPluginDir, manifest };
+  const sidecarJsonPath = path.join(resolvedPluginDir, "sidecars", "panel", "sidecar.json");
+  if (!fs.existsSync(sidecarJsonPath) || !fs.statSync(sidecarJsonPath).isFile()) {
+    throw new Error(`CRITICAL: Missing Antigravity 2.0 sidecar manifest at ${sidecarJsonPath}`);
+  }
+
+  /** @type {unknown} */
+  let sidecarConfig;
+  try {
+    sidecarConfig = JSON.parse(fs.readFileSync(sidecarJsonPath, "utf8"));
+  } catch (err) {
+    throw new Error(
+      `CRITICAL: Invalid JSON in sidecar manifest ${sidecarJsonPath}: ${err instanceof Error ? err.message : String(err)}`
+    );
+  }
+  if (
+    !isPlainObject(sidecarConfig) ||
+    sidecarConfig.command !== "node" ||
+    !Array.isArray(sidecarConfig.args) ||
+    sidecarConfig.has_web_ui !== true ||
+    !isPlainObject(sidecarConfig.ui_config) ||
+    !Array.isArray(sidecarConfig.ui_config.views) ||
+    !sidecarConfig.ui_config.views.some(
+      (v) => isPlainObject(v) && v.entrypoint === "SIDECAR_UI_ENTRYPOINT_AUX_PANE"
+    )
+  ) {
+    throw new Error(
+      `CRITICAL: Sidecar manifest must declare a node SIDECAR_UI_ENTRYPOINT_AUX_PANE web UI: ${sidecarJsonPath}`
+    );
+  }
+
+  const sidecarMainPath = path.join(resolvedPluginDir, "sidecars", "panel", "main.mjs");
+  if (!fs.existsSync(sidecarMainPath) || !fs.statSync(sidecarMainPath).isFile()) {
+    throw new Error(`CRITICAL: Missing sidecar server entrypoint at ${sidecarMainPath}`);
+  }
+
+  return { pluginDir: resolvedPluginDir, manifest, sidecarConfig };
 }
 
 /**
- * Installs/updates the agent-only Antigravity plugin into `~/.gemini/config/plugins/xspec`
- * (or a validated target directory), cleanly removing stale `sidecars/` directories.
+ * Installs/updates the Antigravity 2.0 UI sidecar + agent skill plugin into
+ * `~/.gemini/config/plugins/xspec` (or a validated target directory) with self-contained runtime bundles.
  * @param {string | { pluginDir?: string, targetDir?: string }} [targetOrOptions={}]
  * @returns {string}
  */
@@ -139,9 +212,11 @@ export function installAntigravityPlugin(targetOrOptions = {}) {
     throw new Error(`CRITICAL: Unsafe plugin target directory: ${resolvedTargetDir}`);
   }
 
-  fs.rmSync(resolvedTargetDir, { recursive: true, force: true });
-  fs.mkdirSync(resolvedTargetDir, { recursive: true });
-  fs.cpSync(resolvedPluginDir, resolvedTargetDir, { recursive: true });
+  syncDirectoryInPlace(resolvedPluginDir, resolvedTargetDir);
+
+  const targetSidecarSrc = path.join(resolvedTargetDir, "sidecars", "panel", "src");
+  bundleSourcesToDir(targetSidecarSrc);
+
   return resolvedTargetDir;
 }
 

@@ -2,7 +2,7 @@
   "name": "xspec",
   "displayName": "xspec Interactive Specs",
   "version": "0.1.0",
-  "description": "Agent skill for authoring, validating, reviewing comments, and materializing interactive .mdo and .opt.md specifications.",
+  "description": "Interactive .mdo and .opt.md specification explorer sidecar for Antigravity 2.0 plus agent skill for authoring, validating, reviewing comments, and materializing decisions.",
   "logo": "assets/logo.svg",
   "repository": {
     "type": "git",

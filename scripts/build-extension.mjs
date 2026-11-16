@@ -10,6 +10,7 @@ const ROOT_DIR = path.resolve(__dirname, "..");
 const SRC_DIR = path.join(ROOT_DIR, "src");
 const EXT_DIR = path.join(ROOT_DIR, "extension");
 const EXT_SRC_DIR = path.join(EXT_DIR, "src");
+const PLUGIN_SIDECAR_SRC_DIR = path.join(ROOT_DIR, "plugin", "sidecars", "panel", "src");
 const DIST_DIR = path.join(ROOT_DIR, "dist");
 
 /**
@@ -46,8 +47,41 @@ export function buildBrowserRuntimeBundleCode() {
 }
 
 /**
+ * Removes all entries inside `dirPath` without removing `dirPath` itself so Windows handles
+ * held on parent working directories never trigger `EPERM` / `EBUSY`.
+ * @param {string} dirPath
+ * @returns {void}
+ */
+export function clearDirectoryEntries(dirPath) {
+  if (typeof dirPath !== "string" || !dirPath.trim()) {
+    throw new TypeError("CRITICAL: clearDirectoryEntries requires a non-empty dirPath.");
+  }
+  const resolved = path.resolve(dirPath.trim());
+  if (!fs.existsSync(resolved)) {
+    fs.mkdirSync(resolved, { recursive: true });
+    return;
+  }
+  for (const entry of fs.readdirSync(resolved, { withFileTypes: true })) {
+    const fullPath = path.join(resolved, entry.name);
+    if (entry.isDirectory()) {
+      clearDirectoryEntries(fullPath);
+      try {
+        fs.rmdirSync(fullPath);
+      } catch (err) {
+        const code = err && typeof err === "object" && "code" in err ? err.code : "";
+        if (code !== "EPERM" && code !== "EBUSY" && code !== "ENOTEMPTY") {
+          throw err;
+        }
+      }
+    } else {
+      fs.rmSync(fullPath, { force: true });
+    }
+  }
+}
+
+/**
  * Bundles self-contained `.mjs` modules and `browser-runtime.bundle.js` into `targetDir`
- * so packaged VSIX deployments require zero `node_modules` at runtime.
+ * so packaged VSIX and sidecar deployments require zero `node_modules` at runtime.
  * @param {string} targetDir
  * @returns {void}
  */
@@ -56,8 +90,7 @@ export function bundleSourcesToDir(targetDir) {
     throw new TypeError("CRITICAL: bundleSourcesToDir requires a non-empty targetDir path.");
   }
 
-  fs.rmSync(targetDir, { recursive: true, force: true });
-  fs.mkdirSync(targetDir, { recursive: true });
+  clearDirectoryEntries(targetDir);
 
   const runtimeBundle = buildBrowserRuntimeBundleCode();
   fs.writeFileSync(path.join(targetDir, "browser-runtime.bundle.js"), runtimeBundle, "utf8");
@@ -87,6 +120,15 @@ export function bundleSourcesToDir(targetDir) {
  */
 export function syncExtensionSources() {
   bundleSourcesToDir(EXT_SRC_DIR);
+}
+
+/**
+ * Bundles `src/*.mjs` and `browser-runtime.bundle.js` into `plugin/sidecars/panel/src/`
+ * so the installed Antigravity 2.0 sidecar runs with zero external `node_modules`.
+ * @returns {void}
+ */
+export function syncPluginSidecarSources() {
+  bundleSourcesToDir(PLUGIN_SIDECAR_SRC_DIR);
 }
 
 /**

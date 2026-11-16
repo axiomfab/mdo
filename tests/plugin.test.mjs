@@ -3,28 +3,31 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
+import { clearDirectoryEntries } from "../scripts/build-extension.mjs";
 import { validatePluginBundle, installAntigravityPlugin } from "../scripts/install-plugin.mjs";
 
-test("plugin bundle is purely agent-facing with zero sidecar UI files", () => {
+test("plugin bundle includes both Antigravity 2.0 xspec Explorer sidecar UI and agent skill", () => {
   const pluginDir = path.resolve("plugin");
-  const { manifest } = validatePluginBundle(pluginDir);
+  const { manifest, sidecarConfig } = validatePluginBundle(pluginDir);
 
   assert.equal(manifest.name, "xspec");
   assert.equal(manifest.displayName, "xspec Interactive Specs");
   assert.equal(manifest.logo, "assets/logo.svg");
   assert.ok(fs.existsSync(path.join(pluginDir, "assets", "logo.svg")));
-  assert.equal(fs.existsSync(path.join(pluginDir, "sidecars")), false);
+  assert.equal(sidecarConfig.display_name, "xspec Explorer");
+  assert.equal(sidecarConfig.has_web_ui, true);
+  assert.ok(fs.existsSync(path.join(pluginDir, "sidecars", "panel", "main.mjs")));
 
   const skillText = fs.readFileSync(path.join(pluginDir, "skills", "xspec", "SKILL.md"), "utf8");
   assert.match(skillText, /\.mdo/);
   assert.match(skillText, /\.opt\.md/);
   assert.match(skillText, /xspec\.mdoEditor/);
-  assert.doesNotMatch(skillText, /ui-plugin-navigation/i);
-  assert.doesNotMatch(skillText, /sidecar/i);
+  assert.match(skillText, /sidecar:\/\/xspec\/panel\//);
 });
 
-test("validatePluginBundle — failure paths reject invalid paths and legacy sidecars directories", () => {
-  // Failure path 1: empty / non-string / missing pluginDir
+test("validatePluginBundle — failure paths reject invalid paths and broken sidecar manifests", () => {
+  // Failure path 1: empty / missing pluginDir
   assert.throws(() => validatePluginBundle(""), {
     name: "TypeError",
     message: /pluginDir must be a non-empty string/,
@@ -33,40 +36,61 @@ test("validatePluginBundle — failure paths reject invalid paths and legacy sid
     message: /Plugin source directory does not exist/,
   });
 
-  // Failure path 2: staged plugin directory containing legacy sidecars/ or missing plugin.json
+  // Failure path 2: missing plugin.json or invalid sidecar.json entrypoint
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "xspec-plugin-validate-"));
   try {
-    const withSidecar = path.join(tmpDir, "with-sidecar");
-    fs.cpSync(path.resolve("plugin"), withSidecar, { recursive: true });
-    fs.mkdirSync(path.join(withSidecar, "sidecars", "panel"), { recursive: true });
-    assert.throws(() => validatePluginBundle(withSidecar), {
-      message: /Legacy plugin\/sidecars directory must not be present/,
-    });
-
     const missingManifest = path.join(tmpDir, "no-manifest");
     fs.mkdirSync(missingManifest, { recursive: true });
     assert.throws(() => validatePluginBundle(missingManifest), {
       message: /Missing plugin manifest/,
+    });
+
+    const badSidecar = path.join(tmpDir, "bad-sidecar");
+    fs.cpSync(path.resolve("plugin"), badSidecar, { recursive: true });
+    fs.writeFileSync(
+      path.join(badSidecar, "sidecars", "panel", "sidecar.json"),
+      JSON.stringify({ command: "node", args: ["main.mjs"], has_web_ui: false }),
+      "utf8"
+    );
+    assert.throws(() => validatePluginBundle(badSidecar), {
+      message: /Sidecar manifest must declare a node SIDECAR_UI_ENTRYPOINT_AUX_PANE/,
     });
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
 
-test("installAntigravityPlugin — happy path installs agent plugin and purges stale sidecars, failure paths reject bad options/targets", () => {
+test("installAntigravityPlugin — happy path bundles sidecar runtime and failure paths reject bad options/targets", () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "xspec-plugin-install-"));
   try {
     const targetDir = path.join(tmpDir, "installed-plugin");
-    const staleSidecar = path.join(targetDir, "sidecars", "panel", "sidecar.json");
-    fs.mkdirSync(path.dirname(staleSidecar), { recursive: true });
-    fs.writeFileSync(staleSidecar, "{}", "utf8");
-
     const resultPath = installAntigravityPlugin({ targetDir });
     assert.equal(resultPath, path.resolve(targetDir));
-    assert.equal(fs.existsSync(path.join(resultPath, "sidecars")), false);
     assert.equal(fs.existsSync(path.join(resultPath, "plugin.json")), true);
     assert.equal(fs.existsSync(path.join(resultPath, "assets", "logo.svg")), true);
     assert.equal(fs.existsSync(path.join(resultPath, "skills", "xspec", "SKILL.md")), true);
+    assert.equal(fs.existsSync(path.join(resultPath, "sidecars", "panel", "sidecar.json")), true);
+    assert.equal(fs.existsSync(path.join(resultPath, "sidecars", "panel", "main.mjs")), true);
+    assert.equal(
+      fs.existsSync(path.join(resultPath, "sidecars", "panel", "src", "browser-runtime.bundle.js")),
+      true
+    );
+
+    // Clear directory entries in-place & failure paths
+    const subScratch = path.join(tmpDir, "scratch-clear");
+    fs.mkdirSync(path.join(subScratch, "nested"), { recursive: true });
+    fs.writeFileSync(path.join(subScratch, "nested", "a.txt"), "x", "utf8");
+    clearDirectoryEntries(subScratch);
+    assert.equal(fs.readdirSync(subScratch).length, 0);
+    assert.throws(() => clearDirectoryEntries(""), {
+      name: "TypeError",
+      message: /clearDirectoryEntries requires a non-empty dirPath/,
+    });
+    // @ts-expect-error testing runtime check
+    assert.throws(() => clearDirectoryEntries(null), {
+      name: "TypeError",
+      message: /clearDirectoryEntries requires a non-empty dirPath/,
+    });
 
     // Failure path 1: invalid option types or unknown option keys
     // @ts-expect-error testing runtime check
@@ -90,6 +114,85 @@ test("installAntigravityPlugin — happy path installs agent plugin and purges s
     });
     assert.throws(() => installAntigravityPlugin({ targetDir: path.resolve("plugin") }), {
       message: /Unsafe plugin target directory/,
+    });
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("sidecar main.mjs helpers — happy path discovers/reads/saves .mdo & .opt.md and failure paths reject invalid inputs", async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "xspec-sidecar-isolated-"));
+  const installedPlugin = installAntigravityPlugin({ targetDir: path.join(tmpDir, "plugin") });
+  const sidecarMainUrl = pathToFileURL(path.join(installedPlugin, "sidecars", "panel", "main.mjs")).href;
+  const sidecarMod = await import(sidecarMainUrl);
+
+  const tmpWs = path.join(tmpDir, "ws");
+  fs.mkdirSync(tmpWs, { recursive: true });
+  try {
+    const examplesDir = path.join(tmpWs, "examples");
+    fs.mkdirSync(examplesDir, { recursive: true });
+    const sampleMdo = fs.readFileSync(path.resolve("examples/telemetry-engine.mdo"), "utf8");
+    const sampleOpt = fs.readFileSync(path.resolve("examples/starter-template.opt.md"), "utf8");
+    fs.writeFileSync(path.join(examplesDir, "telemetry-engine.mdo"), sampleMdo, "utf8");
+    fs.writeFileSync(path.join(examplesDir, "starter-template.opt.md"), sampleOpt, "utf8");
+    fs.writeFileSync(path.join(tmpWs, "README.md"), "# Ignored plain Markdown\n", "utf8");
+
+    // Happy path: workspace URI resolution, listing, reading, and validated save
+    const wsUri = pathToFileURL(tmpWs).href;
+    assert.equal(sidecarMod.resolveSidecarWorkspace({ workspaceUri: wsUri }), path.resolve(tmpWs));
+    const listed = sidecarMod.listWorkspaceSpecs(tmpWs);
+    assert.equal(listed.files.length, 2);
+
+    const payload = sidecarMod.readWorkspaceSpecPayload(tmpWs, "examples/telemetry-engine.mdo");
+    assert.ok(payload);
+    assert.equal(payload.file, "examples/telemetry-engine.mdo");
+    assert.equal(payload.extension, ".mdo");
+    assert.equal(payload.files.length, 2);
+
+    const updatedMdo = sampleMdo.replace('selected: "sqlite_wal"', 'selected: "duckdb"');
+    const saved = sidecarMod.saveWorkspaceSpecPayload(
+      tmpWs,
+      "examples/telemetry-engine.mdo",
+      updatedMdo
+    );
+    assert.equal(saved.ok, true);
+    assert.equal(saved.file, "examples/telemetry-engine.mdo");
+    assert.match(
+      fs.readFileSync(path.join(examplesDir, "telemetry-engine.mdo"), "utf8"),
+      /selected: "duckdb"/
+    );
+
+    // Failure path 1: path traversal, plain .md target, or missing file rejected
+    assert.throws(
+      () => sidecarMod.saveWorkspaceSpecPayload(tmpWs, "../escape.mdo", updatedMdo),
+      { message: /Refusing to write specification outside workspace root/ }
+    );
+    assert.throws(
+      () => sidecarMod.saveWorkspaceSpecPayload(tmpWs, "README.md", updatedMdo),
+      { message: /Unsupported specification file extension/ }
+    );
+    assert.throws(
+      () => sidecarMod.saveWorkspaceSpecPayload(tmpWs, "examples/missing.mdo", updatedMdo),
+      { message: /Target specification file does not exist/ }
+    );
+
+    // Failure path 2: malformed xspec AST content, empty args, or invalid fallback directory
+    assert.throws(
+      () =>
+        sidecarMod.saveWorkspaceSpecPayload(
+          tmpWs,
+          "examples/telemetry-engine.mdo",
+          "not valid frontmatter"
+        ),
+      { message: /YAML frontmatter fence/ }
+    );
+    assert.throws(() => sidecarMod.saveWorkspaceSpecPayload("", "examples/a.mdo", updatedMdo), {
+      name: "TypeError",
+      message: /workspaceRoot must be a non-empty string/,
+    });
+    assert.throws(() => sidecarMod.resolveSidecarWorkspace({}, ""), {
+      name: "TypeError",
+      message: /fallbackDir must be a non-empty string/,
     });
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });

@@ -26,9 +26,10 @@ Use this skill when creating, editing, validating, reviewing comments in, or mat
    - `<When decision="..." is|in|not="...">...</When>` — conditional prose/code blocks.
    - `<Constraint expr="..." />` — inline boolean constraint compiled into the same DPLL SAT graph as frontmatter `constraints:`.
 
-## Hybrid Editor & CLI Workflow
+## Hybrid Interactive UI & CLI Workflow
 
-- **Interactive UI (`xspec.mdoEditor`):** In VS Code / Antigravity IDE, `.mdo` and `.opt.md` files open directly in the **xspec Interactive Spec** custom editor tab with native `Ctrl+Z` / `Ctrl+Y` undo/redo and bidirectional live disk sync.
+- **Antigravity 2.0 Auxiliary Side Pane (`xspec Explorer`):** Inside Antigravity 2.0, surface the UI pill `[xspec Explorer](sidecar://xspec/panel/)` (using `ui-plugin-navigation` conventions when the `xspec` plugin is enabled) so the user can view and edit `.mdo` and `.opt.md` dropdowns, Pros/Cons hover cards, SAT lock guards, and inline comments live in the right-hand auxiliary pane with Undo/Redo and automatic disk sync.
+- **VS Code / Antigravity IDE Custom Editor (`xspec.mdoEditor`):** Inside Antigravity IDE (`Open IDE`) or VS Code, `.mdo` and `.opt.md` files open directly in the **xspec Interactive Spec** custom editor tab with native `Ctrl+Z` / `Ctrl+Y` undo/redo and bidirectional live disk sync.
 - **CLI Verification & Materialization:**
   - Validate specs: `node scripts/xspec-cli.mjs validate <spec.mdo|spec.opt.md|dir>`
   - Materialize locked or selected decisions via exact source offsets: `node scripts/xspec-cli.mjs materialize <spec.mdo|spec.opt.md> [output] [--ids=id1,id2]`

@@ -356,12 +356,43 @@ test("renderInteractiveHtml — happy path generates self-contained HTML artifac
   assert.equal(wvScripts.length, 1);
   assert.doesNotThrow(() => new vm.Script(wvScripts[0][1]));
 
+  const sidecarHtml = renderInteractiveHtml(SAMPLE_XSPEC, {
+    sidecarMode: true,
+    activeFile: "examples/telemetry-engine.mdo",
+    sidecarFiles: ["examples/telemetry-engine.mdo", "examples/starter-template.opt.md"],
+  });
+  assert.match(sidecarHtml, /<script src="\/preload\.js"><\/script>/);
+  assert.match(sidecarHtml, /id="sidecar-file-select"/);
+  assert.match(sidecarHtml, /examples\/telemetry-engine\.mdo/);
+  assert.match(sidecarHtml, /examples\/starter-template\.opt\.md/);
+  assert.match(sidecarHtml, /\/api\/save/);
+  assert.match(sidecarHtml, /id="btn-undo"/);
+  assert.match(sidecarHtml, /id="btn-redo"/);
+  assert.doesNotMatch(sidecarHtml, /id="btn-open-source"/);
+  assert.doesNotMatch(sidecarHtml, /id="btn-open-file"/);
+  const scScripts = Array.from(sidecarHtml.matchAll(/<script>([\s\S]*?)<\/script>/g));
+  assert.equal(scScripts.length, 1);
+  assert.doesNotThrow(() => new vm.Script(scScripts[0][1]));
+
   assert.throws(
-    // @ts-expect-error testing runtime check for removed sidecarMode option
-    () => renderInteractiveHtml(SAMPLE_XSPEC, { sidecarMode: true }),
+    // @ts-expect-error testing runtime check for non-boolean sidecarMode
+    () => renderInteractiveHtml(SAMPLE_XSPEC, { sidecarMode: "yes" }),
     {
       name: "TypeError",
-      message: /Unknown option 'sidecarMode'/,
+      message: /options\.sidecarMode must be a boolean/,
+    }
+  );
+  assert.throws(
+    () => renderInteractiveHtml(SAMPLE_XSPEC, { sidecarFiles: [""] }),
+    {
+      name: "TypeError",
+      message: /options\.sidecarFiles\[0\] must be a non-empty string/,
+    }
+  );
+  assert.throws(
+    () => renderInteractiveHtml(SAMPLE_XSPEC, { vscodeWebview: true, sidecarMode: true }),
+    {
+      message: /options\.vscodeWebview and options\.sidecarMode cannot both be true/,
     }
   );
 
@@ -417,9 +448,63 @@ test("renderInteractiveHtml — failure path 1 & 2: rejects invalid options and 
     name: "TypeError",
     message: /options must be a plain object/,
   });
+  // @ts-expect-error testing runtime check
+  assert.throws(() => renderInteractiveHtml(SAMPLE_XSPEC, { bogusOpt: true }), {
+    name: "TypeError",
+    message: /Unknown option 'bogusOpt'/,
+  });
   assert.throws(() => renderInteractiveHtml("not valid xspec"), {
     message: /must start with a '---' YAML frontmatter fence/,
   });
+});
+
+test("renderInteractiveHtml sidecarMode VM — persists via /api/save and supports client-side Undo/Redo", async () => {
+  const html = renderInteractiveHtml(SAMPLE_XSPEC, {
+    sidecarMode: true,
+    activeFile: "examples/spec.mdo",
+    sidecarFiles: ["examples/spec.mdo"],
+  });
+  const { ctx } = runViewerScriptInVm(html);
+  /** @type {Array<{ url: string, body: Record<string, unknown> }>} */
+  const saves = [];
+  ctx.window.sidecar = {
+    getWorkspaceUris: async () => ["file:///tmp/mock-ws"],
+    fetch: async (url, init) => {
+      saves.push({ url, body: JSON.parse(init.body) });
+      return { ok: true, json: async () => ({ ok: true }) };
+    },
+  };
+
+  assert.equal(ctx.performSidecarUndo(), false);
+  assert.equal(ctx.performSidecarRedo(), false);
+
+  const currentAst = ctx.XspecRuntime.parseXspecAst(ctx.computeLiveOutput());
+  const mutated = ctx.XspecRuntime.spliceDecisionSelection(
+    ctx.computeLiveOutput(),
+    "db",
+    "postgres",
+    currentAst
+  );
+  ctx.applySourceMutation(mutated);
+  ctx.renderAll();
+  await ctx.notifyHostSync();
+
+  assert.equal(saves.length, 1);
+  assert.match(saves[0].url, /\/api\/save\?workspaceUri=/);
+  assert.equal(saves[0].body.file, "examples/spec.mdo");
+  assert.match(String(saves[0].body.content), /selected: "?postgres"?/);
+
+  // Undo reverts to sqlite and syncs to disk
+  assert.equal(ctx.performSidecarUndo(), true);
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(saves.length, 2);
+  assert.match(String(saves[1].body.content), /selected: "?sqlite"?/);
+
+  // Redo re-applies postgres and syncs to disk
+  assert.equal(ctx.performSidecarRedo(), true);
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(saves.length, 3);
+  assert.match(String(saves[2].body.content), /selected: "?postgres"?/);
 });
 
 test("runCli — happy path validates .mdo, .opt.md, directory discovery, and renders HTML", () => {

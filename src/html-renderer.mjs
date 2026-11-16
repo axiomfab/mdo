@@ -91,7 +91,9 @@ function safeJsonEmbed(payload) {
  * @returns {{
  *   highlightReactiveDefault: boolean,
  *   vscodeWebview: boolean,
- *   activeFile: string
+ *   sidecarMode: boolean,
+ *   activeFile: string,
+ *   sidecarFiles: string[]
  * }}
  */
 function validateRendererOptions(options) {
@@ -99,7 +101,13 @@ function validateRendererOptions(options) {
     throw new TypeError("CRITICAL: options must be a plain object.");
   }
   for (const key of Object.keys(options)) {
-    if (key !== "highlightReactiveDefault" && key !== "vscodeWebview" && key !== "activeFile") {
+    if (
+      key !== "highlightReactiveDefault" &&
+      key !== "vscodeWebview" &&
+      key !== "sidecarMode" &&
+      key !== "activeFile" &&
+      key !== "sidecarFiles"
+    ) {
       throw new TypeError(`CRITICAL: Unknown option '${key}' in renderInteractiveHtml.`);
     }
   }
@@ -112,13 +120,34 @@ function validateRendererOptions(options) {
   if (options.vscodeWebview !== undefined && typeof options.vscodeWebview !== "boolean") {
     throw new TypeError("CRITICAL: options.vscodeWebview must be a boolean when provided.");
   }
+  if (options.sidecarMode !== undefined && typeof options.sidecarMode !== "boolean") {
+    throw new TypeError("CRITICAL: options.sidecarMode must be a boolean when provided.");
+  }
+  if (options.vscodeWebview === true && options.sidecarMode === true) {
+    throw new Error("CRITICAL: options.vscodeWebview and options.sidecarMode cannot both be true.");
+  }
   if (options.activeFile !== undefined && typeof options.activeFile !== "string") {
     throw new TypeError("CRITICAL: options.activeFile must be a string when provided.");
+  }
+  /** @type {string[]} */
+  let sidecarFiles = [];
+  if (options.sidecarFiles !== undefined) {
+    if (!Array.isArray(options.sidecarFiles)) {
+      throw new TypeError("CRITICAL: options.sidecarFiles must be an array of file paths when provided.");
+    }
+    sidecarFiles = options.sidecarFiles.map((entry, idx) => {
+      if (typeof entry !== "string" || !entry.trim()) {
+        throw new TypeError(`CRITICAL: options.sidecarFiles[${idx}] must be a non-empty string.`);
+      }
+      return entry.trim();
+    });
   }
   return {
     highlightReactiveDefault: options.highlightReactiveDefault === true,
     vscodeWebview: options.vscodeWebview === true,
+    sidecarMode: options.sidecarMode === true,
     activeFile: typeof options.activeFile === "string" ? options.activeFile : "",
+    sidecarFiles,
   };
 }
 
@@ -257,6 +286,9 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
     const vscode = INITIAL.vscodeWebview && typeof acquireVsCodeApi === "function" ? acquireVsCodeApi() : null;
     let liveSource = INITIAL.rawSource;
     let parsedAst = parseXspecAst(liveSource);
+    let sidecarUndoStack = [];
+    let sidecarRedoStack = [];
+    let pendingSidecarSaves = 0;
 
     let state = {
       activeFile: INITIAL.activeFile || "",
@@ -362,17 +394,75 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
       return computeLiveOutputWithEdits().content;
     }
 
+    function getSidecarFetch() {
+      if (typeof window !== "undefined" && window.sidecar && typeof window.sidecar.fetch === "function") {
+        return window.sidecar.fetch.bind(window.sidecar);
+      }
+      return typeof fetch === "function" ? fetch : null;
+    }
+
+    async function getSidecarWorkspaceUri() {
+      const searchStr = typeof window !== "undefined" && window.location && typeof window.location.search === "string"
+        ? window.location.search
+        : "";
+      const search = new URLSearchParams(searchStr);
+      const fromUrl = search.get("workspaceUri");
+      if (fromUrl) return fromUrl;
+      if (typeof window !== "undefined" && window.sidecar && typeof window.sidecar.getWorkspaceUris === "function") {
+        try {
+          const uris = await window.sidecar.getWorkspaceUris();
+          if (uris && uris.length > 0) return uris[0];
+        } catch {}
+      }
+      return "";
+    }
+
     function notifyHostSync(baseSource, edits) {
-      if (!vscode) return;
       const resolved = state.materializedSet.size === 0
         ? { content: liveSource, baseSource, edits }
         : computeLiveOutputWithEdits();
-      const canSendEdits = typeof resolved.baseSource === "string" && Array.isArray(resolved.edits);
-      vscode.postMessage({
-        type: "syncDocument",
-        content: resolved.content,
-        ...(canSendEdits ? { baseSource: resolved.baseSource, edits: resolved.edits } : {})
-      });
+      if (vscode) {
+        const canSendEdits = typeof resolved.baseSource === "string" && Array.isArray(resolved.edits);
+        vscode.postMessage({
+          type: "syncDocument",
+          content: resolved.content,
+          ...(canSendEdits ? { baseSource: resolved.baseSource, edits: resolved.edits } : {})
+        });
+        return Promise.resolve();
+      }
+      ${initialPayload.sidecarMode ? `if (INITIAL.sidecarMode && state.activeFile) {
+        const fetchFn = getSidecarFetch();
+        if (!fetchFn) return Promise.resolve();
+        pendingSidecarSaves += 1;
+        return (async () => {
+          try {
+            const searchStr = typeof window !== "undefined" && window.location && typeof window.location.search === "string"
+              ? window.location.search
+              : "";
+            const search = new URLSearchParams(searchStr);
+            const wsUri = await getSidecarWorkspaceUri();
+            const token = search.get("token") || "";
+            const saveParams = new URLSearchParams();
+            if (wsUri) saveParams.set("workspaceUri", wsUri);
+            if (token) saveParams.set("token", token);
+            const saveUrl = "/api/save" + (saveParams.toString() ? "?" + saveParams.toString() : "");
+            await fetchFn(saveUrl, {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                file: state.activeFile,
+                content: resolved.content,
+                ...(wsUri ? { workspaceUri: wsUri } : {})
+              })
+            });
+          } catch (err) {
+            console.error("[xspec] sidecar save failed:", err);
+          } finally {
+            pendingSidecarSaves = Math.max(0, pendingSidecarSaves - 1);
+          }
+        })();
+      }` : ""}
+      return Promise.resolve();
     }
 
     function positionElementNear(el, anchorRect, preferRight) {
@@ -568,9 +658,40 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
 
     function applySourceMutation(mutated) {
       const baseSource = liveSource;
+      if (INITIAL.sidecarMode && mutated.output !== baseSource) {
+        sidecarUndoStack.push(baseSource);
+        if (sidecarUndoStack.length > 100) sidecarUndoStack.shift();
+        sidecarRedoStack = [];
+      }
       liveSource = mutated.output;
       parsedAst = parseXspecAst(liveSource);
       return { baseSource, edits: mutated.edits };
+    }
+
+    function performSidecarUndo() {
+      if (!INITIAL.sidecarMode || sidecarUndoStack.length === 0) return false;
+      const prev = sidecarUndoStack.pop();
+      sidecarRedoStack.push(liveSource);
+      liveSource = prev;
+      parsedAst = parseXspecAst(liveSource);
+      state.materializedSet = new Set();
+      closeDecisionMenu();
+      renderAll();
+      notifyHostSync();
+      return true;
+    }
+
+    function performSidecarRedo() {
+      if (!INITIAL.sidecarMode || sidecarRedoStack.length === 0) return false;
+      const next = sidecarRedoStack.pop();
+      sidecarUndoStack.push(liveSource);
+      liveSource = next;
+      parsedAst = parseXspecAst(liveSource);
+      state.materializedSet = new Set();
+      closeDecisionMenu();
+      renderAll();
+      notifyHostSync();
+      return true;
     }
 
     document.addEventListener("change", (e) => {
@@ -629,10 +750,12 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
         if (btn.id === "btn-open-source") { if (vscode) vscode.postMessage({ type: "openSource" }); return; }
         if (btn.id === "btn-undo") {
           if (vscode) { closeDecisionMenu(); vscode.postMessage({ type: "undo" }); }
+          else if (INITIAL.sidecarMode) { performSidecarUndo(); }
           return;
         }
         if (btn.id === "btn-redo") {
           if (vscode) { closeDecisionMenu(); vscode.postMessage({ type: "redo" }); }
+          else if (INITIAL.sidecarMode) { performSidecarRedo(); }
           return;
         }
         if (btn.id === "btn-reset") {
@@ -686,7 +809,7 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
         }
         const matOne = btn.getAttribute("data-materialize-one");
         if (matOne) {
-          if (vscode && Object.keys(parsedAst.metadata.decisions).length > 1) {
+          if ((vscode || INITIAL.sidecarMode) && Object.keys(parsedAst.metadata.decisions).length > 1) {
             const { baseSource, edits } = applySourceMutation(
               spliceMaterializeDecisions(liveSource, { parsedAst, decisionIds: [matOne] })
             );
@@ -717,7 +840,7 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
         renderAll();
         return;
       }
-      if (!vscode) return;
+      if (!vscode && !INITIAL.sidecarMode) return;
       const inEditableField = e.target && typeof e.target.closest === "function"
         && Boolean(e.target.closest("input, textarea, select, [contenteditable='true']"));
       if (inEditableField) return;
@@ -725,13 +848,15 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
       if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && key === "z") {
         if (typeof e.preventDefault === "function") e.preventDefault();
         closeDecisionMenu();
-        vscode.postMessage({ type: "undo" });
+        if (vscode) vscode.postMessage({ type: "undo" });
+        else performSidecarUndo();
         return;
       }
       if (((e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey && key === "z") || (e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey && key === "y")) {
         if (typeof e.preventDefault === "function") e.preventDefault();
         closeDecisionMenu();
-        vscode.postMessage({ type: "redo" });
+        if (vscode) vscode.postMessage({ type: "redo" });
+        else performSidecarRedo();
       }
     });
 
@@ -782,7 +907,86 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
       }
     });
 
-    if (!INITIAL.vscodeWebview) {
+    function syncSidecarFileOptions(filePaths) {
+      if (!Array.isArray(filePaths)) return;
+      const sel = document.getElementById("sidecar-file-select");
+      if (!sel) return;
+      const currentOptions = Array.from(sel.querySelectorAll ? sel.querySelectorAll("option") : []).map((o) => o.value);
+      const changed = currentOptions.length !== filePaths.length || currentOptions.some((v, idx) => v !== filePaths[idx]);
+      if (changed) {
+        sel.innerHTML = filePaths.map((f) =>
+          '<option value="' + escapeHtml(f) + '"' + (f === state.activeFile ? " selected" : "") + ">" + escapeHtml(f) + "</option>"
+        ).join("");
+      }
+      sel.value = state.activeFile;
+    }
+
+    if (INITIAL.sidecarMode) {
+      const fileSel = document.getElementById("sidecar-file-select");
+      if (fileSel) {
+        fileSel.addEventListener("change", async () => {
+          const nextFile = fileSel.value;
+          if (!nextFile || nextFile === state.activeFile) return;
+          const fetchFn = getSidecarFetch();
+          if (!fetchFn) return;
+          try {
+            const params = new URLSearchParams();
+            const wsUri = await getSidecarWorkspaceUri();
+            if (wsUri) params.set("workspaceUri", wsUri);
+            params.set("file", nextFile);
+            const res = await fetchFn("/api/spec?" + params.toString());
+            if (!res || !res.ok) throw new Error("Failed to load " + nextFile);
+            const payload = await res.json();
+            if (payload && typeof payload.rawSource === "string") {
+              sidecarUndoStack = [];
+              sidecarRedoStack = [];
+              applyLoadedViewerSource(payload.file || nextFile, payload.rawSource);
+              if (Array.isArray(payload.files)) syncSidecarFileOptions(payload.files);
+            }
+          } catch (err) {
+            showViewerFileError(err instanceof Error ? err.message : String(err));
+          }
+        });
+      }
+
+      if (typeof window !== "undefined" && window.sidecar && typeof setInterval === "function") {
+        const pollTimer = setInterval(async () => {
+          if (pendingSidecarSaves > 0 || (typeof document !== "undefined" && document.hidden)) return;
+          const fetchFn = getSidecarFetch();
+          if (!fetchFn) return;
+          try {
+            const params = new URLSearchParams();
+            const wsUri = await getSidecarWorkspaceUri();
+            if (wsUri) params.set("workspaceUri", wsUri);
+            if (state.activeFile) params.set("file", state.activeFile);
+            const res = await fetchFn("/api/poll?" + params.toString());
+            if (!res || !res.ok) return;
+            const payload = await res.json();
+            if (!payload || pendingSidecarSaves > 0) return;
+            if (Array.isArray(payload.files)) syncSidecarFileOptions(payload.files);
+            if (
+              typeof payload.rawSource === "string" &&
+              payload.file === state.activeFile &&
+              payload.rawSource !== liveSource &&
+              state.materializedSet.size === 0
+            ) {
+              const nextAst = parseXspecAst(payload.rawSource);
+              liveSource = payload.rawSource;
+              parsedAst = nextAst;
+              document.title = nextAst.metadata.title + " — xspec";
+              if (Array.isArray(nextAst.metadata.comments) && nextAst.metadata.comments.some((c) => !c.resolved)) {
+                state.showComments = true;
+              }
+              closeDecisionMenu();
+              renderAll();
+            }
+          } catch {}
+        }, 1500);
+        if (pollTimer && typeof pollTimer.unref === "function") pollTimer.unref();
+      }
+    }
+
+    if (!INITIAL.vscodeWebview && !INITIAL.sidecarMode) {
       const viewerFileInput = document.getElementById("viewer-file-input");
       if (viewerFileInput) {
         viewerFileInput.addEventListener("change", () => {
@@ -810,13 +1014,15 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
 }
 
 /**
- * Renders a validated `.mdo` or `.opt.md` document into a standalone interactive HTML explorer
- * or VS Code / Antigravity IDE Custom Editor webview.
+ * Renders a validated `.mdo` or `.opt.md` document into a standalone interactive HTML explorer,
+ * Antigravity 2.0 auxiliary-pane sidecar UI, or VS Code / Antigravity IDE Custom Editor webview.
  * @param {string} rawSource
  * @param {{
  *   highlightReactiveDefault?: boolean,
  *   vscodeWebview?: boolean,
- *   activeFile?: string
+ *   sidecarMode?: boolean,
+ *   activeFile?: string,
+ *   sidecarFiles?: string[]
  * }} [options={}]
  * @returns {string}
  */
@@ -824,6 +1030,7 @@ export function renderInteractiveHtml(rawSource, options = {}) {
   const opts = validateRendererOptions(options);
   const parsedAst = parseXspecAst(rawSource);
   const { metadata, tree, constraintGraph } = parsedAst;
+  const embeddedHost = opts.vscodeWebview || opts.sidecarMode;
   const initialSourceExt = opts.activeFile.trim().toLowerCase().endsWith(".opt.md") ? ".opt.md" : ".mdo";
   const initialInteractiveHtml = renderMdastToHtml(tree, {
     metadata,
@@ -831,6 +1038,12 @@ export function renderInteractiveHtml(rawSource, options = {}) {
     highlightReactive: opts.highlightReactiveDefault,
   });
   const browserRuntimeBundle = loadBrowserRuntimeBundle();
+  const sidecarSelectFiles =
+    opts.sidecarMode && opts.sidecarFiles.length > 0
+      ? opts.sidecarFiles
+      : opts.sidecarMode && opts.activeFile
+        ? [opts.activeFile]
+        : [];
 
   return `<!DOCTYPE html>
 <html lang="en">
@@ -838,28 +1051,32 @@ export function renderInteractiveHtml(rawSource, options = {}) {
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>${escapeHtmlText(metadata.title)} — xspec</title>
+  ${opts.sidecarMode ? '<script src="/preload.js"></script>' : ""}
   <script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
-  ${renderStylesheet(opts.vscodeWebview)}
+  ${renderStylesheet(embeddedHost)}
 </head>
 <body class="bg-[var(--background)] text-[var(--foreground)] antialiased min-h-screen">
   <div class="max-w-4xl mx-auto px-5 py-5 space-y-4">
     <header class="sticky top-0 z-20 bg-[var(--card)] border border-[var(--border)] rounded-md px-3.5 py-2 flex flex-wrap items-center justify-between gap-3 shadow-sm text-xs">
-      <div class="flex items-center gap-2.5">
+      <div class="flex items-center gap-2.5 flex-wrap">
         <nav class="flex items-center gap-1 bg-[var(--background)] p-0.5 rounded border border-[var(--border)]" role="tablist">
           <button data-tab="interactive" type="button" class="tab-btn px-2.5 py-1 rounded font-medium">Specification</button>
           <button data-tab="markdown" type="button" class="tab-btn px-2.5 py-1 rounded font-medium">.md Preview</button>
           <button id="tab-btn-source" data-tab="source" type="button" class="tab-btn px-2.5 py-1 rounded font-medium">${initialSourceExt}</button>
         </nav>
+        ${opts.sidecarMode
+          ? `<select id="sidecar-file-select" aria-label="Active workspace specification" class="px-2 py-1 rounded border border-[var(--border)] bg-[var(--background)] text-[var(--foreground)] max-w-[220px] truncate">${sidecarSelectFiles.map((f) => `<option value="${escapeHtmlText(f)}"${f === opts.activeFile ? " selected" : ""}>${escapeHtmlText(f)}</option>`).join("")}</select>`
+          : ""}
         <span id="maturity-badge" class="text-[var(--muted-foreground)] font-mono"></span>
       </div>
-      <div class="flex items-center gap-2">
+      <div class="flex items-center gap-2 flex-wrap">
         <label class="flex items-center gap-1.5 text-[var(--muted-foreground)] cursor-pointer select-none hover:text-[var(--foreground)]">
           <input id="toggle-reactive" type="checkbox" class="accent-[var(--primary)]" /> Show reactive bounds
         </label>
-        ${!opts.vscodeWebview ? '<input id="viewer-file-input" type="file" accept=".mdo,.opt.md" class="hidden" /><button id="btn-open-file" type="button" class="px-2 py-1 rounded border border-[var(--border)] bg-[var(--background)] text-[var(--muted-foreground)] hover:text-[var(--foreground)] transition">Open File</button>' : ""}
+        ${!embeddedHost ? '<input id="viewer-file-input" type="file" accept=".mdo,.opt.md" class="hidden" /><button id="btn-open-file" type="button" class="px-2 py-1 rounded border border-[var(--border)] bg-[var(--background)] text-[var(--muted-foreground)] hover:text-[var(--foreground)] transition">Open File</button>' : ""}
         <button id="btn-toggle-comments" type="button" class="px-2 py-1 rounded border border-[var(--border)] bg-[var(--background)] text-[var(--muted-foreground)] hover:text-[var(--foreground)] transition">Comments (<span id="comments-count">0</span>)</button>
-        ${opts.vscodeWebview
-          ? '<button id="btn-undo" type="button" title="Undo (Ctrl+Z)" class="px-2 py-1 rounded border border-[var(--border)] bg-[var(--background)] text-[var(--muted-foreground)] hover:text-[var(--foreground)] transition">Undo</button><button id="btn-redo" type="button" title="Redo (Ctrl+Y / Ctrl+Shift+Z)" class="px-2 py-1 rounded border border-[var(--border)] bg-[var(--background)] text-[var(--muted-foreground)] hover:text-[var(--foreground)] transition">Redo</button><button id="btn-open-source" type="button" class="px-2 py-1 rounded border border-[var(--border)] bg-[var(--background)] text-[var(--muted-foreground)] hover:text-[var(--foreground)] transition">Raw Source</button>'
+        ${embeddedHost
+          ? `<button id="btn-undo" type="button" title="Undo (Ctrl+Z)" class="px-2 py-1 rounded border border-[var(--border)] bg-[var(--background)] text-[var(--muted-foreground)] hover:text-[var(--foreground)] transition">Undo</button><button id="btn-redo" type="button" title="Redo (Ctrl+Y / Ctrl+Shift+Z)" class="px-2 py-1 rounded border border-[var(--border)] bg-[var(--background)] text-[var(--muted-foreground)] hover:text-[var(--foreground)] transition">Redo</button>${opts.vscodeWebview ? '<button id="btn-open-source" type="button" class="px-2 py-1 rounded border border-[var(--border)] bg-[var(--background)] text-[var(--muted-foreground)] hover:text-[var(--foreground)] transition">Raw Source</button>' : ""}`
           : '<button id="btn-reset" type="button" class="px-2 py-1 rounded border border-[var(--border)] bg-[var(--background)] text-[var(--muted-foreground)] hover:text-[var(--foreground)] transition">Reset</button>'}
       </div>
     </header>
@@ -895,11 +1112,11 @@ export function renderInteractiveHtml(rawSource, options = {}) {
       <pre id="xspec-output" class="text-xs font-mono whitespace-pre-wrap leading-relaxed bg-[var(--background)] border border-[var(--border)] rounded p-4 overflow-x-auto text-[var(--code-foreground)]"></pre>
     </section>
   </div>
-  ${!opts.vscodeWebview ? `<div id="viewer-drop-overlay" class="hidden fixed inset-0 z-50 flex items-center justify-center bg-[var(--background)]/85 backdrop-blur-sm pointer-events-none"><div class="rounded-lg border-2 border-dashed border-[var(--primary)] bg-[var(--card)] px-8 py-6 text-center shadow-lg"><div class="text-sm font-semibold text-[var(--foreground)]">Drop a .mdo or .opt.md specification to open</div><div class="text-xs text-[var(--muted-foreground)] mt-1">Supports primary .mdo and Markdown-compatible .opt.md files</div></div></div>` : ""}
+  ${!embeddedHost ? `<div id="viewer-drop-overlay" class="hidden fixed inset-0 z-50 flex items-center justify-center bg-[var(--background)]/85 backdrop-blur-sm pointer-events-none"><div class="rounded-lg border-2 border-dashed border-[var(--primary)] bg-[var(--card)] px-8 py-6 text-center shadow-lg"><div class="text-sm font-semibold text-[var(--foreground)]">Drop a .mdo or .opt.md specification to open</div><div class="text-xs text-[var(--muted-foreground)] mt-1">Supports primary .mdo and Markdown-compatible .opt.md files</div></div></div>` : ""}
   <div id="menu-backdrop" class="hidden fixed inset-0 z-40 xspec-backdrop"></div>
   <div id="decision-menu" class="hidden fixed z-50 w-64 rounded-lg xspec-popover-surface overflow-hidden text-xs"></div>
   <div id="option-hover-card" class="hidden fixed z-50 w-80 rounded-lg xspec-popover-surface p-3.5 space-y-2.5 text-xs pointer-events-none"></div>
-  ${renderClientScript({ rawSource, highlightReactiveDefault: opts.highlightReactiveDefault, vscodeWebview: opts.vscodeWebview, activeFile: opts.activeFile }, browserRuntimeBundle)}
+  ${renderClientScript({ rawSource, highlightReactiveDefault: opts.highlightReactiveDefault, vscodeWebview: opts.vscodeWebview, sidecarMode: opts.sidecarMode, activeFile: opts.activeFile }, browserRuntimeBundle)}
 </body>
 </html>`;
 }

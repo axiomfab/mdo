@@ -107,7 +107,11 @@ test("installAll — happy path installs plugin, vsix, IDEs, and git hook; respe
 
     assert.equal(result.pluginPath, path.resolve(pluginTargetDir));
     assert.equal(fs.existsSync(path.join(pluginTargetDir, "plugin.json")), true);
-    assert.equal(fs.existsSync(path.join(pluginTargetDir, "sidecars")), false);
+    assert.equal(fs.existsSync(path.join(pluginTargetDir, "sidecars", "panel", "sidecar.json")), true);
+    assert.equal(
+      fs.existsSync(path.join(pluginTargetDir, "sidecars", "panel", "src", "browser-runtime.bundle.js")),
+      true
+    );
     assert.equal(result.vsixPath, fakeVsix);
     assert.equal(result.version, "0.1.0");
     assert.deepEqual(result.installedIdes, ["Mock IDE"]);
