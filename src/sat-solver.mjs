@@ -721,9 +721,13 @@ export function evaluateOptionCandidate(metadata, currentSelections, decisionId,
   }
 
   if (reasons.length === 0) {
-    const sat = solveSatAssignment(metadata.decisions, allClauses, testSelections);
-    if (!sat.satisfiable) {
-      reasons.push("Leads to an unsatisfiable combination with remaining decisions.");
+    const baselineWithoutDecision = { ...currentSelections, [decisionId]: null };
+    const baselineSat = solveSatAssignment(metadata.decisions, allClauses, baselineWithoutDecision);
+    if (baselineSat.satisfiable) {
+      const sat = solveSatAssignment(metadata.decisions, allClauses, testSelections);
+      if (!sat.satisfiable) {
+        reasons.push("Leads to an unsatisfiable combination with remaining decisions.");
+      }
     }
   }
 

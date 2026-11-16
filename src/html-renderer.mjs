@@ -472,8 +472,11 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
       }
       state.hoveredOptionId = optId;
       const bannerHtml = conflictReasons.length > 0
-        ? '<div class="rounded border border-[var(--error)] bg-[var(--background)] px-2 py-1.5 text-[var(--error)] space-y-1">' +
-            conflictReasons.map((r) => '<div class="flex flex-wrap items-center gap-1"><span>!</span>' + renderConstraintMessageHtml(r) + "</div>").join("") + "</div>"
+        ? '<div class="rounded border border-[var(--error)] bg-[var(--background)] px-2.5 py-2 space-y-1.5">' +
+            '<div class="font-semibold text-[var(--error)]">Conflict</div>' +
+            '<div class="space-y-1 text-[var(--error)]">' +
+            conflictReasons.map((r) => "<div>" + renderConstraintMessageHtml(r) + "</div>").join("") +
+            "</div></div>"
         : "";
       const headerDividerClass = hasBodySections ? " pb-2 border-b border-[var(--card-border)]" : "";
       const confidenceBadgeHtml = hasConfidence

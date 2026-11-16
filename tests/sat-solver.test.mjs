@@ -205,6 +205,12 @@ test("evaluateOptionCandidate warns on conflicting options and validates inputs"
   assert.equal(conflict.wouldConflict, true);
   assert.ok(conflict.reasons.length > 0);
 
+  // Unrelated decision outside a pre-existing UNSAT core should not be flagged
+  const preBroken = { lang: "cpp", state_store: "sqlite", packaging: "oci" };
+  const unrelatedOk = evaluateOptionCandidate(meta, preBroken, "packaging", "oci");
+  assert.equal(unrelatedOk.wouldConflict, false);
+  assert.equal(unrelatedOk.reasons.length, 0);
+
   assert.throws(() => evaluateOptionCandidate(null, current, "lang", "cpp"), /CRITICAL/);
   const badMeta = makeBaseMetadata();
   badMeta.constraints = ["lang == unknown_opt"];

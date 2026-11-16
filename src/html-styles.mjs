@@ -495,30 +495,34 @@ export function renderViewerStylesheet(options) {
 
     /* Interactive xspec pills, choice chips, and reactive bounds */
     .xspec-pill-open {
-      background: color-mix(in srgb, var(--success) 20%, var(--card));
-      border: 1.5px solid var(--success);
-      color: color-mix(in srgb, var(--success) 65%, var(--foreground));
-      box-shadow: 0 1px 6px color-mix(in srgb, var(--success) 18%, transparent);
+      background: color-mix(in srgb, var(--success) 11%, color-mix(in srgb, var(--foreground) 6%, var(--card)));
+      border: 1.5px solid color-mix(in srgb, var(--success) 52%, var(--muted-foreground));
+      color: color-mix(in srgb, var(--success) 32%, var(--foreground));
     }
-    .xspec-pill-open:hover { background: color-mix(in srgb, var(--success) 28%, var(--card)); }
+    .xspec-pill-open:hover {
+      background: color-mix(in srgb, var(--success) 16%, color-mix(in srgb, var(--foreground) 8%, var(--card)));
+    }
     .xspec-pill-undecided {
-      background: color-mix(in srgb, var(--warning) 20%, var(--card));
-      border: 1.5px dashed var(--warning);
-      color: color-mix(in srgb, var(--warning) 70%, var(--foreground));
+      background: color-mix(in srgb, var(--warning) 10%, color-mix(in srgb, var(--foreground) 5%, var(--card)));
+      border: 1.5px dashed color-mix(in srgb, var(--warning) 55%, var(--muted-foreground));
+      color: color-mix(in srgb, var(--warning) 42%, var(--foreground));
     }
     .xspec-pill-locked {
-      background: color-mix(in srgb, var(--foreground) 10%, var(--card));
-      border: 1.5px solid color-mix(in srgb, var(--foreground) 38%, var(--border));
-      color: var(--foreground);
+      background: color-mix(in srgb, var(--success) 4%, color-mix(in srgb, var(--foreground) 8%, var(--card)));
+      border: 1.5px solid color-mix(in srgb, var(--success) 18%, color-mix(in srgb, var(--foreground) 34%, var(--border)));
+      color: color-mix(in srgb, var(--success) 10%, var(--foreground));
     }
-    .xspec-pill-locked:hover { background: color-mix(in srgb, var(--foreground) 15%, var(--card)); }
+    .xspec-pill-locked:hover {
+      background: color-mix(in srgb, var(--success) 6%, color-mix(in srgb, var(--foreground) 12%, var(--card)));
+    }
     .xspec-pill-conflict {
-      background: color-mix(in srgb, var(--error) 22%, var(--card));
-      border: 1.5px solid var(--error);
-      color: color-mix(in srgb, var(--error) 75%, var(--foreground));
-      box-shadow: 0 1px 6px color-mix(in srgb, var(--error) 22%, transparent);
+      background: color-mix(in srgb, var(--error) 12%, color-mix(in srgb, var(--foreground) 5%, var(--card)));
+      border: 1.5px solid color-mix(in srgb, var(--error) 58%, var(--muted-foreground));
+      color: color-mix(in srgb, var(--error) 48%, var(--foreground));
     }
-    .xspec-pill-conflict:hover { background: color-mix(in srgb, var(--error) 30%, var(--card)); }
+    .xspec-pill-conflict:hover {
+      background: color-mix(in srgb, var(--error) 18%, color-mix(in srgb, var(--foreground) 7%, var(--card)));
+    }
     .xspec-pill-active-trigger { position: relative; z-index: 45; }
     .xspec-decision-pill.xspec-decision-hover-target {
       outline: 2px solid var(--accent);

@@ -5,8 +5,8 @@ decisions:
   lang:
     label: "Programming Language"
     category: "Runtime"
-    status: open
-    selected: null
+    status: locked
+    selected: python
     confidence:
       cpp: 70
       python: 20
@@ -58,7 +58,7 @@ decisions:
     label: "Wire Protocol"
     category: "Networking"
     status: open
-    selected: null
+    selected: grpc
     confidence:
       grpc: 80
       http_json: 20
@@ -90,7 +90,7 @@ decisions:
   state_store:
     label: "Local Store"
     category: "Storage"
-    status: "open"
+    status: open
     selected: null
     confidence:
       rocksdb: 60
