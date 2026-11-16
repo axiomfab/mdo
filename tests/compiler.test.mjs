@@ -1183,7 +1183,11 @@ Use <Decision id="auth" /> and <Decision id="limiter" />.
       getElementById: getEl,
       querySelector: () => null,
       querySelectorAll: () => [],
-      addEventListener() {},
+      addEventListener(type, fn) {
+        ctx._listeners = ctx._listeners || {};
+        ctx._listeners[type] = ctx._listeners[type] || [];
+        ctx._listeners[type].push(fn);
+      },
     },
     window: { innerWidth: 1024, innerHeight: 768, location: { search: "" }, addEventListener() {} },
   });
@@ -1200,6 +1204,34 @@ Use <Decision id="auth" /> and <Decision id="limiter" />.
   assert.match(menuHtml, /title="Authentication Mode = Mutual TLS \(SPIFFE\)"/);
   assert.match(menuHtml, /<span class="xspec-formula-op">⇒<\/span>/);
   assert.match(menuHtml, /title="Rate Limiting Strategy = Token Bucket"/);
+
+  // Selected open option shows toggleable deselect hint & hover symbol, no Leave undecided row, icon-only lock button
+  assert.doesNotMatch(menuHtml, /Leave undecided/);
+  assert.doesNotMatch(menuHtml, /data-clear-decision/);
+  assert.match(menuHtml, /xspec-option-toggleable/);
+  assert.match(menuHtml, /Click to clear/);
+  assert.match(menuHtml, /xspec-opt-sym-hover/);
+  assert.match(menuHtml, /data-lock="auth" aria-label="Lock choice" title="Lock choice"/);
+  assert.doesNotMatch(menuHtml, />Lock choice</);
+
+  // Re-clicking the currently selected open option clears it to undecided (null)
+  const reClickBtn = {
+    getAttribute(attr) {
+      if (attr === "data-pick-decision") return "auth";
+      if (attr === "data-pick-option") return "mtls";
+      return null;
+    },
+  };
+  for (const handler of ctx._listeners.click || []) {
+    handler({
+      target: {
+        closest(sel) {
+          return sel === "[data-pick-option]" ? reClickBtn : null;
+        },
+      },
+    });
+  }
+  assert.match(ctx.computeLiveOutput(), /selected:\s*null/);
 
   ctx.showOptionHoverCard("auth", "mtls", fakeTrigger);
   const hoverHtml = getEl("option-hover-card").innerHTML;

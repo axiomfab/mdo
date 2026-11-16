@@ -6,7 +6,7 @@ decisions:
     label: "Authentication Mode"
     category: "Security"
     status: open
-    selected: null
+    selected: mtls
     rationale: "Default to stateless OIDC JWTs while ingress exposure and quota tiers are finalized."
     options:
       mtls:
@@ -32,8 +32,8 @@ decisions:
   rate_limiter:
     label: "Rate Limiting Strategy"
     category: "Traffic"
-    status: open
-    selected: null
+    status: "open"
+    selected: sliding_window
     rationale: ""
     options:
       token_bucket:
@@ -122,6 +122,14 @@ Traffic enters the gateway through <Decision id="exposure" />, which combines wi
 
 <When expr="exposure == public_edge || (exposure == partner_b2b && rate_limiter == sliding_window)">
 - **Zero-Trust Edge Hardening:** Enforce OWASP WAF inspection, JWT `jti` replay deduplication, and strict per-tenant `X-RateLimit-Remaining` headers across regions.
+
+<When expr="rate_limiter == sliding_window">
+- **Distributed Edge Throttling:** Propagate abuse-score bans across PoPs via Redis pub/sub within `500 ms`.
+</When>
+
+<When expr="rate_limiter == token_bucket">
+- **Edge Burst Shield:** Enforce per-PoP token buckets in front of upstream origin pools.
+</When>
 </When>
 
 <When expr="(exposure == partner_b2b && rate_limiter == token_bucket) || (exposure == internal_mesh && rate_limiter == sliding_window)">

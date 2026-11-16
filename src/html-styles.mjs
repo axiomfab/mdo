@@ -597,14 +597,14 @@ export function renderViewerStylesheet(options) {
       gap: 4px;
     }
     .xspec-when-branch-btn {
-      min-height: 24px;
-      height: auto;
-      padding: 2px 8px;
-      border-radius: 3px;
-      border: 1px solid var(--vscode-widget-border, var(--border));
+      padding: 1px 7px;
+      border-radius: 4px;
+      border: 1px solid color-mix(in srgb, var(--accent) 42%, var(--vscode-widget-border, var(--border)));
       background: var(--vscode-editor-background, var(--background));
       color: var(--vscode-foreground, var(--foreground));
       font-size: 11.5px;
+      font-weight: 600;
+      line-height: 1.4;
       display: inline-flex;
       align-items: center;
       gap: 6px;
@@ -612,7 +612,8 @@ export function renderViewerStylesheet(options) {
       cursor: pointer;
     }
     .xspec-when-branch-btn:hover {
-      background: var(--vscode-toolbar-hoverBackground, rgba(90, 93, 94, 0.31));
+      background: color-mix(in srgb, var(--accent) 12%, var(--vscode-editor-background, var(--background)));
+      border-color: color-mix(in srgb, var(--accent) 70%, var(--vscode-widget-border, var(--border)));
     }
     .xspec-when-branch-btn.xspec-when-branch-btn-active {
       border-color: var(--vscode-focusBorder, var(--primary));
@@ -771,6 +772,11 @@ export function renderViewerStylesheet(options) {
     .xspec-option-row:hover { background: color-mix(in srgb, var(--foreground) 15%, var(--card)); }
     .xspec-option-selected { background: color-mix(in srgb, var(--success) 16%, var(--card)); }
     .xspec-option-conflict { background: color-mix(in srgb, var(--error) 18%, var(--card)); }
+    .xspec-opt-sym-hover { display: none; }
+    .xspec-option-toggleable:hover .xspec-opt-sym-default { display: none; }
+    .xspec-option-toggleable:hover .xspec-opt-sym-hover { display: inline; }
+    .xspec-opt-deselect-hint { color: var(--vscode-descriptionForeground, var(--muted-foreground)); opacity: 0.78; }
+    .xspec-option-toggleable:hover .xspec-opt-deselect-hint { opacity: 1; color: var(--foreground); }
     .xspec-menu-conflict-banner {
       background: color-mix(in srgb, var(--error) 16%, var(--card));
       border-bottom: 1px solid color-mix(in srgb, var(--error) 45%, var(--border));

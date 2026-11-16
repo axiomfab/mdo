@@ -411,7 +411,8 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
       menu.innerHTML = "";
     }
 
-    const LOCK_ICON_SVG = '<svg class="w-3 h-3 text-[var(--foreground)] opacity-75 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-label="Locked"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>';
+    const LOCK_ICON_SVG = '<svg class="w-3.5 h-3.5 text-[var(--foreground)] opacity-80 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>';
+    const UNLOCK_ICON_SVG = '<svg class="w-3.5 h-3.5 text-[var(--foreground)] opacity-80 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 9.9-1"/></svg>';
 
     function renderConstraintMessageHtml(msg) {
       const exprs = (parsedAst.constraintGraph && Array.isArray(parsedAst.constraintGraph.expressions))
@@ -484,26 +485,36 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
 
       const rowsHtml = Object.entries(d.options).map(([optId, opt]) => {
         const isSelected = activeOptId === optId;
+        const canDeselect = isSelected && !isLocked;
         const candidateCheck = evaluateOptionCandidate(meta, resolved.effectiveSelections, decisionId, optId);
         const rowBg = isSelected && hasConflict ? "xspec-option-conflict font-semibold text-[var(--error)]" : isSelected ? "xspec-option-selected font-semibold" : "";
-        const sym = isSelected && hasConflict ? "!" : isSelected ? (isLocked ? LOCK_ICON_SVG : "✓") : candidateCheck.wouldConflict ? "!" : "";
+        const sym = isSelected && hasConflict
+          ? (canDeselect ? '<span class="xspec-opt-sym-default">!</span><span class="xspec-opt-sym-hover">×</span>' : "!")
+          : isSelected
+            ? (isLocked ? LOCK_ICON_SVG : '<span class="xspec-opt-sym-default">✓</span><span class="xspec-opt-sym-hover">×</span>')
+            : (candidateCheck.wouldConflict ? "!" : "");
+        const rightHint = canDeselect
+          ? '<span class="xspec-opt-deselect-hint text-[10px] font-normal shrink-0">Click to clear</span>'
+          : (impliedTargets.has(optId) && !isSelected ? '<span class="text-[10px] text-[var(--accent)] shrink-0">Implied</span>' : "");
         return '<button type="button" data-pick-decision="' + escapeHtml(decisionId) + '" data-pick-option="' + escapeHtml(optId) + '" ' +
+          (isSelected ? 'data-selected-opt="true" ' : "") +
+          (canDeselect ? 'title="Click again to leave undecided" ' : "") +
           (isLocked ? 'data-disabled-opt="true" ' : "") +
-          'class="option-row xspec-option-row w-full text-left px-3 py-2 flex items-center justify-between gap-2 ' + rowBg + '">' +
-          '<span class="flex items-center gap-2 min-w-0"><span class="w-4 shrink-0">' + sym + '</span><span class="truncate">' + escapeHtml(opt.label) + '</span></span>' +
-          (impliedTargets.has(optId) && !isSelected ? '<span class="text-[10px] text-[var(--accent)]">Implied</span>' : "") + "</button>";
+          'class="option-row xspec-option-row ' + (canDeselect ? "xspec-option-toggleable " : "") + 'w-full text-left px-3 py-2 flex items-center justify-between gap-2 ' + rowBg + '">' +
+          '<span class="flex items-center gap-2 min-w-0"><span class="w-4 shrink-0 inline-flex items-center justify-center">' + sym + '</span><span class="truncate">' + escapeHtml(opt.label) + '</span></span>' +
+          rightHint + "</button>";
       }).join("");
 
       const lockCheck = isLocked ? { canLock: true, reason: null } : activeOptId ? canLockDecision(meta, decisionId, activeOptId) : { canLock: false, reason: "Select an option first." };
+      const lockTitle = isLocked ? "Unlock choice" : lockCheck.canLock ? "Lock choice" : (lockCheck.reason || "Select an option first.");
       const menu = document.getElementById("decision-menu");
       menu.innerHTML =
         '<div class="px-3 py-2 xspec-popover-header flex items-center justify-between"><span class="font-semibold truncate">' + escapeHtml(d.label) + "</span>" +
         '<span class="font-mono">' + (hasConflict ? "Conflict" : isLocked ? "Locked" : "Open") + "</span></div>" +
         (hasConflict ? '<div class="px-3 py-2 xspec-menu-conflict-banner">' + decConflicts.map((m) => "<div>" + renderConstraintMessageHtml(m) + "</div>").join("") + "</div>" : "") +
         '<div id="decision-options-list" class="divide-y divide-[var(--border)]">' + rowsHtml + "</div>" +
-        (!isLocked && activeOptId !== null ? '<button type="button" data-clear-decision="' + escapeHtml(decisionId) + '" class="xspec-option-row w-full text-left px-3 py-2 text-[var(--muted-foreground)] border-t border-[var(--border)]">Leave undecided</button>' : "") +
         '<div class="px-3 py-2 xspec-popover-header border-t border-[var(--border)] border-b-0 flex items-center justify-between gap-2">' +
-          '<button type="button" data-lock="' + escapeHtml(decisionId) + '" ' + (!isLocked && !lockCheck.canLock ? 'disabled title="' + escapeHtml(lockCheck.reason || "") + '" ' : "") + 'class="px-2 py-1 rounded border border-[var(--border)] bg-[var(--card)]">' + (isLocked ? "Unlock choice" : "Lock choice") + "</button>" +
+          '<button type="button" data-lock="' + escapeHtml(decisionId) + '" aria-label="' + escapeHtml(lockTitle) + '" title="' + escapeHtml(lockTitle) + '" ' + (!isLocked && !lockCheck.canLock ? "disabled " : "") + 'class="px-2 py-1.5 rounded border border-[var(--border)] bg-[var(--card)] inline-flex items-center justify-center' + (!isLocked && !lockCheck.canLock ? " opacity-45 cursor-not-allowed" : "") + '">' + (isLocked ? UNLOCK_ICON_SVG : LOCK_ICON_SVG) + "</button>" +
           '<div class="flex gap-1.5"><button type="button" data-comment-decision="' + escapeHtml(decisionId) + '" class="px-2 py-1 rounded border border-[var(--border)] bg-[var(--card)]">Comment</button>' +
           (isLocked ? '<button type="button" data-materialize-one="' + escapeHtml(decisionId) + '" class="px-2 py-1 rounded bg-[var(--primary)] text-[var(--primary-foreground)]">Materialize</button>' : "") +
           "</div></div>";
@@ -692,19 +703,9 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
         const decId = pickBtn.getAttribute("data-pick-decision");
         const optId = pickBtn.getAttribute("data-pick-option");
         if (decId && optId) {
-          const { baseSource, edits } = applySourceMutation(spliceDecisionSelection(liveSource, decId, optId, parsedAst));
-          closeDecisionMenu();
-          renderAll();
-          notifyHostSync(baseSource, edits);
-        }
-        return;
-      }
-
-      const clearBtn = e.target.closest("[data-clear-decision]");
-      if (clearBtn) {
-        const decId = clearBtn.getAttribute("data-clear-decision");
-        if (decId) {
-          const { baseSource, edits } = applySourceMutation(spliceDecisionSelection(liveSource, decId, null, parsedAst));
+          const currentEffective = parsedAst.constraintGraph.resolved.effectiveSelections[decId];
+          const nextValue = currentEffective === optId ? null : optId;
+          const { baseSource, edits } = applySourceMutation(spliceDecisionSelection(liveSource, decId, nextValue, parsedAst));
           closeDecisionMenu();
           renderAll();
           notifyHostSync(baseSource, edits);

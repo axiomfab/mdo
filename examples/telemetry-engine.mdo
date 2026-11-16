@@ -5,8 +5,8 @@ decisions:
   lang:
     label: "Programming Language"
     category: "Runtime"
-    status: locked
-    selected: java
+    status: open
+    selected: null
     rationale: ""
     options:
       python:
@@ -50,8 +50,8 @@ decisions:
   protocol:
     label: "Wire Protocol"
     category: "Networking"
-    status: "locked"
-    selected: "grpc"
+    status: open
+    selected: null
     rationale: "Strict Protobuf contracts and HTTP/2 multiplexing already validated with gateway firmware."
     options:
       grpc:
@@ -78,7 +78,7 @@ decisions:
     label: "Local Store"
     category: "Storage"
     status: "open"
-    selected: duckdb
+    selected: null
     rationale: ""
     options:
       sqlite_wal:
@@ -115,7 +115,7 @@ decisions:
     label: "Release Artifact"
     category: "Operations"
     status: "open"
-    selected: "distroless_oci"
+    selected: null
     rationale: ""
     options:
       distroless_oci:
