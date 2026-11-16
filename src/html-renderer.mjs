@@ -414,6 +414,20 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
 
     const LOCK_ICON_SVG = '<svg class="w-3.5 h-3.5 text-[var(--foreground)] opacity-80 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>';
     const UNLOCK_ICON_SVG = '<svg class="w-3.5 h-3.5 text-[var(--foreground)] opacity-80 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 9.9-1"/></svg>';
+    const STAR_SVG_PATH = "M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z";
+
+    function renderConfidenceStarsHtml(pct) {
+      const step = 100 / 3;
+      const stars = [0, 1, 2].map((idx) => {
+        const fill = Math.max(0, Math.min(100, ((pct - idx * step) / step) * 100));
+        return '<span class="xspec-star-slot">' +
+          '<svg width="11" height="11" viewBox="0 0 24 24" class="xspec-star-bg" fill="currentColor" aria-hidden="true"><path d="' + STAR_SVG_PATH + '"/></svg>' +
+          '<span class="xspec-star-fill" style="width:' + fill.toFixed(1) + '%"><svg width="11" height="11" viewBox="0 0 24 24" class="xspec-star-fg" fill="currentColor" aria-hidden="true"><path d="' + STAR_SVG_PATH + '"/></svg></span>' +
+        "</span>";
+      }).join("");
+      const tip = "Recommendation: " + pct + "%";
+      return '<span class="xspec-confidence-stars" title="' + escapeHtml(tip) + '" aria-label="' + escapeHtml(tip) + '">' + stars + "</span>";
+    }
 
     function renderConstraintMessageHtml(msg) {
       const exprs = (parsedAst.constraintGraph && Array.isArray(parsedAst.constraintGraph.expressions))
@@ -463,7 +477,11 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
         : "";
       const headerDividerClass = hasBodySections ? " pb-2 border-b border-[var(--card-border)]" : "";
       const confidenceBadgeHtml = hasConfidence
-        ? '<span class="text-[11px] font-mono px-1.5 py-0.5 rounded bg-[var(--background)] border border-[var(--border)] text-[var(--muted-foreground)] shrink-0">' + optConfidencePct + "%</span>"
+        ? '<div class="pt-0.5"><span class="inline-flex items-center gap-1.5 text-[11px] px-1.5 py-0.5 rounded bg-[var(--background)] border border-[var(--border)] text-[var(--muted-foreground)]">' +
+          '<span class="uppercase tracking-wider text-[10px]">Recommendation:</span>' +
+          '<span class="font-mono font-semibold text-[var(--foreground)]">' + optConfidencePct + "%</span>" +
+          renderConfidenceStarsHtml(optConfidencePct) +
+          "</span></div>"
         : "";
       const detailsHtml = detailsList.length > 0
         ? '<div><div class="font-semibold text-[var(--foreground)]">Details</div><ul class="space-y-1">' +
@@ -486,7 +504,8 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
       const hoverCard = document.getElementById("option-hover-card");
       hoverCard.innerHTML =
         '<div class="space-y-0.5' + headerDividerClass + '">' +
-        '<div class="flex items-center justify-between gap-2"><div class="font-semibold">' + escapeHtml(opt.label) + "</div>" + confidenceBadgeHtml + "</div>" +
+        '<div class="font-semibold">' + escapeHtml(opt.label) + "</div>" +
+        confidenceBadgeHtml +
         (hasSummary ? '<div class="text-[var(--muted-foreground)]">' + escapeHtml(opt.summary) + "</div>" : "") + "</div>" +
         bannerHtml + detailsHtml + prosHtml + consHtml + constraintsHtml;
       hoverCard.classList.remove("hidden");
@@ -515,9 +534,12 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
       const impliedTargets = new Set((resolved.impliedBy[decisionId] || []).map((i) => i.targetOptionId));
       const isLocked = d.status === "locked";
       const confidencePctMap = computeConfidencePercentages(d);
-      const maxPct = confidencePctMap ? Math.max(...Object.values(confidencePctMap)) : 0;
+      const optionEntries = Object.entries(d.options);
+      if (confidencePctMap) {
+        optionEntries.sort(([aId], [bId]) => (confidencePctMap[bId] ?? 0) - (confidencePctMap[aId] ?? 0));
+      }
 
-      const rowsHtml = Object.entries(d.options).map(([optId, opt]) => {
+      const rowsHtml = optionEntries.map(([optId, opt]) => {
         const isSelected = activeOptId === optId;
         const canDeselect = isSelected && !isLocked;
         const candidateCheck = evaluateOptionCandidate(meta, resolved.effectiveSelections, decisionId, optId);
@@ -528,14 +550,12 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
             ? (isLocked ? LOCK_ICON_SVG : '<span class="xspec-opt-sym-default">✓</span><span class="xspec-opt-sym-hover">×</span>')
             : (candidateCheck.wouldConflict ? "!" : "");
         const pct = confidencePctMap ? confidencePctMap[optId] : null;
-        const pctBadge = typeof pct === "number"
-          ? '<span class="text-[11px] font-mono shrink-0 ' + (pct === maxPct && pct > 0 ? "font-semibold text-[var(--accent)]" : "text-[var(--muted-foreground)]") + '">' + pct + "%</span>"
-          : "";
+        const starsHtml = typeof pct === "number" ? renderConfidenceStarsHtml(pct) : "";
         const statusHint = canDeselect
           ? '<span class="xspec-opt-deselect-hint text-[10px] font-normal shrink-0">Click to clear</span>'
           : (impliedTargets.has(optId) && !isSelected ? '<span class="text-[10px] text-[var(--accent)] shrink-0">Implied</span>' : "");
-        const rightHint = pctBadge || statusHint
-          ? '<span class="flex items-center gap-1.5 shrink-0">' + statusHint + pctBadge + "</span>"
+        const rightHint = starsHtml || statusHint
+          ? '<span class="flex items-center gap-1.5 shrink-0">' + statusHint + starsHtml + "</span>"
           : "";
         return '<button type="button" data-pick-decision="' + escapeHtml(decisionId) + '" data-pick-option="' + escapeHtml(optId) + '" ' +
           (isSelected ? 'data-selected-opt="true" ' : "") +
@@ -553,8 +573,7 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
       const lockTitle = isLocked ? "Unlock choice" : lockCheck.canLock ? "Lock choice" : (lockCheck.reason || "Select an option first.");
       const menu = document.getElementById("decision-menu");
       menu.innerHTML =
-        '<div class="px-3 py-2 xspec-popover-header flex items-center justify-between"><span class="font-semibold truncate">' + escapeHtml(d.label) + "</span>" +
-        '<span class="font-mono">' + (hasConflict ? "Conflict" : isLocked ? "Locked" : "Open") + "</span></div>" +
+        '<div class="px-3 py-2 xspec-popover-header flex items-center justify-between"><span class="font-semibold truncate">' + escapeHtml(d.label) + "</span></div>" +
         rationaleHtml +
         '<div id="decision-options-list" class="divide-y divide-[var(--border)]">' + rowsHtml + "</div>" +
         '<div class="px-3 py-2 xspec-popover-header border-t border-[var(--border)] border-b-0 flex items-center justify-between gap-2">' +

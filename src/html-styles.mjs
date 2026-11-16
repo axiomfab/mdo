@@ -782,6 +782,11 @@ export function renderViewerStylesheet(options) {
     .xspec-option-toggleable:hover .xspec-opt-sym-hover { display: inline; }
     .xspec-opt-deselect-hint { color: var(--vscode-descriptionForeground, var(--muted-foreground)); opacity: 0.78; }
     .xspec-option-toggleable:hover .xspec-opt-deselect-hint { opacity: 1; color: var(--foreground); }
+    .xspec-confidence-stars { display: inline-flex; align-items: center; gap: 1px; }
+    .xspec-star-slot { position: relative; width: 11px; height: 11px; display: inline-block; flex-shrink: 0; }
+    .xspec-star-bg { color: var(--border); display: block; }
+    .xspec-star-fill { position: absolute; inset: 0; overflow: hidden; }
+    .xspec-star-fg { color: var(--accent); display: block; }
     .xspec-backdrop { background: color-mix(in srgb, var(--background) 62%, transparent); backdrop-filter: blur(1.5px); }
   </style>`;
 }

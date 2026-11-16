@@ -1200,7 +1200,7 @@ Use <Decision id="auth" /> and <Decision id="limiter" />.
   };
   ctx.openDecisionMenu("auth", fakeTrigger);
   const menuHtml = getEl("decision-menu").innerHTML;
-  assert.match(menuHtml, />Conflict</);
+  assert.doesNotMatch(menuHtml, />Conflict</);
   assert.doesNotMatch(menuHtml, /xspec-menu-conflict-banner/);
 
   // Selected open option shows toggleable deselect hint & hover symbol, no Leave undecided row, icon-only lock button
@@ -1406,17 +1406,23 @@ Tier: <Decision id="tier" /> / TZ: <Decision id="tz" />.
     getBoundingClientRect: () => ({ left: 10, right: 120, top: 10, bottom: 32 }),
   };
 
-  // Dropdown menu shows rationale + 50% badges
+  // Dropdown menu shows rationale + 3 fractional stars, omits "Open" and "Option | Confidence" subheader
   ctx.openDecisionMenu("tier", trigger);
   const tierMenuHtml = getEl("decision-menu").innerHTML;
   assert.match(tierMenuHtml, /50\/50 split pending load test benchmarks\./);
-  assert.equal((tierMenuHtml.match(/>50%</g) || []).length, 2);
+  assert.doesNotMatch(tierMenuHtml, />Open</);
+  assert.doesNotMatch(tierMenuHtml, />Confidence<\/span>/);
+  assert.equal((tierMenuHtml.match(/title="Recommendation: 50%"/g) || []).length, 2);
+  assert.equal((tierMenuHtml.match(/class="xspec-star-slot"/g) || []).length, 6);
+  assert.match(tierMenuHtml, /class="xspec-confidence-stars"/);
 
-  // Hover card on `standard` renders Details + 50% badge and omits Pros/Cons headers
+  // Hover card on `standard` renders Recommendation: 50% + 3 stars + Details and omits Pros/Cons headers
   ctx.showOptionHoverCard("tier", "standard", trigger);
   const standardHover = getEl("option-hover-card");
   assert.equal(standardHover.classList.contains("hidden"), false);
+  assert.match(standardHover.innerHTML, /Recommendation:/);
   assert.match(standardHover.innerHTML, />50%</);
+  assert.match(standardHover.innerHTML, /class="xspec-confidence-stars"/);
   assert.match(standardHover.innerHTML, />Details<\/div>/);
   assert.match(standardHover.innerHTML, /• 4 GB RAM ceiling/);
   assert.doesNotMatch(standardHover.innerHTML, />Pros<\/div>/);
