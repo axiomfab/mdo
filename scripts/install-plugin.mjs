@@ -2,7 +2,11 @@ import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
 import { fileURLToPath } from "node:url";
-import { bundleSourcesToDir } from "./build-extension.mjs";
+import {
+  buildBrowserRuntimeBundleCode,
+  bundleSkillCliToDir,
+  bundleSourcesToDir,
+} from "./build-extension.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = path.resolve(__dirname, "..");
@@ -64,7 +68,8 @@ function syncDirectoryInPlace(srcDir, destDir) {
 
 /**
  * Validates that an Antigravity plugin source directory contains a valid `plugin.json`,
- * `skills/xspec/SKILL.md`, and `sidecars/panel/` (`sidecar.json` + `main.mjs`) UI bundle.
+ * `skills/xspec/SKILL.md`, `skills/xspec/scripts/xspec-cli.mjs`, and `sidecars/panel/`
+ * (`sidecar.json` + `main.mjs`) UI bundle.
  * @param {string} pluginDir
  * @returns {{ pluginDir: string, manifest: Record<string, unknown>, sidecarConfig: Record<string, unknown> }}
  */
@@ -117,6 +122,11 @@ export function validatePluginBundle(pluginDir) {
   const skillPath = path.join(resolvedPluginDir, "skills", "xspec", "SKILL.md");
   if (!fs.existsSync(skillPath) || !fs.statSync(skillPath).isFile()) {
     throw new Error(`CRITICAL: Missing agent skill file at ${skillPath}`);
+  }
+
+  const skillCliPath = path.join(resolvedPluginDir, "skills", "xspec", "scripts", "xspec-cli.mjs");
+  if (!fs.existsSync(skillCliPath) || !fs.statSync(skillCliPath).isFile()) {
+    throw new Error(`CRITICAL: Missing skill validator CLI entrypoint at ${skillCliPath}`);
   }
 
   const sidecarJsonPath = path.join(resolvedPluginDir, "sidecars", "panel", "sidecar.json");
@@ -214,8 +224,12 @@ export function installAntigravityPlugin(targetOrOptions = {}) {
 
   syncDirectoryInPlace(resolvedPluginDir, resolvedTargetDir);
 
+  const runtimeBundleCode = buildBrowserRuntimeBundleCode();
   const targetSidecarSrc = path.join(resolvedTargetDir, "sidecars", "panel", "src");
-  bundleSourcesToDir(targetSidecarSrc);
+  bundleSourcesToDir(targetSidecarSrc, { runtimeBundleCode });
+
+  const targetSkillScripts = path.join(resolvedTargetDir, "skills", "xspec", "scripts");
+  bundleSkillCliToDir(targetSkillScripts, { runtimeBundleCode });
 
   return resolvedTargetDir;
 }

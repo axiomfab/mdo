@@ -5,38 +5,159 @@ description: Author, validate, review comments, and materialize interactive .mdo
 
 # xspec Interactive Specifications (`.mdo` / `.opt.md`)
 
-Use this skill when creating, editing, validating, reviewing comments in, or materializing interactive specification files:
+Use this skill when creating, editing, validating, reviewing comments in, or materializing interactive specification files in **any** workspace:
 
 - **`.mdo`** (*Markdown with Optionality*) — primary default extension for xspec specifications.
 - **`.opt.md`** — compound alias for zero-config compatibility with platforms that only render `.md` files (GitHub, GitLab, Obsidian).
-- **`.md`** — compiled/materialized output only; plain `.md` files are never treated as interactive xspec specifications.
+- **`.md`** — compiled/materialized output only; plain `.md` files are rejected as specification inputs.
 
-## Format Overview
+## Strict Schema & Syntax Rules
 
-1. **YAML Frontmatter:**
-   - `title`, `version`
-   - `decisions.<id>`: `{ label, category?, status: "open" | "locked", selected: "<optionId>" | null, confidence?: { <optId>: <number> }, rationale?, options }`
-   - `decisions.<id>.options.<optId>`: `{ label, summary?, details?: [...], pros?: [...], cons?: [...], tokens?: { ... } }`
-   - **Authoring Guidance:**
-     - Only `label` is required on an option. Use `summary` + `details` (`string[]`) for neutral facts/specs, and include `pros` and/or `cons` (`string[]`) only when genuine trade-offs exist—never invent filler downsides on simple choices.
-     - Express recommendations via `decisions.<id>.confidence` using coarse relative weights normalized to `%` (e.g., `{ cpp: 80, python: 15, java: 5 }` or `{ a: 50, b: 50 }` for a toss-up) alongside `rationale`; omit `confidence` on purely stylistic choices.
-   - `constraints`: optional list of boolean expressions using `==`, `!=`, `!`, `&&`, `||`, `=>`, `<=>`, parentheses (e.g., `"lang == cpp => state_store == rocksdb"`).
-   - `comments`: optional list of inline review threads (`{ id, target, text, resolved, created_at }`).
+Authoring errors fail fast during validation. Follow every rule below literally:
 
-2. **Inline Document Tags:**
-   - `<Decision id="..." />` — inline dropdown inside prose sentences.
-   - `<Choice id="..." field="..." />` — inline reactive token substitution.
-   - `<When expr="...">...</When>` — conditional prose/code blocks using boolean formulas (`==`, `!=`, `!`, `&&`, `||`, `=>`, `<=>`, `(...)`) evaluated via 3-valued SAT modal truth (`true` / `false` / `unknown`); adjacent contingent blocks verified as mutually exclusive by SAT automatically collapse into a 1-line `1 of k` / `0–1 of k` branch switcher in **`Preview`** and simplify during partial materialization.
-   - `<Constraint expr="..." />` — inline boolean constraint compiled into the same DPLL SAT graph as frontmatter `constraints:`.
+### 1. YAML Frontmatter Rules
+- **Fence placement:** Start on **line 1** with `---` and close with `---`. Frontmatter cannot be empty and must parse to a key-value mapping.
+- **Indentation:** Use **2-space indentation** (multiples of 2 spaces). **Tabs (`\t`) are forbidden.**
+- **Quoting:** Always double-quote any scalar string containing `": "` (e.g., `auth_header: "Authorization: Bearer <token>"`), `#`, or leading/trailing whitespace.
+- **No dangling empty keys:** Never leave `key:` without a scalar value or nested block; use `""`, `[]`, or `{}` explicitly.
+- **Inline collections:** Inline arrays (`["a", "b"]`) must contain non-empty strings with no trailing commas; inline maps (`{ a: 70, b: 30 }`) accept scalar values only.
 
-## Hybrid Interactive UI & CLI Workflow
+### 2. Identifiers (`^[a-z][a-z0-9_]*$`)
+- Every `<decisionId>` under `decisions` and every `<optionId>` under `decisions.<id>.options` **must match `^[a-z][a-z0-9_]*$`** (lowercase ASCII letter followed only by lowercase letters, digits, or underscores).
+- **Never use hyphens (`-`), uppercase letters, spaces, or leading digits** in decision or option IDs (write `state_store` and `jwt_oidc`, never `state-store` or `jwt-oidc`).
 
-- **Antigravity 2.0 Auxiliary Side Pane (`xspec Explorer`):** Inside Antigravity 2.0, surface the UI pill `[xspec Explorer](sidecar://xspec/panel/)` (using `ui-plugin-navigation` conventions when the `xspec` plugin is enabled) so the user can view and edit `.mdo` and `.opt.md` dropdowns, Pros/Cons hover cards, SAT lock guards, and inline comments live in the right-hand auxiliary pane with Undo/Redo and automatic disk sync.
+### 3. Top-Level Metadata Fields
+- `title` *(required)*: non-empty string.
+- `version` *(optional, default `"0.1.0"`)*: non-empty string when provided.
+- `decisions` *(required)*: mapping of `<decisionId>` -> decision object.
+- `constraints` *(optional)*: `string[]` of non-empty boolean constraint formulas.
+- `comments` *(optional)*: array of `{ id, target, text, resolved?, quote?, author?, created_at? }` where `id`, `target` (`"general"` or `<decisionId>`), and `text` are non-empty strings and `resolved` is a boolean (default `false`).
+
+### 4. Decision Object (`decisions.<decisionId>`)
+- `label` *(required)*: non-empty string shown on the decision pill.
+- `status` *(required)*: `"open"` or `"locked"`.
+- `selected` *(required non-null when `status: "locked"`)*: defined `<optionId>` string or `null`. **`status: "locked"` with `selected: null` (or omitted) fails validation.**
+- `category` *(optional, default `"Architecture"`)*: non-empty string.
+- `rationale` *(optional)*: string explaining the decision recommendation or lock reason.
+- `confidence` *(optional)*: mapping of defined `<optionId>` -> non-negative finite number (`>= 0`) with a **positive total (`> 0`)**, normalized to `0%–100%` (e.g., `{ redis_cluster: 70, local_lru: 30 }` or `{ a: 50, b: 50 }`). Unknown option IDs, negative/NaN weights, or zero-sum maps fail validation. Omit `confidence` on purely stylistic choices.
+- `options` *(required)*: mapping containing **at least 2 options** (`>= 2` entries; single-option maps fail validation).
+
+### 5. Option Object (`decisions.<decisionId>.options.<optionId>`)
+- `label` *(required)*: non-empty string.
+- `summary` *(optional)*: string (**required non-empty on every option** of `<decisionId>` when `<Choice id="<decisionId>" field="summary" />` is used).
+- `details`, `pros`, `cons` *(optional)*: `string[]` where **every entry must be a non-empty string** (`[]` or omitted is valid; empty `""` entries fail validation).
+  - Use `summary` + `details` (`string[]`) for neutral facts/specs, and include `pros` and/or `cons` (`string[]`) only when genuine trade-offs exist—never invent filler downsides on simple choices.
+- `tokens` *(optional)*: mapping of `<tokenKey>` -> **non-empty string**. When `<Choice id="<decisionId>" field="<tokenKey>" />` is referenced in prose, **every option** of `<decisionId>` must define `tokens.<tokenKey>`.
+
+### 6. Inline Body Tags & Boolean Formulas
+- Use exact tag names and **double-quoted** JSX attributes (`key="value"`, never single quotes):
+  - `<Decision id="<decisionId>" />` — **must be self-closing (`/>`)**; accepts only `id`.
+  - `<Choice id="<decisionId>" />` or `<Choice id="<decisionId>" field="<field>" />` — **must be self-closing (`/>`)**; accepts only `id` and optional `field` (`"label"` default, `"summary"`, or shared `tokens.<field>`).
+  - `<Constraint expr="<booleanExpr>" />` — **must be self-closing (`/>`)**; accepts only `expr`.
+  - `<When expr="<booleanExpr>">...</When>` — **must NOT be self-closing**; requires matching `</When>` (with no attributes) and accepts only `expr`. Adjacent contingent blocks verified as mutually exclusive by SAT automatically collapse into a 1-line `1 of k` / `0–1 of k` switcher in **`Preview`** and simplify during partial materialization.
+- **Skip zones:** Tags inside fenced code blocks (```` ``` ````, `~~~`) and inline backtick spans (`` `...` ``) are ignored as literal code. Never wrap live `<Decision />` or `<Choice />` tags in backticks.
+- **Boolean formula grammar** (`constraints:`, `<Constraint expr="..." />`, `<When expr="...">`):
+  - Atoms: `<decisionId> == <optionId>` and `<decisionId> != <optionId>` using **bare unquoted identifiers** (write `auth_mode == jwt_oidc`, never `auth_mode == 'jwt_oidc'`).
+  - Operators: `!`, `&&`, `||`, `=>`, `<=>`, parentheses `(...)`.
+
+## Minimal Copy-Pasteable `.mdo` Example
+
+Copy and adapt this minimal valid `.mdo` template when starting a new specification:
+
+```mdo
+---
+title: "Service Cache & Auth Spec"
+version: "0.1.0"
+decisions:
+  auth_mode:
+    label: "Authentication Mode"
+    category: "Security"
+    status: locked
+    selected: jwt_oidc
+    rationale: "Browser and mobile clients require stateless bearer tokens."
+    options:
+      jwt_oidc:
+        label: "OIDC Bearer JWT"
+        summary: "Stateless signed JWTs verified against cached JWKS keys."
+        pros:
+          - "Works across browser, mobile, and service-to-service clients"
+        cons:
+          - "Requires short token TTLs or revocation checks"
+        tokens:
+          auth_header: "Authorization: Bearer <token>"
+      mtls_spiffe:
+        label: "Mutual TLS (SPIFFE)"
+        summary: "Transport-layer workload identity verified at TLS termination."
+        pros:
+          - "Eliminates per-request token signing and JWKS overhead"
+        cons:
+          - "Limited to workloads enrolled in the SPIFFE PKI"
+        tokens:
+          auth_header: "X-Forwarded-Client-Cert"
+  cache_tier:
+    label: "Session Cache Tier"
+    category: "Storage"
+    status: open
+    selected: null
+    confidence:
+      redis_cluster: 70
+      local_lru: 30
+    rationale: "Shared Redis preserves revocation consistency across replicas."
+    options:
+      redis_cluster:
+        label: "Redis Cluster"
+        summary: "Shared low-latency store for distributed session and revocation state."
+        details:
+          - "Sub-2ms p99 reads across multi-replica deployments"
+      local_lru:
+        label: "In-Process LRU"
+        summary: "Zero-hop per-instance memory cache for single-node or stateless setups."
+        details:
+          - "Zero external network dependency or cache cluster operations"
+constraints:
+  - "auth_mode == jwt_oidc => cache_tier == redis_cluster"
+---
+
+# Service Cache & Auth Spec
+
+Incoming requests authenticate with <Decision id="auth_mode" /> using the <Choice id="auth_mode" field="auth_header" /> header, backed by <Decision id="cache_tier" />.
+
+<Constraint expr="auth_mode == mtls_spiffe => cache_tier != redis_cluster" />
+
+<When expr="cache_tier == redis_cluster">
+- **Distributed Cache:** Share token revocation entries across replicas with a 60s TTL.
+</When>
+
+<When expr="cache_tier == local_lru">
+- **Local Cache:** Cap in-memory LRU entries at 10,000 keys per instance.
+</When>
+```
+
+## Standalone Bundled Validator & CLI Workflow
+
+**Never assume `scripts/xspec-cli.mjs` exists in the user's current workspace.** This skill ships a self-contained zero-dependency CLI bundle at [scripts/xspec-cli.mjs](./scripts/xspec-cli.mjs) inside the plugin skill directory (resolve `scripts/xspec-cli.mjs` next to this `SKILL.md` path shown in `<skills>` — typically `~/.gemini/config/plugins/xspec/skills/xspec/scripts/xspec-cli.mjs` on macOS/Linux or `$env:USERPROFILE/.gemini/config/plugins/xspec/skills/xspec/scripts/xspec-cli.mjs` on Windows).
+
+Always run `validate` immediately after creating or editing any `.mdo` or `.opt.md` file:
+
+- **Validate specs (POSIX/bash):**
+  ```bash
+  node "$HOME/.gemini/config/plugins/xspec/skills/xspec/scripts/xspec-cli.mjs" validate <spec.mdo|spec.opt.md|dir>
+  ```
+- **Validate specs (Windows PowerShell):**
+  ```powershell
+  node "$env:USERPROFILE/.gemini/config/plugins/xspec/skills/xspec/scripts/xspec-cli.mjs" validate <spec.mdo|spec.opt.md|dir>
+  ```
+- **Materialize locked or specified decisions via exact source offsets:**
+  `node "<SKILL_DIR>/scripts/xspec-cli.mjs" materialize <spec.mdo|spec.opt.md> [output] [--ids=id1,id2]`
+- **Compile resolved spec + ADRs to plain `.md`:**
+  `node "<SKILL_DIR>/scripts/xspec-cli.mjs" compile <spec.mdo|spec.opt.md> [output.md] [--allow-open]`
+- **Render standalone interactive HTML explorer:**
+  `node "<SKILL_DIR>/scripts/xspec-cli.mjs" render-html <spec.mdo|spec.opt.md> <output.html>`
+
+## Hybrid Interactive UI & Review Workflow
+
+- **Antigravity 2.0 Auxiliary Side Pane (`xspec Explorer`):** Surface `[xspec Explorer](sidecar://xspec/panel/)` (following `ui-plugin-navigation` conventions when the `xspec` plugin is enabled) so the user can view and edit `.mdo` and `.opt.md` dropdowns, hover cards, SAT lock guards, and inline comments live in the right-hand auxiliary pane with Undo/Redo and automatic disk sync.
 - **VS Code / Antigravity IDE Custom Editor (`xspec.mdoEditor`):** Inside Antigravity IDE (`Open IDE`) or VS Code, `.mdo` and `.opt.md` files open directly in the **xspec Interactive Spec** custom editor tab with native `Ctrl+Z` / `Ctrl+Y` undo/redo and bidirectional live disk sync.
-- **CLI Verification & Materialization:**
-  - Validate specs: `node scripts/xspec-cli.mjs validate <spec.mdo|spec.opt.md|dir>`
-  - Materialize locked or selected decisions via exact source offsets: `node scripts/xspec-cli.mjs materialize <spec.mdo|spec.opt.md> [output] [--ids=id1,id2]`
-  - Compile resolved spec + ADRs to plain `.md`: `node scripts/xspec-cli.mjs compile <spec.mdo|spec.opt.md> [output.md] [--allow-open]`
 - **Working with the User:**
   - Never modify `status: "locked"` decisions without user approval.
   - Inspect `comments:` in frontmatter; address unresolved comments (`resolved: false`), update the spec cleanly while preserving unrelated YAML comments, and mark addressed threads `resolved: true`.

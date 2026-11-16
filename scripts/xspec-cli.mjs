@@ -11,10 +11,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { parseXspecDocument } from "../src/frontmatter.mjs";
-import { validateXspecMetadata, resolveDecisionState } from "../src/schema.mjs";
 import {
-  validateXspecBody,
+  parseXspecAst,
   materializeDecisions,
   compileToMarkdown,
 } from "../src/compiler.mjs";
@@ -29,16 +27,14 @@ import {
 const VALID_COMMANDS = new Set(["validate", "compile", "materialize", "render-html"]);
 
 /**
- * Validates a single parsed specification string and returns a human-readable summary.
+ * Validates a single parsed specification string via the unified AST pipeline and returns a human-readable summary.
  * @param {string} rawSource
  * @param {string} [label]
  * @returns {string}
  */
 function formatValidationSummary(rawSource, label) {
-  const { metadata: rawMeta, body } = parseXspecDocument(rawSource);
-  const metadata = validateXspecMetadata(rawMeta);
-  validateXspecBody(body, metadata);
-  const resolved = resolveDecisionState(metadata);
+  const { metadata, constraintGraph } = parseXspecAst(rawSource);
+  const resolved = constraintGraph.resolved;
   const total = Object.keys(metadata.decisions).length;
   const locked = Object.values(metadata.decisions).filter((d) => d.status === "locked").length;
   const prefix = label ? `VALID: '${metadata.title}' [${label}]` : `VALID: '${metadata.title}'`;
@@ -169,7 +165,30 @@ export function runCli(argv, io = {}) {
   return { command, summary };
 }
 
+/**
+ * Checks whether `currentFilePath` is the directly invoked Node CLI entrypoint.
+ * @param {string} currentFilePath
+ * @returns {boolean}
+ */
+export function isDirectExecution(currentFilePath) {
+  if (typeof currentFilePath !== "string" || !currentFilePath.trim()) {
+    throw new TypeError("CRITICAL: currentFilePath must be a non-empty string.");
+  }
+  const entryArg = process.argv[1];
+  if (!entryArg) {
+    return false;
+  }
+  if (path.resolve(entryArg) === currentFilePath) {
+    return true;
+  }
+  try {
+    return fs.existsSync(entryArg) && fs.realpathSync(entryArg) === fs.realpathSync(currentFilePath);
+  } catch {
+    return false;
+  }
+}
+
 const currentFilePath = fileURLToPath(import.meta.url);
-if (process.argv[1] && path.resolve(process.argv[1]) === currentFilePath) {
+if (isDirectExecution(currentFilePath)) {
   runCli(process.argv.slice(2));
 }
