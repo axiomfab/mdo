@@ -145,7 +145,7 @@ constraints:
 
 For the core anomaly-engine implementation we use the <Decision id="lang" /> programming language, built and verified via <Choice id="lang" field="toolchain" /> within a steady-state memory budget of <Choice id="lang" field="memory_budget" />.
 
-<When decision="lang" is="python">
+<When expr="lang == python">
 - **Concurrency Model:** Single-process `asyncio` event loop paired with pre-allocated `numpy.ndarray` ring buffers for vectorized rolling z-score evaluation.
 - **Hot-Path Mitigation:** Protobuf decoding uses the C-backed `upb` extension to keep per-batch CPU overhead predictable.
 
@@ -165,7 +165,7 @@ def detect_outliers(batch: SensorBatch, z_threshold: float) -> np.ndarray:
 ```
 </When>
 
-<When decision="lang" is="cpp">
+<When expr="lang == cpp">
 - **Concurrency Model:** Thread-per-core reactor using lock-free SPSC ring buffers (`std::atomic<size_t>`) with zero heap allocations on the ingestion hot path.
 - **Downstream Effect:** Choosing C++20 enables zero-dependency static linking and pairs directly with embedded LSM storage.
 
@@ -184,7 +184,7 @@ AnomalyResult detect_outliers(std::span<const double> samples, double z_threshol
 ```
 </When>
 
-<When decision="lang" is="java">
+<When expr="lang == java">
 - **Concurrency Model:** JDK 21 virtual threads (`Executors.newVirtualThreadPerTaskExecutor()`) isolating per-sensor stream backpressure without async callback overhead.
 - **Observability:** Continuous JDK Flight Recorder (JFR) ring buffer dumps exposed on anomalous GC or tail-latency spikes.
 
@@ -203,23 +203,23 @@ public final class AnomalyDetector {
 
 Field sensors push telemetry batches over <Decision id="protocol" /> on port <Choice id="protocol" field="port" />, while each gateway buffers 24-hour sliding windows on disk using <Decision id="state_store" /> (<Choice id="state_store" field="retention_driver" />).
 
-<When decision="protocol" is="grpc">
+<When expr="protocol == grpc">
 - **Wire Contract:** Sensors authenticate via mTLS and stream `TelemetryFrame` messages over persistent HTTP/2 connections; window-update frames throttle senders automatically when disk lag exceeds 5,000 frames.
 </When>
 
-<When decision="protocol" is="http_json">
+<When expr="protocol == http_json">
 - **Wire Contract:** Sensors `POST /v1/frames` with `Content-Type: application/x-ndjson` in batches of up to 500 readings, receiving `429 Too Many Requests` with `Retry-After` when buffer saturation exceeds 80%.
 </When>
 
-<When decision="state_store" is="rocksdb">
+<When expr="state_store == rocksdb">
 - **Storage Profile:** FIFO/TTL column families (`ttl = 86400s`) expire stale 24-hour sensor windows during background compaction without read-modify-write tombstones.
 </When>
 
-<When decision="state_store" is="sqlite_wal">
+<When expr="state_store == sqlite_wal">
 - **Storage Profile:** Runs with `PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;` and batched 50 ms write transactions.
 </When>
 
-<When decision="state_store" is="duckdb">
+<When expr="state_store == duckdb">
 - **Storage Profile:** Appends micro-batches every 250 ms via the native `Appender` API and evaluates rolling `QUANTILE_CONT` window queries in-process.
 </When>
 
@@ -227,10 +227,10 @@ Field sensors push telemetry batches over <Decision id="protocol" /> on port <Ch
 
 Production builds are distributed to gateway hosts as a <Decision id="packaging" />.
 
-<When decision="packaging" is="distroless_oci">
+<When expr="packaging == distroless_oci">
 - **Rollout Mechanics:** Multi-arch (`linux/amd64`, `linux/arm64`) signed OCI image managed by systemd quadlets with cgroup memory hard-capped above <Choice id="lang" field="memory_budget" />.
 </When>
 
-<When decision="packaging" is="single_static_binary">
+<When expr="packaging == single_static_binary">
 - **Rollout Mechanics:** Statically linked `musl` executable verified via Ed25519 signature and swapped atomically on target nodes via `renameat2` + systemd socket activation.
 </When>

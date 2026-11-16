@@ -291,7 +291,10 @@ export function formatConstraintExpr(expr, decisions) {
  * @param {Record<string, unknown>} ast
  * @returns {Array<Array<{ decisionId: string, optionId: string, negated: boolean }>>}
  */
-function astToCnfClauses(ast) {
+export function astToCnfClauses(ast) {
+  if (!satIsPlainObject(ast)) {
+    throw new TypeError("CRITICAL: astToCnfClauses requires a parsed AST object.");
+  }
   /**
    * @param {Record<string, unknown>} node
    * @returns {Record<string, unknown>}

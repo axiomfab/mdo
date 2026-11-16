@@ -8,6 +8,8 @@
 import { unified } from "unified";
 import remarkRehype from "remark-rehype";
 import rehypeStringify from "rehype-stringify";
+import { parseConstraintExpr } from "./sat-solver.mjs";
+import { evaluateWhenExpression, analyzeWhenBranchGroup } from "./when-evaluator.mjs";
 
 /**
  * @typedef {import("mdast").Root} MdastRoot
@@ -134,14 +136,182 @@ function assertMetadata(metadata, caller) {
 }
 
 /**
- * Evaluates whether a `<When>` node's condition matches the current/effective decision selection.
+ * Builds a normalized selection map from `resolved.effectiveSelections` or raw `metadata.decisions`.
+ * @param {ValidatedXspecMetadata} metadata
+ * @param {ResolvedDecisionState | undefined} [resolved]
+ * @returns {Record<string, string | null>}
+ */
+function buildEffectiveSelections(metadata, resolved) {
+  /** @type {Record<string, string | null>} */
+  const selections = {};
+  for (const [id, decSpec] of Object.entries(metadata.decisions)) {
+    if (resolved && Object.prototype.hasOwnProperty.call(resolved.effectiveSelections, id)) {
+      selections[id] = resolved.effectiveSelections[id] ?? null;
+    } else {
+      selections[id] = decSpec.selected ?? null;
+    }
+  }
+  return selections;
+}
+
+/**
+ * Renders a boolean `<When expr="...">` formula as structured `<span class="xspec-formula">` HAST nodes
+ * with `.xspec-formula-atom` parameter boxes, relational operators, logical connectors, and parentheses.
+ * @param {string} expr
+ * @param {ValidatedXspecMetadata["decisions"]} decisions
+ * @returns {HastElement}
+ */
+export function renderFormulaHast(expr, decisions) {
+  if (typeof expr !== "string" || !expr.trim()) {
+    throw new TypeError("CRITICAL: renderFormulaHast requires a non-empty formula string.");
+  }
+  if (!isPlainObject(decisions)) {
+    throw new TypeError("CRITICAL: renderFormulaHast requires a decisions map.");
+  }
+
+  const ast = parseConstraintExpr(expr.trim(), decisions);
+
+  /**
+   * @param {string} decId
+   * @param {string} optId
+   * @param {boolean} negated
+   * @returns {HastElement}
+   */
+  function buildAtomElement(decId, optId, negated) {
+    const decSpec = decisions[decId];
+    const optSpec = decSpec && isPlainObject(decSpec.options) ? decSpec.options[optId] : null;
+    const decLabel =
+      decSpec && typeof decSpec.label === "string" && decSpec.label.trim()
+        ? decSpec.label.trim()
+        : decId;
+    const optLabel =
+      isPlainObject(optSpec) && typeof optSpec.label === "string" && optSpec.label.trim()
+        ? optSpec.label.trim()
+        : optId;
+    return {
+      type: "element",
+      tagName: "span",
+      properties: {
+        className: negated ? ["xspec-formula-atom", "xspec-formula-atom-neg"] : ["xspec-formula-atom"],
+        title: `${decLabel} ${negated ? "≠" : "="} ${optLabel}`,
+        dataDecisionId: decId,
+        dataOptionId: optId,
+      },
+      children: [
+        {
+          type: "element",
+          tagName: "span",
+          properties: { className: ["xspec-formula-val"] },
+          children: [{ type: "text", value: optLabel }],
+        },
+      ],
+    };
+  }
+
+  /**
+   * @param {string} text
+   * @returns {HastElement}
+   */
+  function buildOpElement(text) {
+    return {
+      type: "element",
+      tagName: "span",
+      properties: { className: ["xspec-formula-op"] },
+      children: [{ type: "text", value: text }],
+    };
+  }
+
+  /**
+   * @param {"(" | ")"} paren
+   * @returns {HastElement}
+   */
+  function buildParenElement(paren) {
+    return {
+      type: "element",
+      tagName: "span",
+      properties: { className: ["xspec-formula-paren"] },
+      children: [{ type: "text", value: paren }],
+    };
+  }
+
+  /** @type {Record<string, string>} */
+  const binaryOpSymbols = {
+    and: "and",
+    or: "or",
+    implies: "⇒",
+    iff: "⇔",
+  };
+
+  /**
+   * @param {Record<string, unknown>} node
+   * @returns {HastElementContent[]}
+   */
+  function renderAstTokens(node) {
+    if (node.type === "atom") {
+      return [buildAtomElement(String(node.decisionId), String(node.optionId), false)];
+    }
+    if (node.type === "not") {
+      const child = isPlainObject(node.child) ? node.child : null;
+      if (!child) {
+        throw new Error("CRITICAL: Invalid 'not' AST node in renderFormulaHast.");
+      }
+      if (child.type === "atom") {
+        return [buildAtomElement(String(child.decisionId), String(child.optionId), true)];
+      }
+      return [
+        buildOpElement("not"),
+        { type: "text", value: " " },
+        buildParenElement("("),
+        ...renderAstTokens(child),
+        buildParenElement(")"),
+      ];
+    }
+
+    const nodeType = String(node.type);
+    const opWord = binaryOpSymbols[nodeType];
+    if (!opWord || !isPlainObject(node.left) || !isPlainObject(node.right)) {
+      throw new Error(`CRITICAL: Unexpected AST node type '${nodeType}' in renderFormulaHast.`);
+    }
+
+    /**
+     * @param {Record<string, unknown>} sideNode
+     * @returns {HastElementContent[]}
+     */
+    function formatSide(sideNode) {
+      const sideType = String(sideNode.type);
+      const isBinary = sideType !== "atom" && sideType !== "not";
+      const needsParens =
+        isBinary && (sideType !== nodeType || nodeType === "implies" || nodeType === "iff");
+      const tokens = renderAstTokens(sideNode);
+      return needsParens ? [buildParenElement("("), ...tokens, buildParenElement(")")] : tokens;
+    }
+
+    return [
+      ...formatSide(node.left),
+      { type: "text", value: " " },
+      buildOpElement(opWord),
+      { type: "text", value: " " },
+      ...formatSide(node.right),
+    ];
+  }
+
+  return {
+    type: "element",
+    tagName: "span",
+    properties: { className: ["xspec-formula"] },
+    children: renderAstTokens(ast),
+  };
+}
+
+/**
+ * Evaluates whether a `<When expr="...">` node evaluates strictly to `true` under SAT + current selections.
  * @param {WhenNode} node
  * @param {ValidatedXspecMetadata} metadata
  * @param {ResolvedDecisionState | undefined} [resolved]
  * @returns {boolean}
  */
 export function matchesWhenCondition(node, metadata, resolved) {
-  if (!node || node.type !== "when") {
+  if (!node || node.type !== "when" || typeof node.expression !== "string" || !node.expression.trim()) {
     throw new TypeError("CRITICAL: matchesWhenCondition requires a valid WhenNode.");
   }
   const validatedMeta = assertMetadata(metadata, "matchesWhenCondition");
@@ -149,24 +319,8 @@ export function matchesWhenCondition(node, metadata, resolved) {
     throw new TypeError("CRITICAL: matchesWhenCondition received an invalid resolved state object.");
   }
 
-  const decisionSpec = validatedMeta.decisions[node.decision];
-  if (!decisionSpec) {
-    throw new Error(`CRITICAL: Unknown decision '${node.decision}' referenced by WhenNode.`);
-  }
-
-  const effectiveValue =
-    resolved && Object.prototype.hasOwnProperty.call(resolved.effectiveSelections, node.decision)
-      ? resolved.effectiveSelections[node.decision]
-      : decisionSpec.selected;
-
-  if (!effectiveValue) {
-    return false;
-  }
-
-  if (node.operator === "not") {
-    return !node.values.includes(effectiveValue);
-  }
-  return node.values.includes(effectiveValue);
+  const selections = buildEffectiveSelections(validatedMeta, resolved);
+  return evaluateWhenExpression(node.expression, validatedMeta, selections).status === "true";
 }
 
 /**
@@ -291,6 +445,9 @@ export function createXspecToHastHandlers(context) {
   const materializedSet = context.materializedSet ?? new Set();
   const highlightReactive = context.highlightReactive === true;
   const includeInactiveWhen = context.includeInactiveWhen === true;
+  const effectiveSelections = buildEffectiveSelections(metadata, resolved);
+  let inlineWhenSeq = 0;
+  let blockWhenSeq = 0;
 
   /**
    * Maps a `DecisionNode` into `<xspec-decision>` wrapping either materialized text or an interactive pill.
@@ -492,27 +649,103 @@ export function createXspecToHastHandlers(context) {
   }
 
   /**
-   * Maps a `WhenNode` into `<xspec-when>` when active (or when `includeInactiveWhen` is true).
+   * Maps a `WhenNode` into `<xspec-when>` using SAT 3-valued evaluation (`true` / `false` / `unknown`).
+   * Contingent (`unknown`) blocks emit markers that `groupContingentWhenBlocks` groups via SAT.
    * @param {MdastToHastState} state
    * @param {unknown} rawNode
    * @returns {HastElement | undefined}
    */
   function handleWhen(state, rawNode) {
     const node = /** @type {WhenNode} */ (rawNode);
-    const isActive = matchesWhenCondition(node, metadata, resolved);
-    if (!isActive && !includeInactiveWhen) {
+    const ev = evaluateWhenExpression(node.expression, metadata, effectiveSelections);
+    if (ev.status === "false" && !includeInactiveWhen) {
       return undefined;
     }
 
     const isBlock = hasBlockChildren(node);
     const layout = isBlock ? "block" : "inline";
+
+    if (ev.status === "unknown" && !includeInactiveWhen) {
+      const residualExpr = ev.residualExpression || node.expression;
+      const residualReadable = ev.residualReadable || ev.readable;
+      const children = /** @type {HastElementContent[]} */ (state.all(node));
+      if (!isBlock) {
+        const inlineId = `when-inline-${inlineWhenSeq++}`;
+        /** @type {HastElement} */
+        const el = {
+          type: "element",
+          tagName: "xspec-when",
+          properties: {
+            className: ["xspec-when", "xspec-when-inline", "xspec-when-contingent-inline"],
+            dataExpression: node.expression,
+            dataResidualExpression: residualExpr,
+            dataStatus: "unknown",
+            dataLayout: "inline",
+          },
+          children: [
+            {
+              type: "element",
+              tagName: "button",
+              properties: {
+                type: "button",
+                className: ["xspec-when-inline-badge"],
+                dataWhenPeekToggle: inlineId,
+                ariaExpanded: "false",
+                title: "Conditional inline text (undecided) — click to peek",
+              },
+              children: [
+                {
+                  type: "element",
+                  tagName: "span",
+                  properties: { className: ["xspec-when-inline-prefix"] },
+                  children: [{ type: "text", value: "? if " }],
+                },
+                renderFormulaHast(residualExpr, metadata.decisions),
+              ],
+            },
+            {
+              type: "element",
+              tagName: "span",
+              properties: {
+                className: ["xspec-when-inline-preview", "hidden"],
+                dataWhenPeekPanel: inlineId,
+              },
+              children,
+            },
+          ],
+        };
+        state.patch(node, el);
+        return el;
+      }
+
+      const blockId = `when-block-${blockWhenSeq++}`;
+      /** @type {HastElement} */
+      const el = {
+        type: "element",
+        tagName: "xspec-when",
+        properties: {
+          className: ["xspec-when", "xspec-when-block", "xspec-when-contingent"],
+          dataWhenId: blockId,
+          dataExpression: node.expression,
+          dataResidualExpression: residualExpr,
+          dataReadable: residualReadable,
+          dataStatus: "unknown",
+          dataLayout: "block",
+        },
+        children,
+      };
+      state.patch(node, el);
+      return el;
+    }
+
+    const isActive = ev.status === "true";
     /** @type {string[]} */
     const classes = [
       "xspec-when",
       isBlock ? "xspec-when-block" : "xspec-when-inline",
       isActive ? "xspec-when-active" : "xspec-when-inactive",
     ];
-    if (highlightReactive) {
+    if (highlightReactive && isActive) {
       classes.push("xspec-when-reactive");
     }
 
@@ -523,12 +756,11 @@ export function createXspecToHastHandlers(context) {
       tagName: "xspec-when",
       properties: {
         className: classes,
-        dataDecision: node.decision,
-        dataOperator: node.operator,
-        dataValues: node.values.join(","),
+        dataExpression: node.expression,
+        dataStatus: ev.status,
         dataActive: isActive ? "true" : "false",
         dataLayout: layout,
-        dataReactiveLabel: `When ${node.decision} ${node.operator} ${node.values.join(", ")}`,
+        dataReactiveLabel: `When ${ev.readable}`,
       },
       children,
     };
@@ -672,6 +904,365 @@ function validateHastRenderOptions(options) {
 }
 
 /**
+ * Checks whether a HAST node is a contingent block `<xspec-when>` element ready for Option 2 SAT grouping.
+ * @param {unknown} node
+ * @returns {node is HastElement}
+ */
+function isContingentBlockWhenElement(node) {
+  return (
+    isPlainObject(node) &&
+    node.type === "element" &&
+    node.tagName === "xspec-when" &&
+    isPlainObject(node.properties) &&
+    node.properties.dataStatus === "unknown" &&
+    node.properties.dataLayout === "block" &&
+    typeof node.properties.dataExpression === "string"
+  );
+}
+
+/**
+ * Checks whether a HAST node is pure whitespace text between adjacent block `<xspec-when>` elements.
+ * @param {unknown} node
+ * @returns {boolean}
+ */
+function isWhitespaceHastText(node) {
+  return isPlainObject(node) && node.type === "text" && typeof node.value === "string" && !node.value.trim();
+}
+
+/**
+ * Formats a compact chip label for a branch inside a mutually exclusive `<xspec-when-group>`.
+ * @param {string} expr
+ * @param {string} readable
+ * @param {string | null} sharedDecisionId
+ * @param {ValidatedXspecMetadata} metadata
+ * @returns {string}
+ */
+function formatCompactBranchLabel(expr, readable, sharedDecisionId, metadata) {
+  if (sharedDecisionId) {
+    try {
+      const ast = parseConstraintExpr(expr, metadata.decisions);
+      if (ast.type === "atom" && ast.decisionId === sharedDecisionId) {
+        const optSpec = metadata.decisions[sharedDecisionId]?.options?.[String(ast.optionId)];
+        if (optSpec && typeof optSpec.label === "string" && optSpec.label.trim()) {
+          return optSpec.label.trim();
+        }
+      }
+    } catch {
+      // Fallback to readable prose
+    }
+  }
+  return readable;
+}
+
+/**
+ * Builds an `<xspec-when-group>` HAST element (either a multi-branch switcher or a single collapsed stub).
+ * @param {HastElement[]} group
+ * @param {string} groupId
+ * @param {ValidatedXspecMetadata} metadata
+ * @param {Record<string, string | null>} selections
+ * @returns {HastElement}
+ */
+function buildWhenGroupElement(group, groupId, metadata, selections) {
+  const expressions = group.map((el) =>
+    String(el.properties?.dataResidualExpression || el.properties?.dataExpression || "")
+  );
+  const groupInfo = analyzeWhenBranchGroup(expressions, metadata, selections);
+
+  if (group.length === 1) {
+    const branch = group[0];
+    const expr = expressions[0];
+    const branchId = `${groupId}:0`;
+    return {
+      type: "element",
+      tagName: "xspec-when-group",
+      properties: {
+        className: ["xspec-when-group", "xspec-when-group-single"],
+        dataGroupId: groupId,
+        dataCardinality: groupInfo.cardinality,
+        dataBranchCount: "1",
+      },
+      children: [
+        {
+          type: "element",
+          tagName: "div",
+          properties: { className: ["xspec-when-group-bar"] },
+          children: [
+            {
+              type: "element",
+              tagName: "button",
+              properties: {
+                type: "button",
+                className: ["xspec-when-single-toggle"],
+                dataWhenGroup: groupId,
+                dataWhenBranch: branchId,
+                ariaExpanded: "false",
+              },
+              children: [
+                {
+                  type: "element",
+                  tagName: "span",
+                  properties: { className: ["xspec-when-branch-chevron"], ariaHidden: "true" },
+                  children: [{ type: "text", value: "▸" }],
+                },
+                {
+                  type: "element",
+                  tagName: "span",
+                  properties: { className: ["xspec-when-single-label"] },
+                  children: [{ type: "text", value: "Conditional section (undecided) — When " }],
+                },
+                renderFormulaHast(expr, metadata.decisions),
+              ],
+            },
+          ],
+        },
+        {
+          type: "element",
+          tagName: "div",
+          properties: {
+            className: ["xspec-when-branch-panel", "hidden"],
+            dataWhenGroupPanel: groupId,
+            dataWhenBranchPanel: branchId,
+          },
+          children: /** @type {HastElementContent[]} */ (branch.children || []),
+        },
+      ],
+    };
+  }
+
+  const sharedLabel = groupInfo.sharedDecisionId
+    ? metadata.decisions[groupInfo.sharedDecisionId]?.label || groupInfo.sharedDecisionId
+    : null;
+  const countPrefix =
+    groupInfo.cardinality === "exactly_one"
+      ? `1 of ${group.length} branches`
+      : `0–1 of ${group.length} branches`;
+  const titleText = sharedLabel
+    ? `◇ ${countPrefix} pending ${sharedLabel}:`
+    : `◇ ${countPrefix} will render (undecided):`;
+
+  const parsedBranchAsts = expressions.map((expr) =>
+    parseConstraintExpr(expr, metadata.decisions)
+  );
+  const allSimpleSharedAtoms =
+    Boolean(groupInfo.sharedDecisionId) &&
+    parsedBranchAsts.every(
+      (ast) => ast.type === "atom" && ast.decisionId === groupInfo.sharedDecisionId
+    );
+
+  /** @type {HastElement[]} */
+  const tabButtons = [];
+  /** @type {HastElement[]} */
+  const panels = [];
+
+  for (let bIdx = 0; bIdx < group.length; bIdx += 1) {
+    const branch = group[bIdx];
+    const expr = expressions[bIdx];
+    const readable = String(branch.properties?.dataReadable || expr);
+    const branchId = `${groupId}:${bIdx}`;
+
+    if (allSimpleSharedAtoms) {
+      const compactLabel = formatCompactBranchLabel(
+        expr,
+        readable,
+        groupInfo.sharedDecisionId,
+        metadata
+      );
+      tabButtons.push({
+        type: "element",
+        tagName: "button",
+        properties: {
+          type: "button",
+          className: ["xspec-when-branch-btn"],
+          dataWhenGroup: groupId,
+          dataWhenBranch: branchId,
+          ariaExpanded: "false",
+        },
+        children: [{ type: "text", value: compactLabel }],
+      });
+    } else {
+      tabButtons.push({
+        type: "element",
+        tagName: "button",
+        properties: {
+          type: "button",
+          className: ["xspec-when-branch-btn", "xspec-when-branch-formula"],
+          dataWhenGroup: groupId,
+          dataWhenBranch: branchId,
+          ariaExpanded: "false",
+        },
+        children: [
+          {
+            type: "element",
+            tagName: "span",
+            properties: { className: ["xspec-when-branch-chevron"], ariaHidden: "true" },
+            children: [{ type: "text", value: "▸" }],
+          },
+          renderFormulaHast(expr, metadata.decisions),
+        ],
+      });
+    }
+
+    panels.push({
+      type: "element",
+      tagName: "div",
+      properties: {
+        className: ["xspec-when-branch-panel", "hidden"],
+        dataWhenGroupPanel: groupId,
+        dataWhenBranchPanel: branchId,
+      },
+      children: [
+        {
+          type: "element",
+          tagName: "div",
+          properties: { className: ["xspec-when-branch-caption"] },
+          children: [
+            {
+              type: "element",
+              tagName: "span",
+              properties: { className: ["xspec-when-caption-prefix"] },
+              children: [{ type: "text", value: "Previewing undecided branch — When " }],
+            },
+            renderFormulaHast(expr, metadata.decisions),
+          ],
+        },
+        .../** @type {HastElementContent[]} */ (branch.children || []),
+      ],
+    });
+  }
+
+  return {
+    type: "element",
+    tagName: "xspec-when-group",
+    properties: {
+      className: allSimpleSharedAtoms
+        ? ["xspec-when-group", "xspec-when-group-multi"]
+        : ["xspec-when-group", "xspec-when-group-multi", "xspec-when-group-compound"],
+      dataGroupId: groupId,
+      dataCardinality: groupInfo.cardinality,
+      dataBranchCount: String(group.length),
+    },
+    children: [
+      {
+        type: "element",
+        tagName: "div",
+        properties: { className: ["xspec-when-group-bar"] },
+        children: [
+          {
+            type: "element",
+            tagName: "span",
+            properties: { className: ["xspec-when-group-title"] },
+            children: [{ type: "text", value: titleText }],
+          },
+          {
+            type: "element",
+            tagName: "div",
+            properties: { className: ["xspec-when-group-tabs"], role: "tablist" },
+            children: tabButtons,
+          },
+        ],
+      },
+      ...panels,
+    ],
+  };
+}
+
+/**
+ * Groups consecutive contingent block `<xspec-when>` elements in a HAST tree using DPLL SAT
+ * mutual-exclusion and exhaustiveness checks.
+ * @param {HastRoot} hastTree
+ * @param {ValidatedXspecMetadata} metadata
+ * @param {Record<string, string | null>} selections
+ * @returns {HastRoot}
+ */
+function groupContingentWhenBlocks(hastTree, metadata, selections) {
+  let groupSeq = 0;
+
+  /**
+   * @param {HastRoot | HastElement} container
+   * @returns {void}
+   */
+  function transformChildren(container) {
+    if (!Array.isArray(container.children)) {
+      return;
+    }
+
+    for (const child of container.children) {
+      if (child.type === "element") {
+        transformChildren(child);
+      }
+    }
+
+    /** @type {Array<HastElementContent | import("hast").RootContent>} */
+    const nextChildren = [];
+    const items = container.children;
+    let i = 0;
+
+    while (i < items.length) {
+      const current = items[i];
+      if (!isContingentBlockWhenElement(current)) {
+        nextChildren.push(current);
+        i += 1;
+        continue;
+      }
+
+      /** @type {Array<{ index: number, el: HastElement }>} */
+      const run = [{ index: i, el: current }];
+      let lookahead = i + 1;
+      while (lookahead < items.length) {
+        let peekIdx = lookahead;
+        while (peekIdx < items.length && isWhitespaceHastText(items[peekIdx])) {
+          peekIdx += 1;
+        }
+        if (peekIdx < items.length && isContingentBlockWhenElement(items[peekIdx])) {
+          run.push({ index: peekIdx, el: /** @type {HastElement} */ (items[peekIdx]) });
+          lookahead = peekIdx + 1;
+        } else {
+          break;
+        }
+      }
+
+      /** @type {HastElement[][]} */
+      const partitions = [];
+      /** @type {HastElement[]} */
+      let activeGroup = [run[0].el];
+
+      for (let r = 1; r < run.length; r += 1) {
+        const candidateExprs = [
+          ...activeGroup.map((el) =>
+            String(el.properties?.dataResidualExpression || el.properties?.dataExpression || "")
+          ),
+          String(
+            run[r].el.properties?.dataResidualExpression ||
+              run[r].el.properties?.dataExpression ||
+              ""
+          ),
+        ];
+        const check = analyzeWhenBranchGroup(candidateExprs, metadata, selections);
+        if (check.mutuallyExclusive) {
+          activeGroup.push(run[r].el);
+        } else {
+          partitions.push(activeGroup);
+          activeGroup = [run[r].el];
+        }
+      }
+      partitions.push(activeGroup);
+
+      for (const group of partitions) {
+        const groupId = `when-group-${groupSeq++}`;
+        nextChildren.push(buildWhenGroupElement(group, groupId, metadata, selections));
+      }
+
+      i = run[run.length - 1].index + 1;
+    }
+
+    container.children = /** @type {never} */ (nextChildren);
+  }
+
+  transformChildren(hastTree);
+  return hastTree;
+}
+
+/**
  * Converts an xspec `mdast` root tree to an xspec `hast` root tree using `remark-rehype`.
  * @param {MdastRoot} mdastTree
  * @param {HastRenderOptions} options
@@ -682,10 +1273,15 @@ export function mdastToXspecHast(mdastTree, options) {
     throw new TypeError("CRITICAL: mdastToXspecHast requires a valid mdast Root tree.");
   }
   const validated = validateHastRenderOptions(options);
+  const validatedMeta = assertMetadata(validated.metadata, "mdastToXspecHast");
   const handlers = createXspecToHastHandlers(validated);
 
   const bridge = unified().use(remarkRehype, { handlers });
   const hastTree = /** @type {HastRoot} */ (bridge.runSync(mdastTree));
+  if (validated.includeInactiveWhen !== true) {
+    const selections = buildEffectiveSelections(validatedMeta, validated.resolved);
+    groupContingentWhenBlocks(hastTree, validatedMeta, selections);
+  }
   if (validated.applyTheme !== false) {
     applyXspecHastTheme(hastTree);
   }

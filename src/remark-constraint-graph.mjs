@@ -144,21 +144,16 @@ export function remarkConstraintGraph(options = {}) {
 
       if (node.type === "when") {
         const whenNode = /** @type {WhenNode} */ (node);
-        const decisionSpec = validatedMeta.decisions[whenNode.decision];
-        if (!decisionSpec) {
+        let parsedWhenAst;
+        try {
+          parsedWhenAst = parseConstraintExpr(whenNode.expression, validatedMeta.decisions);
+        } catch (err) {
+          const msg = err instanceof Error ? err.message.replace(/^CRITICAL:\s*/, "") : String(err);
           throw new Error(
-            `CRITICAL: Body line ${line}: <When decision="${whenNode.decision}"> references unknown decision '${whenNode.decision}'.`
+            `CRITICAL: Body line ${line}: <When expr="${whenNode.expression}"> ${msg}`
           );
         }
-        referencedSet.add(whenNode.decision);
-
-        for (const optId of whenNode.values) {
-          if (!Object.prototype.hasOwnProperty.call(decisionSpec.options, optId)) {
-            throw new Error(
-              `CRITICAL: Body line ${line}: <When decision="${whenNode.decision}"> references unknown option '${optId}'.`
-            );
-          }
-        }
+        collectConstraintDecisionIds(parsedWhenAst, referencedSet);
         return;
       }
 

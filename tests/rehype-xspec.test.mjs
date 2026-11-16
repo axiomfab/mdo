@@ -1,7 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import { unified } from "unified";
+import rehypeStringify from "rehype-stringify";
 import { parseXspecAst } from "../src/compiler.mjs";
 import {
+  renderFormulaHast,
   matchesWhenCondition,
   resolveChoiceValue,
   createXspecToHastHandlers,
@@ -63,57 +67,74 @@ Use <Choice id="lang" field="pkg" /> with [Docs](https://example.com) and <Decis
 
 <Constraint expr="lang == rust => cache == mem" />
 
-<When decision="lang" is="ts">
+<When expr="lang == ts">
 TypeScript branch active.
 </When>
 
-<When decision="lang" is="rust">
+<When expr="lang == rust">
 Rust branch hidden by default.
 </When>
 
 <script>alert("xss")</script>
 `;
 
-test("matchesWhenCondition — happy path (is, in, not, undecided, resolved override) and failure paths", () => {
+test("matchesWhenCondition — happy path (boolean expr, SAT-entailed null, undecided) and failure paths", () => {
   const parsed = parseXspecAst(REHYPE_SPEC);
   const { metadata, constraintGraph } = parsed;
 
   assert.equal(
     matchesWhenCondition(
-      { type: "when", decision: "lang", operator: "is", values: ["ts"], children: [] },
+      { type: "when", expression: "lang == ts", openRaw: "", closeRaw: "</When>", children: [] },
       metadata
     ),
     true
   );
   assert.equal(
     matchesWhenCondition(
-      { type: "when", decision: "lang", operator: "in", values: ["rust", "ts"], children: [] },
+      {
+        type: "when",
+        expression: "lang == rust || lang == ts",
+        openRaw: "",
+        closeRaw: "</When>",
+        children: [],
+      },
       metadata
     ),
     true
   );
   assert.equal(
     matchesWhenCondition(
-      { type: "when", decision: "lang", operator: "not", values: ["rust"], children: [] },
+      { type: "when", expression: "lang != rust", openRaw: "", closeRaw: "</When>", children: [] },
       metadata
     ),
     true
   );
-  // cache is open & selected: null, implied to redis by constraintGraph.resolved
+  // cache is open & selected: null, so under raw metadata without SAT implication it is contingent (not strictly true)
+  // unless SAT constraints entail it: note lang == ts => cache == redis IS in metadata.constraints,
+  // so SAT knows cache == redis is ALREADY entailed even when cache is null!
   assert.equal(
     matchesWhenCondition(
-      { type: "when", decision: "cache", operator: "is", values: ["redis"], children: [] },
+      { type: "when", expression: "cache == redis", openRaw: "", closeRaw: "</When>", children: [] },
       metadata
     ),
-    false
+    true
   );
   assert.equal(
     matchesWhenCondition(
-      { type: "when", decision: "cache", operator: "is", values: ["redis"], children: [] },
+      { type: "when", expression: "cache == redis", openRaw: "", closeRaw: "</When>", children: [] },
       metadata,
       constraintGraph.resolved
     ),
     true
+  );
+  // With unconstrained metadata (no implication forcing cache), cache == redis is contingent -> false
+  const unconstrainedMeta = { ...metadata, constraints: [] };
+  assert.equal(
+    matchesWhenCondition(
+      { type: "when", expression: "cache == redis", openRaw: "", closeRaw: "</When>", children: [] },
+      unconstrainedMeta
+    ),
+    false
   );
 
   assert.throws(
@@ -124,15 +145,21 @@ test("matchesWhenCondition — happy path (is, in, not, undecided, resolved over
   assert.throws(
     () =>
       matchesWhenCondition(
-        { type: "when", decision: "unknown_id", operator: "is", values: ["a"], children: [] },
+        {
+          type: "when",
+          expression: "unknown_id == a",
+          openRaw: "",
+          closeRaw: "</When>",
+          children: [],
+        },
         metadata
       ),
-    { message: /Unknown decision 'unknown_id'/ }
+    { message: /unknown decision 'unknown_id'/ }
   );
   assert.throws(
     () =>
       matchesWhenCondition(
-        { type: "when", decision: "lang", operator: "is", values: ["ts"], children: [] },
+        { type: "when", expression: "lang == ts", openRaw: "", closeRaw: "</When>", children: [] },
         metadata,
         // @ts-expect-error testing runtime check
         { bad: true }
@@ -282,4 +309,170 @@ test("rehype-xspec exports — failure paths reject invalid trees, handlers cont
       }),
     { name: "TypeError", message: /highlightReactive must be a boolean/ }
   );
+});
+
+test("renderMdastToHtml Option 2 SAT branch grouping — splits adjacent protocol/store groups, marks cardinality, and emits inline peek badges", () => {
+  const groupedDoc = `---
+title: "SAT Grouping Spec"
+version: "0.1.0"
+decisions:
+  protocol:
+    label: "Wire Protocol"
+    status: "open"
+    selected: null
+    options:
+      grpc:
+        label: "gRPC"
+        pros: ["Fast"]
+        cons: ["Binary"]
+      http_json:
+        label: "HTTP+JSON"
+        pros: ["Simple"]
+        cons: ["Verbose"]
+  store:
+    label: "Local Store"
+    status: "open"
+    selected: null
+    options:
+      sqlite:
+        label: "SQLite"
+        pros: ["Zero ops"]
+        cons: ["Single writer"]
+      rocksdb:
+        label: "RocksDB"
+        pros: ["LSM"]
+        cons: ["C++ deps"]
+      duckdb:
+        label: "DuckDB"
+        pros: ["OLAP"]
+        cons: ["Micro-batch"]
+---
+
+Supports <When expr="protocol == grpc">HTTP/2 streaming</When> transport.
+
+<When expr="protocol == http_json">
+HTTP JSON contract.
+</When>
+
+<When expr="protocol == grpc">
+gRPC binary framing contract.
+</When>
+
+<When expr="store == sqlite">
+SQLite WAL config.
+</When>
+
+<When expr="store == rocksdb">
+RocksDB TTL config.
+</When>
+`;
+  const parsed = parseXspecAst(groupedDoc);
+  const html = renderMdastToHtml(parsed.tree, {
+    metadata: parsed.metadata,
+    resolved: parsed.constraintGraph.resolved,
+  });
+
+  // Inline contingent <When> renders collapsed ? if badge with boxed parameter pill + hidden inline preview
+  assert.match(html, /class="xspec-when-inline-badge"/);
+  assert.match(html, /<span class="xspec-when-inline-prefix">\? if <\/span>/);
+  assert.match(html, /class="xspec-formula"/);
+  assert.match(
+    html,
+    /<span class="xspec-formula-atom" title="Wire Protocol = gRPC" data-decision-id="protocol" data-option-id="grpc"><span class="xspec-formula-val">gRPC<\/span><\/span>/
+  );
+  assert.match(html, /class="xspec-when-inline-preview hidden"/);
+
+  // Adjacent protocol (2 of 2 -> exactly_one) and store (2 of 3 -> at_most_one) split into two <xspec-when-group> elements
+  const groups = Array.from(html.matchAll(/<xspec-when-group\b[^>]*>/g)).map((m) => m[0]);
+  assert.equal(groups.length, 2);
+  assert.match(groups[0], /data-cardinality="exactly_one"/);
+  assert.match(groups[0], /data-branch-count="2"/);
+  assert.match(groups[1], /data-cardinality="at_most_one"/);
+  assert.match(groups[1], /data-branch-count="2"/);
+
+  assert.match(html, /1 of 2 branches pending Wire Protocol:/);
+  assert.match(html, /0–1 of 2 branches pending Local Store:/);
+});
+
+test("renderFormulaHast — happy path renders boxed atoms, operators, parentheses & failure paths reject invalid inputs", () => {
+  const { metadata } = parseXspecAst(REHYPE_SPEC);
+  const formulaTree = renderFormulaHast(
+    "(lang == ts || lang == rust) && cache != mem",
+    metadata.decisions
+  );
+  const formulaHtml = String(
+    unified()
+      .use(rehypeStringify)
+      .stringify({ type: "root", children: [formulaTree] })
+  );
+
+  assert.match(formulaHtml, /class="xspec-formula"/);
+  assert.match(formulaHtml, /<span class="xspec-formula-paren">\(<\/span>/);
+  assert.match(
+    formulaHtml,
+    /<span class="xspec-formula-atom" title="Programming Language = TypeScript" data-decision-id="lang" data-option-id="ts"><span class="xspec-formula-val">TypeScript<\/span><\/span>/
+  );
+  assert.match(formulaHtml, /<span class="xspec-formula-op">or<\/span>/);
+  assert.match(formulaHtml, /<span class="xspec-formula-op">and<\/span>/);
+  assert.match(
+    formulaHtml,
+    /<span class="xspec-formula-atom xspec-formula-atom-neg" title="Cache ≠ In-Memory" data-decision-id="cache" data-option-id="mem"><span class="xspec-formula-val">In-Memory<\/span><\/span>/
+  );
+
+  // Failure path 1: empty / non-string expression
+  assert.throws(() => renderFormulaHast("   ", metadata.decisions), {
+    name: "TypeError",
+    message: /requires a non-empty formula string/,
+  });
+  // @ts-expect-error testing runtime check
+  assert.throws(() => renderFormulaHast(null, metadata.decisions), {
+    name: "TypeError",
+    message: /requires a non-empty formula string/,
+  });
+
+  // Failure path 2: non-object decisions or invalid decision/expression
+  // @ts-expect-error testing runtime check
+  assert.throws(() => renderFormulaHast("lang == ts", null), {
+    name: "TypeError",
+    message: /requires a decisions map/,
+  });
+  assert.throws(() => renderFormulaHast("ghost == opt", metadata.decisions), {
+    message: /unknown decision 'ghost'/,
+  });
+});
+
+test("starter-template.opt.md strips settled 0/1 clauses and narrows Section 3 when exposure is selected", () => {
+  const starterRaw = fs.readFileSync("examples/starter-template.opt.md", "utf8");
+
+  // With exposure = null, rate_limiter = null, auth_mode = jwt_oidc -> Section 3 shows compound boxed formulas,
+  // with auth_mode == mtls eliminated and (exposure != public_edge && exposure != partner_b2b) collapsed
+  const initialParsed = parseXspecAst(starterRaw, {
+    overrides: { auth_mode: "jwt_oidc", rate_limiter: null, exposure: null },
+  });
+  const initialHtml = renderMdastToHtml(initialParsed.tree, {
+    metadata: initialParsed.metadata,
+    resolved: initialParsed.constraintGraph.resolved,
+  });
+  assert.match(initialHtml, /xspec-when-group-compound/);
+  assert.match(initialHtml, /class="xspec-when-branch-btn xspec-when-branch-formula"/);
+  assert.match(initialHtml, /class="xspec-when-branch-chevron"/);
+  assert.match(initialHtml, /data-option-id="internal_mesh"/);
+  assert.doesNotMatch(initialHtml, /Mutual TLS \(SPIFFE\)/);
+
+  // When exposure = internal_mesh is chosen, Section 3 eliminates exposure atoms completely
+  // and narrows the remaining 2 branches down to Rate Limiting Strategy chips!
+  const withMeshParsed = parseXspecAst(starterRaw, {
+    overrides: { auth_mode: "jwt_oidc", rate_limiter: null, exposure: "internal_mesh" },
+  });
+  const withMeshHtml = renderMdastToHtml(withMeshParsed.tree, {
+    metadata: withMeshParsed.metadata,
+    resolved: withMeshParsed.constraintGraph.resolved,
+  });
+  const sec3Idx = withMeshHtml.indexOf("when-group-1");
+  assert.ok(sec3Idx >= 0);
+  const sec3Html = withMeshHtml.slice(sec3Idx);
+  assert.match(sec3Html, /1 of 2 branches pending Rate Limiting Strategy:/);
+  assert.doesNotMatch(sec3Html, /xspec-when-group-compound/);
+  assert.doesNotMatch(sec3Html, /Ingress Exposure/);
+  assert.doesNotMatch(sec3Html, /Mutual TLS/);
 });

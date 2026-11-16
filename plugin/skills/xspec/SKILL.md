@@ -20,10 +20,10 @@ Use this skill when creating, editing, validating, reviewing comments in, or mat
    - `constraints`: optional list of boolean expressions using `==`, `!=`, `!`, `&&`, `||`, `=>`, `<=>`, parentheses (e.g., `"lang == cpp => state_store == rocksdb"`).
    - `comments`: optional list of inline review threads (`{ id, target, text, resolved, created_at }`).
 
-2. **Inline Specification Tags:**
+2. **Inline Document Tags:**
    - `<Decision id="..." />` — inline dropdown inside prose sentences.
    - `<Choice id="..." field="..." />` — inline reactive token substitution.
-   - `<When decision="..." is|in|not="...">...</When>` — conditional prose/code blocks.
+   - `<When expr="...">...</When>` — conditional prose/code blocks using boolean formulas (`==`, `!=`, `!`, `&&`, `||`, `=>`, `<=>`, `(...)`) evaluated via 3-valued SAT modal truth (`true` / `false` / `unknown`); adjacent contingent blocks verified as mutually exclusive by SAT automatically collapse into a 1-line `1 of k` / `0–1 of k` branch switcher in **`Preview`** and simplify during partial materialization.
    - `<Constraint expr="..." />` — inline boolean constraint compiled into the same DPLL SAT graph as frontmatter `constraints:`.
 
 ## Hybrid Interactive UI & CLI Workflow

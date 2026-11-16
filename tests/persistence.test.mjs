@@ -71,12 +71,16 @@ Unrelated prose stays byte-for-byte identical.
 
 <Constraint expr="deploy == oci => db == sqlite" />
 
-<When decision="lang" is="ts">
+<When expr="lang == ts">
 TypeScript runtime selected.
 </When>
 
-<When decision="lang" is="go">
+<When expr="lang == go">
 Go runtime should disappear on ts materialization.
+</When>
+
+<When expr="lang == ts && deploy == oci">
+TypeScript + OCI combined notes.
 </When>
 
 Database <Decision id="db" /> and packaging <Decision id="deploy" />.
@@ -252,6 +256,8 @@ test("spliceMaterializeDecisions — selective & full materialization preserve i
   assert.match(selective.output, /Target file extension: `<Choice id="lang" field="ext" \/>` -> ts\./);
   assert.match(selective.output, /TypeScript runtime selected\./);
   assert.doesNotMatch(selective.output, /Go runtime should disappear/);
+  assert.match(selective.output, /<When expr="deploy == oci">/);
+  assert.match(selective.output, /TypeScript \+ OCI combined notes\./);
   assert.match(selective.output, /# Leading YAML comment that must stay untouched/);
   assert.match(selective.output, /<Decision id="db" \/>/);
   // Implied db: sqlite must have been persisted into remaining db frontmatter before constraint pruning

@@ -17,6 +17,7 @@
     "src/persistence.mjs",
     "src/frontmatter.mjs",
     "src/compiler.mjs",
+    "src/when-evaluator.mjs",
     "src/browser-runtime-entry.mjs"
   ]
 }

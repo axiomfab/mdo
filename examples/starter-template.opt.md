@@ -5,9 +5,9 @@ decisions:
   auth_mode:
     label: "Authentication Mode"
     category: "Security"
-    status: "locked"
-    selected: "mtls"
-    rationale: "Internal service mesh already issues short-lived SPIFFE X.509 client certificates."
+    status: open
+    selected: null
+    rationale: "Default to stateless OIDC JWTs while ingress exposure and quota tiers are finalized."
     options:
       mtls:
         label: "Mutual TLS (SPIFFE)"
@@ -32,8 +32,8 @@ decisions:
   rate_limiter:
     label: "Rate Limiting Strategy"
     category: "Traffic"
-    status: "open"
-    selected: "token_bucket"
+    status: open
+    selected: null
     rationale: ""
     options:
       token_bucket:
@@ -52,8 +52,40 @@ decisions:
           - "Immediate quota visibility across regions"
         cons:
           - "Adds network round-trip latency and Redis availability dependency"
+  exposure:
+    label: "Ingress Exposure"
+    category: "Networking"
+    status: "open"
+    selected: null
+    rationale: ""
+    options:
+      internal_mesh:
+        label: "Cluster-Internal Mesh"
+        summary: "East-west gateway reachable only from workloads inside the private VPC."
+        pros:
+          - "No public internet attack surface or external WAF latency"
+          - "Compatible with cluster-issued SPIFFE mTLS identities"
+        cons:
+          - "Cannot terminate browser or external partner traffic directly"
+      partner_b2b:
+        label: "Partner B2B Interconnect"
+        summary: "Dedicated private link or IP-allowlisted ingress for contracted external tenants."
+        pros:
+          - "Isolates partner traffic from public DDoS spikes"
+          - "Supports either mutual TLS tunnels or federated OIDC tokens"
+        cons:
+          - "Requires per-partner onboarding and network ACL coordination"
+      public_edge:
+        label: "Public Internet Edge"
+        summary: "Internet-facing TLS ingress behind anycast CDN and edge WAF."
+        pros:
+          - "Direct reachability for browser, mobile, and public API consumers"
+          - "Centralizes edge TLS termination and OWASP rule enforcement"
+        cons:
+          - "Requires strict stateless token validation and abuse throttling"
 constraints:
   - "auth_mode == mtls => rate_limiter == token_bucket"
+  - "exposure == public_edge => auth_mode == jwt_oidc"
 ---
 
 # API Gateway Rollout Template
@@ -64,11 +96,11 @@ constraints:
 
 Incoming service calls authenticate via <Decision id="auth_mode" /> and propagate caller identity using <Choice id="auth_mode" field="header_contract" />.
 
-<When decision="auth_mode" is="mtls">
+<When expr="auth_mode == mtls">
 - **Certificate Validation:** Enforce TLS 1.3 with peer certificate chain verification against the cluster SPIFFE trust bundle.
 </When>
 
-<When decision="auth_mode" is="jwt_oidc">
+<When expr="auth_mode == jwt_oidc">
 - **Token Validation:** Cache JWKS keys for 5 minutes and reject tokens with missing `aud` or expired `exp` claims.
 </When>
 
@@ -76,10 +108,26 @@ Incoming service calls authenticate via <Decision id="auth_mode" /> and propagat
 
 Gateway replicas protect downstream upstreams with <Decision id="rate_limiter" />.
 
-<When decision="rate_limiter" is="token_bucket">
+<When expr="rate_limiter == token_bucket">
 - **Burst Profile:** Replenish 200 req/s per workload identity with a burst capacity of 500 requests.
 </When>
 
-<When decision="rate_limiter" is="sliding_window">
+<When expr="rate_limiter == sliding_window">
 - **Quota Profile:** Evaluate a 60-second sliding log in Redis and return `429 Too Many Requests` with `Retry-After`.
+</When>
+
+## 3. Ingress Exposure & Defense Posture
+
+Traffic enters the gateway through <Decision id="exposure" />, which combines with authentication and rate limiting to select the active defense posture:
+
+<When expr="exposure == public_edge || (exposure == partner_b2b && rate_limiter == sliding_window)">
+- **Zero-Trust Edge Hardening:** Enforce OWASP WAF inspection, JWT `jti` replay deduplication, and strict per-tenant `X-RateLimit-Remaining` headers across regions.
+</When>
+
+<When expr="(exposure == partner_b2b && rate_limiter == token_bucket) || (exposure == internal_mesh && rate_limiter == sliding_window)">
+- **Hybrid Boundary Controls:** Apply per-route outlier ejection (`5xx` circuit breaking) and tenant quota telemetry without full internet WAF payload inspection.
+</When>
+
+<When expr="exposure != public_edge && exposure != partner_b2b && (auth_mode == mtls || rate_limiter == token_bucket)">
+- **East-West Fast Path:** Bypass external WAF and cross-replica quota round-trips to keep p99 gateway proxy overhead under `0.4 ms` in-memory.
 </When>

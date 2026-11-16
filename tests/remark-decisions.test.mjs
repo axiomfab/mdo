@@ -48,17 +48,17 @@ Using <Decision id="lang" /> (<Choice id="lang" field="label" />).
 
 <Constraint expr="lang == ts => store == sqlite" />
 
-<When decision="lang" is="ts">
+<When expr="lang == ts">
 Paragraph 1 inside When.
 
-<When decision="store" in="sqlite,pg">
+<When expr="store == sqlite || store == pg">
 > Quoted <Decision id="store" /> note.
 </When>
 </When>
 
 \`\`\`ts
 const ignored: Array<Decision> = [];
-// <When decision="lang" is="go">ignored
+// <When expr="lang == go">ignored
 \`\`\`
 
 And inline \`std::vector<When>\` stays literal.
@@ -92,7 +92,7 @@ test("remarkDecisions — happy path transforms LF & CRLF documents and preserve
     const { tree, file } = parseWithRemarkDecisions(rawSource);
     assert.ok(file.data.xspecFrontmatterOffsets);
 
-    /** @type {Array<{ type: string, source?: string, expression?: string, id?: string, decision?: string, operator?: string, values?: string[], position?: { start: { line: number, column: number, offset?: number }, end: { line: number, column: number, offset?: number } } }>} */
+    /** @type {Array<{ type: string, source?: string, expression?: string, id?: string, position?: { start: { line: number, column: number, offset?: number }, end: { line: number, column: number, offset?: number } } }>} */
     const custom = [];
     visit(tree, (node) => {
       if (
@@ -109,8 +109,10 @@ test("remarkDecisions — happy path transforms LF & CRLF documents and preserve
     const bodyConstraint = custom.find((n) => n.type === "constraint" && n.source === "body");
     const langDecision = custom.find((n) => n.type === "decision" && n.id === "lang");
     const langChoice = custom.find((n) => n.type === "choice" && n.id === "lang");
-    const whenOuter = custom.find((n) => n.type === "when" && n.decision === "lang");
-    const whenInner = custom.find((n) => n.type === "when" && n.decision === "store");
+    const whenOuter = custom.find((n) => n.type === "when" && n.expression === "lang == ts");
+    const whenInner = custom.find(
+      (n) => n.type === "when" && n.expression === "store == sqlite || store == pg"
+    );
 
     assert.ok(fmConstraint);
     assert.equal(fmConstraint.expression, "lang == go => store == pg");
@@ -127,11 +129,9 @@ test("remarkDecisions — happy path transforms LF & CRLF documents and preserve
       '<Choice id="lang" field="label" />'
     );
     assert.ok(whenOuter);
-    assert.equal(whenOuter.operator, "is");
-    assert.deepEqual(whenOuter.values, ["ts"]);
+    assert.equal(whenOuter.expression, "lang == ts");
     assert.ok(whenInner);
-    assert.equal(whenInner.operator, "in");
-    assert.deepEqual(whenInner.values, ["sqlite", "pg"]);
+    assert.equal(whenInner.expression, "store == sqlite || store == pg");
     assert.equal(custom.filter((n) => n.type === "when").length, 2);
   }
 });
@@ -156,7 +156,7 @@ decisions:
         cons: ["Verbose"]
 ---
 
-<When decision="lang" not="go">
+<When expr="lang != go">
 Paragraph without blank line before closing tag.
 </When>
 `;
@@ -164,7 +164,7 @@ Paragraph without blank line before closing tag.
   const whenNodes = tree.children.filter((n) => n.type === "when");
   assert.equal(whenNodes.length, 1);
   const whenNode = /** @type {import("../src/ast-types.d.ts").WhenNode} */ (whenNodes[0]);
-  assert.equal(whenNode.operator, "not");
+  assert.equal(whenNode.expression, "lang != go");
   assert.equal(whenNode.children.length, 1);
   assert.equal(whenNode.children[0].type, "paragraph");
   assert.ok(
@@ -211,17 +211,20 @@ ${body}
   assert.throws(() => parseWithRemarkDecisions(wrap('<Decision id="a">')), {
     message: /<Decision \/> must be self-closing/,
   });
-  assert.throws(() => parseWithRemarkDecisions(wrap('<When decision="a" is="x" />')), {
+  assert.throws(() => parseWithRemarkDecisions(wrap('<When expr="a == x" />')), {
     message: /<When> cannot be self-closing/,
   });
-  assert.throws(() => parseWithRemarkDecisions(wrap('<When decision="a" is="x">\nOpen')), {
-    message: /Unclosed <When decision="a">/,
+  assert.throws(() => parseWithRemarkDecisions(wrap('<When expr="a == x">\nOpen')), {
+    message: /Unclosed <When expr="a == x">/,
   });
   assert.throws(() => parseWithRemarkDecisions(wrap('Orphan\n</When>')), {
     message: /Unexpected closing <\/When>/,
   });
-  assert.throws(() => parseWithRemarkDecisions(wrap('<When decision="a" in="x">\nHi\n</When>')), {
-    message: /<When in="\.\.\."> must specify at least 2/,
+  assert.throws(() => parseWithRemarkDecisions(wrap('<When decision="a" is="x">\nHi\n</When>')), {
+    message: /Unsupported attribute 'decision' on <When>/,
+  });
+  assert.throws(() => parseWithRemarkDecisions(wrap('<When expr="   ">\nHi\n</When>')), {
+    message: /requires a non-empty expr=/,
   });
   assert.throws(() => parseWithRemarkDecisions(wrap('<Decision id="a" id="a" />')), {
     message: /Duplicate attribute 'id'/,

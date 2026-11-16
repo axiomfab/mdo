@@ -6,6 +6,8 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { clearDirectoryEntries } from "../scripts/build-extension.mjs";
 import { validatePluginBundle, installAntigravityPlugin } from "../scripts/install-plugin.mjs";
+import { parseXspecAst } from "../src/compiler.mjs";
+import { spliceDecisionSelection } from "../src/persistence.mjs";
 
 test("plugin bundle includes both Antigravity 2.0 xspec Explorer sidecar UI and agent skill", () => {
   const pluginDir = path.resolve("plugin");
@@ -149,7 +151,15 @@ test("sidecar main.mjs helpers — happy path discovers/reads/saves .mdo & .opt.
     assert.equal(payload.extension, ".mdo");
     assert.equal(payload.files.length, 2);
 
-    const updatedMdo = sampleMdo.replace('selected: "sqlite_wal"', 'selected: "duckdb"');
+    const parsedMdo = parseXspecAst(sampleMdo);
+    const currentStore = parsedMdo.metadata.decisions.state_store.selected;
+    const nextStore = currentStore === "rocksdb" ? "sqlite_wal" : "rocksdb";
+    const updatedMdo = spliceDecisionSelection(
+      sampleMdo,
+      "state_store",
+      nextStore,
+      parsedMdo
+    ).output;
     const saved = sidecarMod.saveWorkspaceSpecPayload(
       tmpWs,
       "examples/telemetry-engine.mdo",
@@ -159,7 +169,7 @@ test("sidecar main.mjs helpers — happy path discovers/reads/saves .mdo & .opt.
     assert.equal(saved.file, "examples/telemetry-engine.mdo");
     assert.match(
       fs.readFileSync(path.join(examplesDir, "telemetry-engine.mdo"), "utf8"),
-      /selected: "duckdb"/
+      new RegExp(`selected:\\s*"?${nextStore}"?`)
     );
 
     // Failure path 1: path traversal, plain .md target, or missing file rejected

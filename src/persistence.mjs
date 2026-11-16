@@ -8,7 +8,8 @@
 import { visit } from "unist-util-visit";
 import { formatCommentsYamlBlock } from "./frontmatter.mjs";
 import { parseConstraintExpr } from "./sat-solver.mjs";
-import { matchesWhenCondition, resolveChoiceValue } from "./rehype-xspec.mjs";
+import { resolveChoiceValue } from "./rehype-xspec.mjs";
+import { evaluateWhenExpression, simplifyWhenExpression } from "./when-evaluator.mjs";
 
 /**
  * @typedef {import("mdast").Root} MdastRoot
@@ -542,6 +543,8 @@ function findNextStartOffset(children, startIndex, maxCeiling) {
  * @param {number} maxCeiling
  * @param {OffsetEdit[]} bodyEdits
  * @param {boolean} allowUndecided
+ * @param {boolean} isFullyMaterialized
+ * @param {Record<string, string | null>} fixedForMaterialization
  * @returns {void}
  */
 function collectBodyMaterializationEdits(
@@ -553,7 +556,9 @@ function collectBodyMaterializationEdits(
   minFloor,
   maxCeiling,
   bodyEdits,
-  allowUndecided
+  allowUndecided,
+  isFullyMaterialized,
+  fixedForMaterialization
 ) {
   let cursorFloor = minFloor;
 
@@ -623,72 +628,138 @@ function collectBodyMaterializationEdits(
       const startOffset = child.position?.start?.offset;
       const endOffset = child.position?.end?.offset;
       if (typeof startOffset !== "number" || typeof endOffset !== "number") {
-        throw new Error(`CRITICAL: WhenNode for '${child.decision}' is missing exact source offsets.`);
+        throw new Error(`CRITICAL: WhenNode for '${child.expression}' is missing exact source offsets.`);
       }
 
-      if (!targetSet.has(child.decision)) {
-        const innerFloor = startOffset + child.openRaw.length;
-        const innerCeiling = endOffset - child.closeRaw.length;
+      if (isFullyMaterialized) {
+        const ev = evaluateWhenExpression(child.expression, metadata, resolved.effectiveSelections);
+        if (ev.status !== "true") {
+          const span = computeLineAwareRemovalSpan(rawSource, startOffset, endOffset, cursorFloor, nextCeiling);
+          bodyEdits.push({ startOffset: span.startOffset, endOffset: span.endOffset, newText: "" });
+          cursorFloor = Math.max(cursorFloor, span.endOffset);
+          continue;
+        }
+
+        const openStart = startOffset;
+        const openEnd = openStart + child.openRaw.length;
+        const closeEnd = endOffset;
+        const closeStart = closeEnd - child.closeRaw.length;
+
+        const firstChildStart =
+          child.children.length > 0 && typeof child.children[0].position?.start?.offset === "number"
+            ? Math.min(closeStart, /** @type {number} */ (child.children[0].position.start.offset))
+            : closeStart;
+
+        const openSpan = computeLineAwareRemovalSpan(rawSource, openStart, openEnd, cursorFloor, firstChildStart);
+        bodyEdits.push({ startOffset: openSpan.startOffset, endOffset: openSpan.endOffset, newText: "" });
+
         collectBodyMaterializationEdits(
           rawSource,
           /** @type {MdastRootContent[]} */ (child.children),
           targetSet,
           metadata,
           resolved,
-          innerFloor,
-          innerCeiling,
+          openSpan.endOffset,
+          closeStart,
           bodyEdits,
-          allowUndecided
+          allowUndecided,
+          isFullyMaterialized,
+          fixedForMaterialization
         );
-        cursorFloor = Math.max(cursorFloor, endOffset);
+
+        const lastChildEnd =
+          child.children.length > 0 &&
+          typeof child.children[child.children.length - 1].position?.end?.offset === "number"
+            ? Math.max(
+                openSpan.endOffset,
+                /** @type {number} */ (child.children[child.children.length - 1].position?.end?.offset)
+              )
+            : openSpan.endOffset;
+
+        const closeSpan = computeLineAwareRemovalSpan(rawSource, closeStart, closeEnd, lastChildEnd, nextCeiling);
+        bodyEdits.push({ startOffset: closeSpan.startOffset, endOffset: closeSpan.endOffset, newText: "" });
+        cursorFloor = Math.max(cursorFloor, closeSpan.endOffset);
         continue;
       }
 
-      const isMatch = matchesWhenCondition(child, metadata, resolved);
-      if (!isMatch) {
+      const simplified = simplifyWhenExpression(
+        child.expression,
+        metadata,
+        fixedForMaterialization
+      );
+      if (simplified.result === "false") {
         const span = computeLineAwareRemovalSpan(rawSource, startOffset, endOffset, cursorFloor, nextCeiling);
         bodyEdits.push({ startOffset: span.startOffset, endOffset: span.endOffset, newText: "" });
         cursorFloor = Math.max(cursorFloor, span.endOffset);
         continue;
       }
 
-      const openStart = startOffset;
-      const openEnd = openStart + child.openRaw.length;
-      const closeEnd = endOffset;
-      const closeStart = closeEnd - child.closeRaw.length;
+      if (simplified.result === "true") {
+        const openStart = startOffset;
+        const openEnd = openStart + child.openRaw.length;
+        const closeEnd = endOffset;
+        const closeStart = closeEnd - child.closeRaw.length;
 
-      const firstChildStart =
-        child.children.length > 0 && typeof child.children[0].position?.start?.offset === "number"
-          ? Math.min(closeStart, /** @type {number} */ (child.children[0].position.start.offset))
-          : closeStart;
+        const firstChildStart =
+          child.children.length > 0 && typeof child.children[0].position?.start?.offset === "number"
+            ? Math.min(closeStart, /** @type {number} */ (child.children[0].position.start.offset))
+            : closeStart;
 
-      const openSpan = computeLineAwareRemovalSpan(rawSource, openStart, openEnd, cursorFloor, firstChildStart);
-      bodyEdits.push({ startOffset: openSpan.startOffset, endOffset: openSpan.endOffset, newText: "" });
+        const openSpan = computeLineAwareRemovalSpan(rawSource, openStart, openEnd, cursorFloor, firstChildStart);
+        bodyEdits.push({ startOffset: openSpan.startOffset, endOffset: openSpan.endOffset, newText: "" });
 
+        collectBodyMaterializationEdits(
+          rawSource,
+          /** @type {MdastRootContent[]} */ (child.children),
+          targetSet,
+          metadata,
+          resolved,
+          openSpan.endOffset,
+          closeStart,
+          bodyEdits,
+          allowUndecided,
+          isFullyMaterialized,
+          fixedForMaterialization
+        );
+
+        const lastChildEnd =
+          child.children.length > 0 &&
+          typeof child.children[child.children.length - 1].position?.end?.offset === "number"
+            ? Math.max(
+                openSpan.endOffset,
+                /** @type {number} */ (child.children[child.children.length - 1].position?.end?.offset)
+              )
+            : openSpan.endOffset;
+
+        const closeSpan = computeLineAwareRemovalSpan(rawSource, closeStart, closeEnd, lastChildEnd, nextCeiling);
+        bodyEdits.push({ startOffset: closeSpan.startOffset, endOffset: closeSpan.endOffset, newText: "" });
+        cursorFloor = Math.max(cursorFloor, closeSpan.endOffset);
+        continue;
+      }
+
+      const innerFloor = startOffset + child.openRaw.length;
+      const innerCeiling = endOffset - child.closeRaw.length;
+      if (simplified.result === "expr" && typeof simplified.expression === "string") {
+        bodyEdits.push({
+          startOffset,
+          endOffset: innerFloor,
+          newText: `<When expr="${simplified.expression}">`,
+        });
+      }
       collectBodyMaterializationEdits(
         rawSource,
         /** @type {MdastRootContent[]} */ (child.children),
         targetSet,
         metadata,
         resolved,
-        openSpan.endOffset,
-        closeStart,
+        innerFloor,
+        innerCeiling,
         bodyEdits,
-        allowUndecided
+        allowUndecided,
+        isFullyMaterialized,
+        fixedForMaterialization
       );
-
-      const lastChildEnd =
-        child.children.length > 0 &&
-        typeof child.children[child.children.length - 1].position?.end?.offset === "number"
-          ? Math.max(
-              openSpan.endOffset,
-              /** @type {number} */ (child.children[child.children.length - 1].position?.end?.offset)
-            )
-          : openSpan.endOffset;
-
-      const closeSpan = computeLineAwareRemovalSpan(rawSource, closeStart, closeEnd, lastChildEnd, nextCeiling);
-      bodyEdits.push({ startOffset: closeSpan.startOffset, endOffset: closeSpan.endOffset, newText: "" });
-      cursorFloor = Math.max(cursorFloor, closeSpan.endOffset);
+      cursorFloor = Math.max(cursorFloor, endOffset);
       continue;
     }
 
@@ -704,7 +775,9 @@ function collectBodyMaterializationEdits(
         Math.max(cursorFloor, cStart),
         Math.min(nextCeiling, cEnd),
         bodyEdits,
-        allowUndecided
+        allowUndecided,
+        isFullyMaterialized,
+        fixedForMaterialization
       );
     }
   }
@@ -952,6 +1025,13 @@ export function spliceMaterializeDecisions(rawSource, options = {}) {
   }
 
   if (targetSet.size > 0) {
+    /** @type {Record<string, string | null>} */
+    const fixedForMaterialization = {};
+    for (const id of allIds) {
+      fixedForMaterialization[id] = targetSet.has(id)
+        ? (resolved.effectiveSelections[id] ?? null)
+        : null;
+    }
     collectBodyMaterializationEdits(
       rawSource,
       tree.children,
@@ -961,7 +1041,9 @@ export function spliceMaterializeDecisions(rawSource, options = {}) {
       frontmatterOffsets.bodyStartOffset,
       rawSource.length,
       edits,
-      allowUndecided
+      allowUndecided,
+      isFullyMaterialized,
+      fixedForMaterialization
     );
   }
 

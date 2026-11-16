@@ -54,7 +54,7 @@ Deploy on <Decision id="runtime" /> targeting <Choice id="runtime" field="target
 
 <Constraint expr="runtime == edge => store == kv" />
 
-<When decision="runtime" is="edge">
+<When expr="runtime == edge && store == kv">
 Edge mode enabled.
 </When>
 `;
@@ -159,8 +159,12 @@ test("remarkConstraintGraph — failure path 2: rejects unknown decisions, optio
     { message: /<Decision id="ghost" \/> references unknown decision 'ghost'/ }
   );
   assert.throws(
-    () => runGraphPipeline(GRAPH_DOC.replace('<When decision="runtime" is="edge">', '<When decision="runtime" is="bogus">')),
+    () => runGraphPipeline(GRAPH_DOC.replace('<When expr="runtime == edge && store == kv">', '<When expr="runtime == bogus">')),
     { message: /references unknown option 'bogus'/ }
+  );
+  assert.throws(
+    () => runGraphPipeline(GRAPH_DOC.replace('<When expr="runtime == edge && store == kv">', '<When expr="unknown_dec == edge">')),
+    { message: /references unknown decision 'unknown_dec'/ }
   );
   assert.throws(
     () => runGraphPipeline(GRAPH_DOC.replace('field="target"', 'field="missing_tok"')),

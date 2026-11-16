@@ -9,6 +9,7 @@ import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { parseXspecAst } from "./compiler.mjs";
 import { renderMdastToHtml } from "./rehype-xspec.mjs";
+import { renderViewerStylesheet, validateMarkdownPreviewConfig } from "./html-styles.mjs";
 
 let cachedBrowserRuntime = null;
 
@@ -93,7 +94,8 @@ function safeJsonEmbed(payload) {
  *   vscodeWebview: boolean,
  *   sidecarMode: boolean,
  *   activeFile: string,
- *   sidecarFiles: string[]
+ *   sidecarFiles: string[],
+ *   markdownPreviewConfig: { fontFamily: string | null, fontSize: number | null, lineHeight: number | null }
  * }}
  */
 function validateRendererOptions(options) {
@@ -106,7 +108,8 @@ function validateRendererOptions(options) {
       key !== "vscodeWebview" &&
       key !== "sidecarMode" &&
       key !== "activeFile" &&
-      key !== "sidecarFiles"
+      key !== "sidecarFiles" &&
+      key !== "markdownPreviewConfig"
     ) {
       throw new TypeError(`CRITICAL: Unknown option '${key}' in renderInteractiveHtml.`);
     }
@@ -142,119 +145,15 @@ function validateRendererOptions(options) {
       return entry.trim();
     });
   }
+  const markdownPreviewConfig = validateMarkdownPreviewConfig(options.markdownPreviewConfig);
   return {
     highlightReactiveDefault: options.highlightReactiveDefault === true,
     vscodeWebview: options.vscodeWebview === true,
     sidecarMode: options.sidecarMode === true,
     activeFile: typeof options.activeFile === "string" ? options.activeFile : "",
     sidecarFiles,
+    markdownPreviewConfig,
   };
-}
-
-/**
- * Renders the CSS block for xspec pills, HAST typography elements, and reactive callouts.
- * @param {boolean} embeddedHost
- * @returns {string}
- */
-function renderStylesheet(embeddedHost) {
-  return `<style>
-    ${embeddedHost ? `
-    body {
-      --background: var(--vscode-editor-background, #0d1117);
-      --foreground: var(--vscode-editor-foreground, #e6edf3);
-      --card: var(--vscode-editorWidget-background, #161b22);
-      --border: var(--vscode-widget-border, #30363d);
-      --card-border: var(--vscode-editorGroup-border, #262c36);
-      --muted-foreground: var(--vscode-descriptionForeground, #8b949e);
-      --primary: var(--vscode-button-background, #2563eb);
-      --primary-foreground: var(--vscode-button-foreground, #ffffff);
-      --accent: var(--vscode-textLink-foreground, #38bdf8);
-      --success: var(--vscode-testing-iconPassed, #22c55e);
-      --warning: var(--vscode-editorWarning-foreground, #eab308);
-      --error: var(--vscode-errorForeground, #ef4444);
-      --code-foreground: var(--vscode-textPreformat-foreground, #93c5fd);
-    }` : ""}
-    .xspec-pill-open {
-      background: color-mix(in srgb, var(--success) 20%, var(--card));
-      border: 1.5px solid var(--success);
-      color: color-mix(in srgb, var(--success) 65%, var(--foreground));
-      box-shadow: 0 1px 6px color-mix(in srgb, var(--success) 18%, transparent);
-    }
-    .xspec-pill-open:hover { background: color-mix(in srgb, var(--success) 28%, var(--card)); }
-    .xspec-pill-undecided {
-      background: color-mix(in srgb, var(--warning) 20%, var(--card));
-      border: 1.5px dashed var(--warning);
-      color: color-mix(in srgb, var(--warning) 70%, var(--foreground));
-    }
-    .xspec-pill-locked {
-      background: color-mix(in srgb, var(--foreground) 10%, var(--card));
-      border: 1.5px solid color-mix(in srgb, var(--foreground) 38%, var(--border));
-      color: var(--foreground);
-    }
-    .xspec-pill-locked:hover { background: color-mix(in srgb, var(--foreground) 15%, var(--card)); }
-    .xspec-pill-conflict {
-      background: color-mix(in srgb, var(--error) 22%, var(--card));
-      border: 1.5px solid var(--error);
-      color: color-mix(in srgb, var(--error) 75%, var(--foreground));
-      box-shadow: 0 1px 6px color-mix(in srgb, var(--error) 22%, transparent);
-    }
-    .xspec-pill-conflict:hover { background: color-mix(in srgb, var(--error) 30%, var(--card)); }
-    .xspec-pill-active-trigger { position: relative; z-index: 45; }
-    .xspec-decision-pill {
-      display: inline-flex; align-items: center; gap: 0.35rem; padding: 0.1rem 0.6rem;
-      margin: 0 0.15rem; border-radius: 0.375rem; font-size: 0.78rem; font-weight: 600;
-      cursor: pointer; transition: background 120ms ease, border-color 120ms ease; vertical-align: baseline;
-    }
-    .xspec-materialized-value {
-      font-weight: 600; color: var(--foreground); border-bottom: 1px dotted var(--success); cursor: pointer;
-    }
-    .xspec-choice-chip {
-      padding: 0.05rem 0.4rem; border-radius: 0.25rem; font-family: ui-monospace, monospace;
-      font-size: 0.78rem; background: var(--background); border: 1px solid var(--border);
-      color: var(--code-foreground); cursor: pointer;
-    }
-    .xspec-choice-pending { border-style: dashed; color: var(--warning); }
-    .xspec-reactive-highlight { border-color: var(--accent); }
-    xspec-when { display: inline; }
-    xspec-when[data-layout="block"] { display: block; margin: 0.5rem 0; }
-    .xspec-when-reactive[data-layout="block"] {
-      border-left: 2px solid var(--accent); padding-left: 0.875rem; margin: 0.65rem 0;
-    }
-    .xspec-when-reactive[data-layout="block"]::before {
-      content: attr(data-reactive-label); display: block; font-family: ui-monospace, monospace;
-      font-size: 0.72rem; color: var(--muted-foreground); margin-bottom: 0.25rem;
-    }
-    xspec-constraint[hidden] { display: none; }
-    .xspec-h1 { font-size: 1.35rem; font-weight: 700; letter-spacing: -0.015em; margin: 0.4rem 0 0.75rem; }
-    .xspec-h2 { font-size: 1.05rem; font-weight: 600; padding-bottom: 0.25rem; margin: 1.1rem 0 0.5rem; border-bottom: 1px solid var(--card-border); }
-    .xspec-h3 { font-size: 0.92rem; font-weight: 600; margin: 0.75rem 0 0.35rem; }
-    .xspec-prose-p { font-size: 0.88rem; line-height: 1.75; margin: 0.45rem 0; }
-    .xspec-list { list-style: disc; padding-left: 1.25rem; font-size: 0.88rem; line-height: 1.7; margin: 0.4rem 0; }
-    .xspec-code-block { background: var(--background); border: 1px solid var(--border); border-radius: 0.375rem; padding: 0.85rem; margin: 0.65rem 0; overflow-x: auto; }
-    .xspec-code-pre, .xspec-inline-code { font-family: ui-monospace, monospace; font-size: 0.78rem; color: var(--code-foreground); }
-    .xspec-inline-code { background: var(--background); border: 1px solid var(--border); padding: 0.1rem 0.35rem; border-radius: 0.25rem; }
-    .xspec-blockquote { border-left: 2px solid var(--primary); padding: 0.35rem 0.75rem; margin: 0.5rem 0; background: var(--background); color: var(--muted-foreground); font-size: 0.84rem; }
-    .xspec-table { width: 100%; border-collapse: collapse; margin: 0.75rem 0; font-size: 0.84rem; }
-    .xspec-table th, .xspec-table td { border: 1px solid var(--border); padding: 0.4rem 0.6rem; text-align: left; }
-    .xspec-popover-surface {
-      background: color-mix(in srgb, var(--foreground) 9%, var(--card));
-      border: 1.5px solid color-mix(in srgb, var(--foreground) 26%, var(--border));
-      box-shadow: 0 18px 40px rgba(0, 0, 0, 0.65), 0 4px 12px rgba(0, 0, 0, 0.35);
-    }
-    .xspec-popover-header {
-      background: color-mix(in srgb, var(--foreground) 13%, var(--card));
-      border-bottom: 1px solid color-mix(in srgb, var(--foreground) 18%, var(--border));
-    }
-    .xspec-option-row:hover { background: color-mix(in srgb, var(--foreground) 15%, var(--card)); }
-    .xspec-option-selected { background: color-mix(in srgb, var(--success) 16%, var(--card)); }
-    .xspec-option-conflict { background: color-mix(in srgb, var(--error) 18%, var(--card)); }
-    .xspec-menu-conflict-banner {
-      background: color-mix(in srgb, var(--error) 16%, var(--card));
-      border-bottom: 1px solid color-mix(in srgb, var(--error) 45%, var(--border));
-      color: color-mix(in srgb, var(--error) 75%, var(--foreground));
-    }
-    .xspec-backdrop { background: color-mix(in srgb, var(--background) 62%, transparent); backdrop-filter: blur(1.5px); }
-  </style>`;
 }
 
 /**
@@ -298,7 +197,9 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
       showComments: Array.isArray(parsedAst.metadata.comments) && parsedAst.metadata.comments.length > 0,
       openMenuDecisionId: null,
       openTriggerEl: null,
-      hoveredOptionId: null
+      hoveredOptionId: null,
+      openWhenBranches: {},
+      openInlineWhens: new Set()
     };
 
     function getActiveSourceExtLabel() {
@@ -350,6 +251,8 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
         parsedAst = nextAst;
         state.activeFile = fileName;
         state.materializedSet = new Set();
+        state.openWhenBranches = {};
+        state.openInlineWhens = new Set();
         state.showComments = Array.isArray(nextAst.metadata.comments) && nextAst.metadata.comments.length > 0;
         document.title = nextAst.metadata.title + " — xspec";
         hideViewerFileError();
@@ -603,7 +506,7 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
       document.getElementById("comments-panel").classList.toggle("hidden", !state.showComments);
       const selectEl = document.getElementById("comment-target");
       const prev = selectEl.value;
-      selectEl.innerHTML = ['<option value="general">General Spec</option>',
+      selectEl.innerHTML = ['<option value="general">General Document</option>',
         ...Object.entries(parsedAst.metadata.decisions).map(([id, d]) => '<option value="' + escapeHtml(id) + '">' + escapeHtml(d.label) + "</option>")].join("");
       if (prev && (prev === "general" || parsedAst.metadata.decisions[prev])) selectEl.value = prev;
       const listEl = document.getElementById("comments-list");
@@ -617,6 +520,50 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
               '<button type="button" data-delete-comment="' + escapeHtml(c.id) + '" class="px-2 py-0.5 rounded border border-[var(--border)] text-[var(--error)]">Delete</button></div>' +
             "</div>"
           ).join("");
+    }
+
+    function syncWhenPeekDom() {
+      const pane = document.getElementById("pane-interactive");
+      if (!pane || typeof pane.querySelectorAll !== "function") return;
+
+      pane.querySelectorAll("[data-when-branch]").forEach((btn) => {
+        const groupId = btn.getAttribute("data-when-group");
+        const branchId = btn.getAttribute("data-when-branch");
+        const activeBranch = groupId ? state.openWhenBranches[groupId] : null;
+        const isOpen = Boolean(branchId && activeBranch === branchId);
+        if (btn.classList && typeof btn.classList.toggle === "function") {
+          btn.classList.toggle("xspec-when-branch-btn-active", isOpen);
+        }
+        if (typeof btn.setAttribute === "function") {
+          btn.setAttribute("aria-expanded", isOpen ? "true" : "false");
+        }
+      });
+
+      pane.querySelectorAll("[data-when-branch-panel]").forEach((panel) => {
+        const groupId = panel.getAttribute("data-when-group-panel");
+        const branchId = panel.getAttribute("data-when-branch-panel");
+        const activeBranch = groupId ? state.openWhenBranches[groupId] : null;
+        const isOpen = Boolean(branchId && activeBranch === branchId);
+        if (panel.classList && typeof panel.classList.toggle === "function") {
+          panel.classList.toggle("hidden", !isOpen);
+        }
+      });
+
+      pane.querySelectorAll("[data-when-peek-toggle]").forEach((btn) => {
+        const inlineId = btn.getAttribute("data-when-peek-toggle");
+        const isOpen = Boolean(inlineId && state.openInlineWhens.has(inlineId));
+        if (typeof btn.setAttribute === "function") {
+          btn.setAttribute("aria-expanded", isOpen ? "true" : "false");
+        }
+      });
+
+      pane.querySelectorAll("[data-when-peek-panel]").forEach((panel) => {
+        const inlineId = panel.getAttribute("data-when-peek-panel");
+        const isOpen = Boolean(inlineId && state.openInlineWhens.has(inlineId));
+        if (panel.classList && typeof panel.classList.toggle === "function") {
+          panel.classList.toggle("hidden", !isOpen);
+        }
+      });
     }
 
     function renderAll() {
@@ -635,9 +582,12 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
 
       document.querySelectorAll(".tab-btn").forEach((btn) => {
         const isCurrent = btn.getAttribute("data-tab") === state.activeTab;
-        btn.className = "tab-btn px-2.5 py-1 rounded font-medium transition " +
-          (isCurrent ? "bg-[var(--primary)] text-[var(--primary-foreground)]" : "text-[var(--muted-foreground)] hover:text-[var(--foreground)]");
+        btn.className = "tab-btn" + (isCurrent ? " tab-btn-active" : "");
       });
+      const commentsBtn = document.getElementById("btn-toggle-comments");
+      if (commentsBtn && commentsBtn.classList) {
+        commentsBtn.classList.toggle("xspec-toolbar-btn-active", state.showComments);
+      }
       document.getElementById("pane-interactive").classList.toggle("hidden", state.activeTab !== "interactive");
       document.getElementById("pane-markdown").classList.toggle("hidden", state.activeTab !== "markdown");
       document.getElementById("pane-source").classList.toggle("hidden", state.activeTab !== "source");
@@ -649,6 +599,7 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
           materializedSet: state.materializedSet,
           highlightReactive: state.highlightReactive
         });
+        syncWhenPeekDom();
       } else if (state.activeTab === "markdown") {
         document.getElementById("md-output").textContent = compileToMarkdown(liveSource, { requireAllSelected: false });
       } else {
@@ -742,6 +693,35 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
         return;
       }
 
+      const whenBranchBtn = e.target.closest("[data-when-branch]");
+      if (whenBranchBtn) {
+        const groupId = whenBranchBtn.getAttribute("data-when-group");
+        const branchId = whenBranchBtn.getAttribute("data-when-branch");
+        if (groupId && branchId) {
+          if (state.openWhenBranches[groupId] === branchId) {
+            delete state.openWhenBranches[groupId];
+          } else {
+            state.openWhenBranches[groupId] = branchId;
+          }
+          syncWhenPeekDom();
+        }
+        return;
+      }
+
+      const whenInlineBtn = e.target.closest("[data-when-peek-toggle]");
+      if (whenInlineBtn) {
+        const inlineId = whenInlineBtn.getAttribute("data-when-peek-toggle");
+        if (inlineId) {
+          if (state.openInlineWhens.has(inlineId)) {
+            state.openInlineWhens.delete(inlineId);
+          } else {
+            state.openInlineWhens.add(inlineId);
+          }
+          syncWhenPeekDom();
+        }
+        return;
+      }
+
       const btn = e.target.closest("button");
       if (btn) {
         if (btn.id === "btn-open-file") { const el = document.getElementById("viewer-file-input"); if (el) el.click(); return; }
@@ -763,6 +743,8 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
           liveSource = INITIAL.rawSource;
           parsedAst = parseXspecAst(liveSource);
           state.materializedSet = new Set();
+          state.openWhenBranches = {};
+          state.openInlineWhens = new Set();
           closeDecisionMenu();
           renderAll();
           notifyHostSync(baseSource, [{ startOffset: 0, endOffset: baseSource.length, newText: liveSource }]);
@@ -1022,7 +1004,8 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
  *   vscodeWebview?: boolean,
  *   sidecarMode?: boolean,
  *   activeFile?: string,
- *   sidecarFiles?: string[]
+ *   sidecarFiles?: string[],
+ *   markdownPreviewConfig?: { fontFamily?: string | null, fontSize?: number | null, lineHeight?: number | null }
  * }} [options={}]
  * @returns {string}
  */
@@ -1053,63 +1036,69 @@ export function renderInteractiveHtml(rawSource, options = {}) {
   <title>${escapeHtmlText(metadata.title)} — xspec</title>
   ${opts.sidecarMode ? '<script src="/preload.js"></script>' : ""}
   <script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
-  ${renderStylesheet(embeddedHost)}
+  ${renderViewerStylesheet({
+    vscodeWebview: opts.vscodeWebview,
+    sidecarMode: opts.sidecarMode,
+    markdownPreviewConfig: opts.markdownPreviewConfig,
+  })}
 </head>
-<body class="bg-[var(--background)] text-[var(--foreground)] antialiased min-h-screen">
-  <div class="max-w-4xl mx-auto px-5 py-5 space-y-4">
-    <header class="sticky top-0 z-20 bg-[var(--card)] border border-[var(--border)] rounded-md px-3.5 py-2 flex flex-wrap items-center justify-between gap-3 shadow-sm text-xs">
-      <div class="flex items-center gap-2.5 flex-wrap">
-        <nav class="flex items-center gap-1 bg-[var(--background)] p-0.5 rounded border border-[var(--border)]" role="tablist">
-          <button data-tab="interactive" type="button" class="tab-btn px-2.5 py-1 rounded font-medium">Specification</button>
-          <button data-tab="markdown" type="button" class="tab-btn px-2.5 py-1 rounded font-medium">.md Preview</button>
-          <button id="tab-btn-source" data-tab="source" type="button" class="tab-btn px-2.5 py-1 rounded font-medium">${initialSourceExt}</button>
-        </nav>
-        ${opts.sidecarMode
-          ? `<select id="sidecar-file-select" aria-label="Active workspace specification" class="px-2 py-1 rounded border border-[var(--border)] bg-[var(--background)] text-[var(--foreground)] max-w-[220px] truncate">${sidecarSelectFiles.map((f) => `<option value="${escapeHtmlText(f)}"${f === opts.activeFile ? " selected" : ""}>${escapeHtmlText(f)}</option>`).join("")}</select>`
-          : ""}
-        <span id="maturity-badge" class="text-[var(--muted-foreground)] font-mono"></span>
-      </div>
-      <div class="flex items-center gap-2 flex-wrap">
-        <label class="flex items-center gap-1.5 text-[var(--muted-foreground)] cursor-pointer select-none hover:text-[var(--foreground)]">
-          <input id="toggle-reactive" type="checkbox" class="accent-[var(--primary)]" /> Show reactive bounds
-        </label>
-        ${!embeddedHost ? '<input id="viewer-file-input" type="file" accept=".mdo,.opt.md" class="hidden" /><button id="btn-open-file" type="button" class="px-2 py-1 rounded border border-[var(--border)] bg-[var(--background)] text-[var(--muted-foreground)] hover:text-[var(--foreground)] transition">Open File</button>' : ""}
-        <button id="btn-toggle-comments" type="button" class="px-2 py-1 rounded border border-[var(--border)] bg-[var(--background)] text-[var(--muted-foreground)] hover:text-[var(--foreground)] transition">Comments (<span id="comments-count">0</span>)</button>
-        ${embeddedHost
-          ? `<button id="btn-undo" type="button" title="Undo (Ctrl+Z)" class="px-2 py-1 rounded border border-[var(--border)] bg-[var(--background)] text-[var(--muted-foreground)] hover:text-[var(--foreground)] transition">Undo</button><button id="btn-redo" type="button" title="Redo (Ctrl+Y / Ctrl+Shift+Z)" class="px-2 py-1 rounded border border-[var(--border)] bg-[var(--background)] text-[var(--muted-foreground)] hover:text-[var(--foreground)] transition">Redo</button>${opts.vscodeWebview ? '<button id="btn-open-source" type="button" class="px-2 py-1 rounded border border-[var(--border)] bg-[var(--background)] text-[var(--muted-foreground)] hover:text-[var(--foreground)] transition">Raw Source</button>' : ""}`
-          : '<button id="btn-reset" type="button" class="px-2 py-1 rounded border border-[var(--border)] bg-[var(--background)] text-[var(--muted-foreground)] hover:text-[var(--foreground)] transition">Reset</button>'}
-      </div>
-    </header>
-    <div id="viewer-file-error" role="alert" class="hidden rounded-md border border-[var(--error)] bg-[var(--card)] px-4 py-2.5 text-xs text-[var(--error)] flex items-center justify-between gap-3">
-      <span id="viewer-file-error-text" class="break-words"></span>
-      <button id="btn-dismiss-file-error" type="button" class="px-2 py-0.5 rounded border border-[var(--border)] text-[var(--muted-foreground)] hover:text-[var(--foreground)] shrink-0">Dismiss</button>
+<body class="xspec-viewer-body antialiased min-h-screen">
+  <header id="xspec-top-panel">
+    <div class="xspec-panel-group">
+      <nav class="xspec-panel-tabs" role="tablist">
+        <button data-tab="interactive" type="button" class="tab-btn tab-btn-active">Preview</button>
+        <button data-tab="markdown" type="button" class="tab-btn">Compiled .md</button>
+        <button id="tab-btn-source" data-tab="source" type="button" class="tab-btn">${initialSourceExt}</button>
+      </nav>
+      ${opts.sidecarMode
+        ? `<select id="sidecar-file-select" aria-label="Active workspace specification">${sidecarSelectFiles.map((f) => `<option value="${escapeHtmlText(f)}"${f === opts.activeFile ? " selected" : ""}>${escapeHtmlText(f)}</option>`).join("")}</select>`
+        : ""}
+      <span class="xspec-toolbar-sep" aria-hidden="true"></span>
+      <span id="maturity-badge"></span>
     </div>
-    <main id="pane-interactive" class="bg-[var(--card)] border border-[var(--border)] rounded-lg px-7 py-6 space-y-3.5 leading-relaxed">${initialInteractiveHtml}</main>
-    <section id="comments-panel" class="hidden bg-[var(--card)] border border-[var(--border)] rounded-lg p-5 space-y-3 text-xs">
-      <div class="flex items-center justify-between pb-2 border-b border-[var(--card-border)]">
-        <span class="font-semibold text-[var(--foreground)]">Spec Review Comments</span>
-        <span class="text-[var(--muted-foreground)]">Saved in <code class="text-[var(--code-foreground)]">comments:</code> frontmatter</span>
-      </div>
-      <div id="comments-list" class="space-y-2"></div>
-      <form id="comment-form" class="flex flex-wrap items-center gap-2 pt-2 border-t border-[var(--card-border)]">
-        <select id="comment-target" class="px-2 py-1.5 rounded border border-[var(--border)] bg-[var(--background)] text-[var(--foreground)]"></select>
-        <input id="comment-input" type="text" placeholder="Add a review comment or question…" class="flex-1 min-w-[200px] px-2.5 py-1.5 rounded border border-[var(--border)] bg-[var(--background)] text-[var(--foreground)]" />
-        <button type="submit" class="px-3 py-1.5 rounded bg-[var(--primary)] text-[var(--primary-foreground)] font-medium">Add Comment</button>
-      </form>
-    </section>
-    <section id="pane-markdown" class="hidden bg-[var(--card)] border border-[var(--border)] rounded-lg p-5 space-y-3">
-      <div class="flex items-center justify-between pb-2.5 border-b border-[var(--card-border)] text-xs">
-        <span class="text-[var(--muted-foreground)]">Compiled <code class="text-[var(--code-foreground)]">SPEC.md</code> + Architecture Decision Records</span>
+    <div class="xspec-panel-group">
+      <label class="xspec-toolbar-toggle">
+        <input id="toggle-reactive" type="checkbox" class="accent-[var(--primary)]" /> Show reactive bounds
+      </label>
+      <span class="xspec-toolbar-sep" aria-hidden="true"></span>
+      ${!embeddedHost ? '<input id="viewer-file-input" type="file" accept=".mdo,.opt.md" class="hidden" /><button id="btn-open-file" type="button" class="xspec-toolbar-btn">Open File</button>' : ""}
+      <button id="btn-toggle-comments" type="button" class="xspec-toolbar-btn">Comments (<span id="comments-count">0</span>)</button>
+      ${embeddedHost
+        ? `<button id="btn-undo" type="button" title="Undo (Ctrl+Z)" class="xspec-toolbar-btn">Undo</button><button id="btn-redo" type="button" title="Redo (Ctrl+Y / Ctrl+Shift+Z)" class="xspec-toolbar-btn">Redo</button>${opts.vscodeWebview ? '<button id="btn-open-source" type="button" class="xspec-toolbar-btn">Raw Source</button>' : ""}`
+        : '<button id="btn-reset" type="button" class="xspec-toolbar-btn">Reset</button>'}
+    </div>
+  </header>
+  <section id="comments-panel" class="hidden space-y-2.5">
+    <div class="flex items-center justify-between pb-1.5 border-b border-[var(--card-border)]">
+      <span class="font-semibold text-[var(--foreground)]">Review Comments</span>
+      <span class="text-[var(--muted-foreground)]">Saved in <code class="text-[var(--code-foreground)]">comments:</code> frontmatter</span>
+    </div>
+    <div id="comments-list" class="space-y-2"></div>
+    <form id="comment-form" class="flex flex-wrap items-center gap-2 pt-1.5 border-t border-[var(--card-border)]">
+      <select id="comment-target" class="px-2 py-1 rounded border border-[var(--border)] bg-[var(--background)] text-[var(--foreground)]"></select>
+      <input id="comment-input" type="text" placeholder="Add a review comment or question…" class="flex-1 min-w-[200px] px-2.5 py-1 rounded border border-[var(--border)] bg-[var(--background)] text-[var(--foreground)]" />
+      <button type="submit" class="px-3 py-1 rounded bg-[var(--primary)] text-[var(--primary-foreground)] font-medium">Add Comment</button>
+    </form>
+  </section>
+  <div id="viewer-file-error" role="alert" class="hidden">
+    <span id="viewer-file-error-text" class="break-words"></span>
+    <button id="btn-dismiss-file-error" type="button" class="xspec-toolbar-btn shrink-0">Dismiss</button>
+  </div>
+  <div id="xspec-document-shell">
+    <main id="pane-interactive">${initialInteractiveHtml}</main>
+    <section id="pane-markdown" class="hidden">
+      <div class="xspec-subpane-bar">
+        <span class="text-[var(--muted-foreground)]">Compiled Markdown + Architecture Decision Records</span>
         <button id="btn-copy-md" type="button" class="px-2.5 py-1 rounded font-medium border border-[var(--border)] bg-[var(--background)] text-[var(--foreground)]">Copy .md</button>
       </div>
-      <pre id="md-output" class="text-xs font-mono whitespace-pre-wrap leading-relaxed bg-[var(--background)] border border-[var(--border)] rounded p-4 overflow-x-auto text-[var(--code-foreground)]"></pre>
+      <pre id="md-output"></pre>
     </section>
-    <section id="pane-source" class="hidden bg-[var(--card)] border border-[var(--border)] rounded-lg p-5 space-y-3">
-      <div class="flex items-center justify-between pb-2.5 border-b border-[var(--card-border)] text-xs">
+    <section id="pane-source" class="hidden">
+      <div class="xspec-subpane-bar">
         <span class="text-[var(--muted-foreground)]">Live <code id="source-ext-label" class="text-[var(--code-foreground)]">${initialSourceExt}</code> source</span>
         <button id="btn-copy-xspec" type="button" class="px-2.5 py-1 rounded font-medium border border-[var(--border)] bg-[var(--background)] text-[var(--foreground)]">Copy ${initialSourceExt}</button>
       </div>
-      <pre id="xspec-output" class="text-xs font-mono whitespace-pre-wrap leading-relaxed bg-[var(--background)] border border-[var(--border)] rounded p-4 overflow-x-auto text-[var(--code-foreground)]"></pre>
+      <pre id="xspec-output"></pre>
     </section>
   </div>
   ${!embeddedHost ? `<div id="viewer-drop-overlay" class="hidden fixed inset-0 z-50 flex items-center justify-center bg-[var(--background)]/85 backdrop-blur-sm pointer-events-none"><div class="rounded-lg border-2 border-dashed border-[var(--primary)] bg-[var(--card)] px-8 py-6 text-center shadow-lg"><div class="text-sm font-semibold text-[var(--foreground)]">Drop a .mdo or .opt.md specification to open</div><div class="text-xs text-[var(--muted-foreground)] mt-1">Supports primary .mdo and Markdown-compatible .opt.md files</div></div></div>` : ""}

@@ -65,10 +65,10 @@ Tags inside fenced code blocks (```` ``` ````, `~~~`) and inline backtick spans 
 
 - `<Decision id="<decisionId>" />` — Self-closing tag rendered as an interactive dropdown pill in the viewer/editor, or `**<Option Label>**` when compiled.
 - `<Choice id="<decisionId>" field="<field>" />` — Self-closing reactive token substitution. `field` defaults to `"label"`, and supports `"summary"` or any key defined under `options.<optId>.tokens`.
-- `<When decision="<decisionId>" is|in|not="...">...</When>` — Conditional block evaluated against the effective decision selection:
-  - `is="opt_a"` — Matches exactly one option ID.
-  - `in="opt_a,opt_b"` — Matches any of 2 or more comma-separated option IDs.
-  - `not="opt_a"` — Matches when the selected option is not in the comma-separated list.
+- `<When expr="<booleanExpr>">...</When>` — Conditional block sharing the same boolean formula grammar (`==`, `!=`, `!`, `&&`, `||`, `=>`, `<=>`, `(...)`) and DPLL SAT graph as frontmatter `constraints:` and `<Constraint expr="..." />`:
+  - **Entailed `true` (`canBeTrue && !canBeFalse`):** Rendered directly in the preview; unwrapped cleanly during partial or full materialization.
+  - **Impossible `false` (`!canBeTrue`):** Hidden in the preview; stripped cleanly during partial or full materialization.
+  - **Contingent `unknown` (`canBeTrue && canBeFalse`):** Collapsed in the interactive preview so open optionality never clutters the document or disappears silently—adjacent contingent blocks are checked via DPLL SAT for pairwise mutual exclusion and exhaustiveness and grouped into a 1-line switcher (`1 of k` or `0–1 of k` branches with 1-click peek), while standalone contingent blocks collapse to a 1-line stub and inline contingent spans show a `? if ...` peek badge. During partial materialization, partially decided compound expressions are cofactored/simplified in place (e.g., `lang == java && state_store == duckdb` becomes `state_store == duckdb`).
 - `<Constraint expr="<booleanExpr>" />` — Self-closing inline constraint tag compiled into the same DPLL SAT graph as frontmatter `constraints:` and stripped cleanly upon compilation/materialization.
 
 ## 3. AST & Persistence Architecture

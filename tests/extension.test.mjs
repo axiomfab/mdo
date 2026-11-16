@@ -17,6 +17,7 @@ import { renderInteractiveHtml } from "../src/html-renderer.mjs";
 const require = createRequire(import.meta.url);
 const {
   activate,
+  readMarkdownPreviewConfig,
   renderErrorHtml,
   XspecCustomEditorProvider,
 } = require("../extension/extension.js");
@@ -693,6 +694,100 @@ test("installVsixToIdes — happy path runs Windows/POSIX IDE commands and failu
     assert.throws(() => installVsixToIdes(path.join(tmpDir, "missing.vsix")), {
       message: /VSIX package does not exist/,
     });
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("readMarkdownPreviewConfig & XspecCustomEditorProvider live config updates — happy path & failure paths", async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "xspec-ext-cfg-"));
+  try {
+    const filePath = path.join(tmpDir, "cfg-test.mdo");
+    fs.writeFileSync(filePath, EDITOR_SAMPLE_MDO, "utf8");
+    const harness = createMockVscodeHarness(filePath, EDITOR_SAMPLE_MDO);
+
+    let fontSize = 16;
+    let lineHeight = 1.75;
+    let fontFamily = "'Inter', sans-serif";
+    /** @type {Array<(e: { affectsConfiguration: (section: string) => boolean }) => void>} */
+    const configListeners = [];
+    let configDisposed = false;
+
+    harness.vscodeApi.workspace.getConfiguration = (section) => {
+      if (section !== "markdown.preview") {
+        return { get: () => undefined };
+      }
+      return {
+        get(key) {
+          if (key === "fontFamily") return fontFamily;
+          if (key === "fontSize") return fontSize;
+          if (key === "lineHeight") return lineHeight;
+          return undefined;
+        },
+      };
+    };
+    harness.vscodeApi.workspace.onDidChangeConfiguration = (fn) => {
+      configListeners.push(fn);
+      return {
+        dispose() {
+          configDisposed = true;
+        },
+      };
+    };
+
+    // Happy path: forwards markdown.preview config and re-renders on matching config change
+    assert.deepEqual(readMarkdownPreviewConfig(harness.vscodeApi, harness.document.uri), {
+      fontFamily: "'Inter', sans-serif",
+      fontSize: 16,
+      lineHeight: 1.75,
+    });
+
+    const provider = new XspecCustomEditorProvider(
+      { extensionPath: path.resolve("extension") },
+      {
+        vscodeApi: harness.vscodeApi,
+        moduleLoader: async () => ({ parseXspecAst, renderInteractiveHtml }),
+      }
+    );
+    await provider.resolveCustomTextEditor(harness.document, harness.webviewPanel);
+    assert.match(harness.webviewPanel.webview.html, /--markdown-font-size:\s*16px;/);
+    assert.match(harness.webviewPanel.webview.html, /--markdown-line-height:\s*1\.75;/);
+
+    // Unrelated config change should NOT replace custom fontSize
+    fontSize = 20;
+    for (const listener of configListeners) {
+      listener({ affectsConfiguration: (s) => s === "editor.fontSize" });
+    }
+    assert.match(harness.webviewPanel.webview.html, /--markdown-font-size:\s*16px;/);
+
+    // Matching markdown.preview change re-renders immediately
+    for (const listener of configListeners) {
+      listener({ affectsConfiguration: (s) => s === "markdown.preview" });
+    }
+    assert.match(harness.webviewPanel.webview.html, /--markdown-font-size:\s*20px;/);
+
+    // Failure path 1: missing getConfiguration returns undefined gracefully
+    assert.equal(readMarkdownPreviewConfig({ workspace: {} }, harness.document.uri), undefined);
+
+    // Failure path 2: invalid/non-positive fontSize & lineHeight values are safely ignored
+    const invalidVscode = {
+      workspace: {
+        getConfiguration() {
+          return {
+            get(key) {
+              if (key === "fontFamily") return "   ";
+              if (key === "fontSize") return -5;
+              if (key === "lineHeight") return Number.NaN;
+              return undefined;
+            },
+          };
+        },
+      },
+    };
+    assert.equal(readMarkdownPreviewConfig(invalidVscode, harness.document.uri), undefined);
+
+    harness.disposePanel();
+    assert.equal(configDisposed, true);
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }

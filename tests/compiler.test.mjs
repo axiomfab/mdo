@@ -14,6 +14,7 @@ import {
   compileToMarkdown,
 } from "../src/compiler.mjs";
 import { renderInteractiveHtml } from "../src/html-renderer.mjs";
+import { validateMarkdownPreviewConfig, renderViewerStylesheet } from "../src/html-styles.mjs";
 import { runCli } from "../scripts/xspec-cli.mjs";
 
 const SAMPLE_XSPEC = `---
@@ -59,7 +60,7 @@ decisions:
 
 For the implementation we use the <Decision id="lang" /> programming language with <Choice id="lang" field="build" />.
 
-<When decision="lang" is="cpp">
+<When expr="lang == cpp">
 Using C++ templates safely inside code fences:
 
 \`\`\`cpp
@@ -69,7 +70,7 @@ std::vector<When> safe_in_code_fence;
 And inline \`std::unique_ptr<Decision>\` will not break tag parsing.
 </When>
 
-<When decision="lang" is="python">
+<When expr="lang == python">
 Python branch should be pruned.
 </When>
 
@@ -77,7 +78,7 @@ Python branch should be pruned.
 
 <Decision id="db" />
 
-<When decision="db" is="sqlite">
+<When expr="db == sqlite">
 Embedded SQLite mode active.
 </When>
 `;
@@ -103,7 +104,7 @@ test("validateXspecBody — happy path parses tags while ignoring C++ generics i
   });
 
   const langDecision = customNodes.find((n) => n.type === "decision" && n.id === "lang");
-  const langWhen = customNodes.find((n) => n.type === "when" && n.decision === "lang");
+  const langWhen = customNodes.find((n) => n.type === "when" && n.expression === "lang == cpp");
   assert.ok(langDecision);
   assert.ok(langWhen);
   assert.equal(customNodes.filter((n) => n.type === "when").length, 3);
@@ -118,7 +119,7 @@ test("validateXspecBody — happy path parses tags while ignoring C++ generics i
   assert.ok(
     body
       .slice(langWhen.position.start.offset, langWhen.position.end.offset)
-      .startsWith('<When decision="lang" is="cpp">')
+      .startsWith('<When expr="lang == cpp">')
   );
   assert.ok(
     body.slice(langWhen.position.start.offset, langWhen.position.end.offset).endsWith("</When>")
@@ -130,8 +131,8 @@ test("validateXspecBody — failure path 1: rejects unclosed <When> or non-self-
   const meta = validateXspecMetadata(rawMeta);
 
   assert.throws(
-    () => validateXspecBody('<When decision="lang" is="cpp">Missing close', meta),
-    { message: /Unclosed <When decision="lang">/ }
+    () => validateXspecBody('<When expr="lang == cpp">Missing close', meta),
+    { message: /Unclosed <When expr="lang == cpp">/ }
   );
   assert.throws(
     () => validateXspecBody('<Decision id="lang">', meta),
@@ -148,8 +149,8 @@ test("validateXspecBody — failure path 2: rejects unknown decision ID, unknown
     { message: /references unknown decision 'unknown'/ }
   );
   assert.throws(
-    () => validateXspecBody('<When decision="lang" is="rust">x</When>', meta),
-    { message: /references unknown option 'rust'/ }
+    () => validateXspecBody('<When expr="lang == rust">x</When>', meta),
+    { message: /unknown option 'rust'/ }
   );
   assert.throws(
     () => validateXspecBody('<Choice id="lang" field="missing_token" />', meta),
@@ -319,6 +320,9 @@ test("renderInteractiveHtml — happy path generates self-contained HTML artifac
   const html = renderInteractiveHtml(SAMPLE_XSPEC);
   assert.match(html, /<!DOCTYPE html>/);
   assert.match(html, /tailwindcss\.min\.js/);
+  assert.match(html, />Preview</);
+  assert.match(html, />Compiled \.md</);
+  assert.doesNotMatch(html, />Specification</);
   assert.match(html, /Compiler Test Spec/);
   assert.match(html, /data-decision-trigger/);
   assert.match(html, /xspec-pill-open/);
@@ -507,6 +511,80 @@ test("renderInteractiveHtml sidecarMode VM — persists via /api/save and suppor
   assert.match(String(saves[2].body.content), /selected: "?postgres"?/);
 });
 
+test("html-styles & native Markdown preview layout — happy path & failure paths", () => {
+  // Happy path: native docked panel, full-bleed Markdown preview typography, and custom preview config
+  const html = renderInteractiveHtml(SAMPLE_XSPEC, {
+    vscodeWebview: true,
+    activeFile: "examples/spec.mdo",
+    markdownPreviewConfig: {
+      fontFamily: "Georgia",
+      fontSize: 16,
+      lineHeight: 1.75,
+    },
+  });
+  assert.match(html, /id="xspec-top-panel"/);
+  assert.match(html, /id="xspec-document-shell"/);
+  assert.doesNotMatch(html, /max-w-4xl/);
+  assert.match(html, /padding:\s*1em 26px 32px 26px/);
+  assert.match(html, /font-size:\s*2em/);
+  assert.match(html, /font-size:\s*1\.5em/);
+  assert.match(html, /--markdown-font-family:\s*Georgia;/);
+  assert.match(html, /--markdown-font-size:\s*16px;/);
+  assert.match(html, /--markdown-line-height:\s*1\.75;/);
+
+  const normalized = validateMarkdownPreviewConfig({ fontSize: 14 });
+  assert.deepEqual(normalized, { fontFamily: null, fontSize: 14, lineHeight: null });
+
+  // Failure path 1: non-object markdownPreviewConfig, unknown keys, or empty/non-string fontFamily
+  assert.throws(
+    // @ts-expect-error testing runtime check
+    () => renderInteractiveHtml(SAMPLE_XSPEC, { markdownPreviewConfig: "bad" }),
+    {
+      name: "TypeError",
+      message: /markdownPreviewConfig must be a plain object/,
+    }
+  );
+  assert.throws(
+    // @ts-expect-error testing runtime check
+    () => validateMarkdownPreviewConfig({ bogusProp: true }),
+    {
+      name: "TypeError",
+      message: /Unknown markdownPreviewConfig key 'bogusProp'/,
+    }
+  );
+  assert.throws(
+    () => validateMarkdownPreviewConfig({ fontFamily: "   " }),
+    {
+      name: "TypeError",
+      message: /fontFamily must be a non-empty string/,
+    }
+  );
+
+  // Failure path 2: non-positive/NaN fontSize or lineHeight and invalid renderViewerStylesheet options
+  assert.throws(
+    () => validateMarkdownPreviewConfig({ fontSize: 0 }),
+    {
+      name: "TypeError",
+      message: /fontSize must be a positive finite number/,
+    }
+  );
+  assert.throws(
+    () => validateMarkdownPreviewConfig({ lineHeight: Number.NaN }),
+    {
+      name: "TypeError",
+      message: /lineHeight must be a positive finite number/,
+    }
+  );
+  assert.throws(
+    // @ts-expect-error testing runtime check
+    () => renderViewerStylesheet({ vscodeWebview: "yes", sidecarMode: false }),
+    {
+      name: "TypeError",
+      message: /requires a boolean vscodeWebview/,
+    }
+  );
+});
+
 test("runCli — happy path validates .mdo, .opt.md, directory discovery, and renders HTML", () => {
   const mdoPath = path.resolve("examples/telemetry-engine.mdo");
   const optPath = path.resolve("examples/starter-template.opt.md");
@@ -596,7 +674,7 @@ test("parseXspecAst — happy path returns mdast tree, file.data SAT graph, and 
   });
 
   const decNode = astNodes.find((n) => n.type === "decision" && n.id === "lang");
-  const whenNode = astNodes.find((n) => n.type === "when" && n.decision === "lang");
+  const whenNode = astNodes.find((n) => n.type === "when" && n.expression === "lang == cpp");
   assert.ok(decNode?.position?.start?.offset !== undefined);
   assert.ok(decNode?.position?.end?.offset !== undefined);
   assert.equal(
@@ -607,7 +685,7 @@ test("parseXspecAst — happy path returns mdast tree, file.data SAT graph, and 
   assert.ok(whenNode?.position?.end?.offset !== undefined);
   assert.ok(
     SAMPLE_XSPEC.slice(whenNode.position.start.offset, whenNode.position.end.offset).startsWith(
-      '<When decision="lang" is="cpp">'
+      '<When expr="lang == cpp">'
     )
   );
 });
@@ -628,8 +706,8 @@ test("parseXspecAst — failure path 1 & 2: rejects invalid inputs, unknown opti
   });
 
   const badRefSource = SAMPLE_XSPEC.replace(
-    '<When decision="db" is="sqlite">',
-    '<When decision="nonexistent" is="sqlite">'
+    '<When expr="db == sqlite">',
+    '<When expr="nonexistent == sqlite">'
   );
   assert.throws(() => parseXspecAst(badRefSource), {
     message: /nonexistent/,
@@ -854,4 +932,174 @@ Choose <Decision id="lang" />.
     });
   }
   assert.equal(postedMessages[4].type, "undo");
+});
+
+test("renderInteractiveHtml contingent <When> branch peek VM — clicking branch chip expands and collapses panel", () => {
+  const contingentDoc = `---
+title: "Contingent Peek VM"
+version: "0.1.0"
+decisions:
+  proto:
+    label: "Protocol"
+    status: "open"
+    selected: null
+    options:
+      grpc:
+        label: "gRPC"
+        pros: ["Typed"]
+        cons: ["Build"]
+      http:
+        label: "HTTP"
+        pros: ["Simple"]
+        cons: ["Verbose"]
+---
+
+Choose <Decision id="proto" />.
+
+<When expr="proto == grpc">
+gRPC details.
+</When>
+
+<When expr="proto == http">
+HTTP details.
+</When>
+`;
+  const html = renderInteractiveHtml(contingentDoc);
+  const scriptMatch = html.match(/<script>([\s\S]*?)<\/script>/);
+  assert.ok(scriptMatch);
+
+  /** @type {Record<string, Array<(event: unknown) => void>>} */
+  const documentListeners = {};
+  const elements = new Map();
+  const makeClassList = (initial = []) => {
+    const set = new Set(initial);
+    return {
+      add: (...names) => names.forEach((n) => set.add(n)),
+      remove: (...names) => names.forEach((n) => set.delete(n)),
+      toggle: (name, force) => {
+        if (force === undefined) {
+          if (set.has(name)) {
+            set.delete(name);
+            return false;
+          }
+          set.add(name);
+          return true;
+        }
+        if (force) set.add(name);
+        else set.delete(name);
+        return Boolean(force);
+      },
+      contains: (name) => set.has(name),
+    };
+  };
+
+  const makeMockNode = (attrs, initialClasses = []) => {
+    const attrMap = { ...attrs };
+    return {
+      classList: makeClassList(initialClasses),
+      getAttribute: (k) => (Object.prototype.hasOwnProperty.call(attrMap, k) ? attrMap[k] : null),
+      setAttribute: (k, v) => {
+        attrMap[k] = String(v);
+      },
+    };
+  };
+
+  const branchBtn0 = makeMockNode({ "data-when-group": "when-group-0", "data-when-branch": "when-group-0:0" });
+  const branchBtn1 = makeMockNode({ "data-when-group": "when-group-0", "data-when-branch": "when-group-0:1" });
+  const branchPanel0 = makeMockNode(
+    { "data-when-group-panel": "when-group-0", "data-when-branch-panel": "when-group-0:0" },
+    ["hidden"]
+  );
+  const branchPanel1 = makeMockNode(
+    { "data-when-group-panel": "when-group-0", "data-when-branch-panel": "when-group-0:1" },
+    ["hidden"]
+  );
+
+  const getEl = (id) => {
+    if (!elements.has(id)) {
+      elements.set(id, {
+        id,
+        textContent: "",
+        innerHTML: "",
+        value: "",
+        checked: false,
+        style: {},
+        listeners: {},
+        classList: makeClassList([]),
+        addEventListener(type, fn) {
+          this.listeners[type] = this.listeners[type] || [];
+          this.listeners[type].push(fn);
+        },
+        focus() {},
+        getAttribute: () => null,
+        querySelectorAll(sel) {
+          if (id === "pane-interactive") {
+            if (sel === "[data-when-branch]") return [branchBtn0, branchBtn1];
+            if (sel === "[data-when-branch-panel]") return [branchPanel0, branchPanel1];
+          }
+          return [];
+        },
+        getBoundingClientRect: () => ({ left: 0, right: 100, top: 0, bottom: 20 }),
+      });
+    }
+    return elements.get(id);
+  };
+
+  const ctx = vm.createContext({
+    URLSearchParams,
+    navigator: { clipboard: { writeText: async () => {} } },
+    setTimeout,
+    console,
+    document: {
+      title: "",
+      getElementById: getEl,
+      querySelector: () => null,
+      querySelectorAll: () => [],
+      addEventListener(type, fn) {
+        documentListeners[type] = documentListeners[type] || [];
+        documentListeners[type].push(fn);
+      },
+    },
+    window: {
+      innerWidth: 1024,
+      innerHeight: 768,
+      location: { search: "" },
+      addEventListener() {},
+    },
+  });
+
+  vm.runInContext(scriptMatch[1], ctx);
+
+  // Initially collapsed
+  assert.equal(branchPanel0.classList.contains("hidden"), true);
+  assert.equal(branchPanel1.classList.contains("hidden"), true);
+
+  // Click branch 0 -> expands branch 0, leaves branch 1 hidden
+  for (const handler of documentListeners.click || []) {
+    handler({
+      target: {
+        closest(selector) {
+          return selector === "[data-when-branch]" ? branchBtn0 : null;
+        },
+      },
+    });
+  }
+  assert.equal(branchPanel0.classList.contains("hidden"), false);
+  assert.equal(branchPanel1.classList.contains("hidden"), true);
+  assert.equal(branchBtn0.classList.contains("xspec-when-branch-btn-active"), true);
+  assert.equal(branchBtn0.getAttribute("aria-expanded"), "true");
+
+  // Click branch 0 again -> collapses back
+  for (const handler of documentListeners.click || []) {
+    handler({
+      target: {
+        closest(selector) {
+          return selector === "[data-when-branch]" ? branchBtn0 : null;
+        },
+      },
+    });
+  }
+  assert.equal(branchPanel0.classList.contains("hidden"), true);
+  assert.equal(branchBtn0.classList.contains("xspec-when-branch-btn-active"), false);
+  assert.equal(branchBtn0.getAttribute("aria-expanded"), "false");
 });

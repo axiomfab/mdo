@@ -20,12 +20,21 @@ export {
   tokenizeConstraintExpr,
   parseConstraintExpr,
   formatConstraintExpr,
+  astToCnfClauses,
   compileXspecClauses,
   solveSatAssignment,
   resolveXspecSatState,
   evaluateOptionCandidate,
   canLockDecision,
 } from "./sat-solver.mjs";
+
+export {
+  collectExpressionDecisionIds,
+  evaluateFormulaKleene,
+  evaluateWhenExpression,
+  analyzeWhenBranchGroup,
+  simplifyWhenExpression,
+} from "./when-evaluator.mjs";
 
 export {
   remarkDecisions,

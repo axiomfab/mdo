@@ -1,0 +1,330 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { validateXspecMetadata } from "../src/schema.mjs";
+import { parseConstraintExpr } from "../src/sat-solver.mjs";
+import {
+  collectExpressionDecisionIds,
+  evaluateFormulaKleene,
+  evaluateWhenExpression,
+  analyzeWhenBranchGroup,
+  simplifyWhenExpression,
+} from "../src/when-evaluator.mjs";
+
+const BASE_META = validateXspecMetadata({
+  title: "When Evaluator Test Spec",
+  version: "0.1.0",
+  decisions: {
+    lang: {
+      label: "Programming Language",
+      status: "open",
+      selected: null,
+      options: {
+        python: { label: "Python 3.12", pros: ["Fast"], cons: ["GIL"] },
+        cpp: { label: "C++20", pros: ["Fastest"], cons: ["Complex"] },
+        java: { label: "Java 21", pros: ["Virtual threads"], cons: ["Memory"] },
+      },
+    },
+    protocol: {
+      label: "Wire Protocol",
+      status: "open",
+      selected: null,
+      options: {
+        grpc: { label: "gRPC", pros: ["Typed"], cons: ["Build"] },
+        http_json: { label: "HTTP+JSON", pros: ["Simple"], cons: ["Larger"] },
+      },
+    },
+    state_store: {
+      label: "Local Store",
+      status: "open",
+      selected: null,
+      options: {
+        sqlite_wal: { label: "SQLite WAL", pros: ["Embedded"], cons: ["Single writer"] },
+        rocksdb: { label: "RocksDB", pros: ["High write"], cons: ["C++ deps"] },
+        duckdb: { label: "DuckDB", pros: ["OLAP"], cons: ["Batch oriented"] },
+      },
+    },
+    packaging: {
+      label: "Packaging",
+      status: "open",
+      selected: null,
+      options: {
+        distroless_oci: { label: "OCI Container", pros: ["Uniform"], cons: ["Daemon"] },
+        single_static_binary: { label: "Static Binary", pros: ["Tiny"], cons: ["Native only"] },
+      },
+    },
+  },
+  constraints: [
+    "lang == cpp => state_store == rocksdb",
+    "(lang == python || lang == java) => packaging != single_static_binary",
+  ],
+});
+
+test("collectExpressionDecisionIds & evaluateFormulaKleene — happy path & failure paths", () => {
+  const ast = parseConstraintExpr("lang == cpp && state_store != duckdb", BASE_META.decisions);
+  assert.deepEqual(collectExpressionDecisionIds(ast), ["lang", "state_store"]);
+  assert.equal(evaluateFormulaKleene(ast, { lang: "cpp", state_store: "rocksdb" }), true);
+  assert.equal(evaluateFormulaKleene(ast, { lang: "python", state_store: null }), false);
+  assert.equal(evaluateFormulaKleene(ast, { lang: "cpp", state_store: null }), null);
+
+  const implAst = parseConstraintExpr("lang == cpp => state_store == rocksdb", BASE_META.decisions);
+  assert.equal(evaluateFormulaKleene(implAst, { lang: "python", state_store: null }), true);
+
+  // Failure path 1: non-object AST
+  assert.throws(
+    // @ts-expect-error testing runtime validation
+    () => collectExpressionDecisionIds(null),
+    { name: "TypeError", message: /requires a parsed AST object/ }
+  );
+  assert.throws(
+    // @ts-expect-error testing runtime validation
+    () => evaluateFormulaKleene("bad", {}),
+    { name: "TypeError", message: /requires a parsed AST object/ }
+  );
+
+  // Failure path 2: non-object selections or unexpected AST node type
+  assert.throws(
+    // @ts-expect-error testing runtime validation
+    () => evaluateFormulaKleene(ast, null),
+    { name: "TypeError", message: /requires a selections object/ }
+  );
+  assert.throws(
+    () => evaluateFormulaKleene({ type: "xor", left: ast, right: ast }, {}),
+    { message: /Unexpected AST node type 'xor'/ }
+  );
+});
+
+test("evaluateWhenExpression — happy path (entailed true, impossible false, contingent unknown, conflict fallback) & failure paths", () => {
+  // Cross-decision SAT entailment: even with lang: null, packaging == single_static_binary entails lang == cpp!
+  const entailed = evaluateWhenExpression("lang == cpp", BASE_META, {
+    lang: null,
+    protocol: null,
+    state_store: null,
+    packaging: "single_static_binary",
+  });
+  assert.equal(entailed.status, "true");
+  assert.equal(entailed.canBeTrue, true);
+  assert.equal(entailed.canBeFalse, false);
+  assert.equal(entailed.undecidableByConflict, false);
+  assert.equal(entailed.residualExpression, null);
+  assert.equal(entailed.residualReadable, null);
+
+  const impossible = evaluateWhenExpression("lang == python || lang == java", BASE_META, {
+    lang: null,
+    protocol: null,
+    state_store: null,
+    packaging: "single_static_binary",
+  });
+  assert.equal(impossible.status, "false");
+  assert.equal(impossible.canBeTrue, false);
+  assert.equal(impossible.canBeFalse, true);
+  assert.equal(impossible.residualExpression, null);
+  assert.equal(impossible.residualReadable, null);
+
+  const contingent = evaluateWhenExpression("lang == cpp", BASE_META, {
+    lang: null,
+    protocol: null,
+    state_store: null,
+    packaging: null,
+  });
+  assert.equal(contingent.status, "unknown");
+  assert.equal(contingent.canBeTrue, true);
+  assert.equal(contingent.canBeFalse, true);
+  assert.deepEqual(contingent.pendingDecisions, ["lang"]);
+  assert.equal(contingent.residualExpression, "lang == cpp");
+  assert.equal(contingent.residualReadable, "Programming Language = C++20");
+
+  // Residual 0/1 elimination for selected decisions + SAT entailment + multi-exclusion reduction
+  const partialSelected = evaluateWhenExpression(
+    "(lang == java && state_store == rocksdb) || lang == cpp",
+    BASE_META,
+    { lang: "java", protocol: null, state_store: null, packaging: null }
+  );
+  assert.equal(partialSelected.status, "unknown");
+  assert.equal(partialSelected.residualExpression, "state_store == rocksdb");
+  assert.equal(partialSelected.residualReadable, "Local Store = RocksDB");
+
+  const satEliminated = evaluateWhenExpression(
+    "lang == cpp && protocol == grpc",
+    BASE_META,
+    { lang: null, protocol: null, state_store: null, packaging: "single_static_binary" }
+  );
+  assert.equal(satEliminated.status, "unknown");
+  assert.equal(satEliminated.residualExpression, "protocol == grpc");
+
+  const domainReduced = evaluateWhenExpression(
+    "state_store != duckdb && state_store != sqlite_wal && protocol == grpc",
+    BASE_META,
+    { lang: null, protocol: null, state_store: null, packaging: null }
+  );
+  assert.equal(domainReduced.status, "unknown");
+  assert.equal(domainReduced.residualExpression, "state_store == rocksdb && protocol == grpc");
+
+  // Global conflict fallback uses Kleene 3-valued logic so matching branch stays visible
+  const conflictFallback = evaluateWhenExpression("lang == python", BASE_META, {
+    lang: "python",
+    protocol: null,
+    state_store: null,
+    packaging: "single_static_binary",
+  });
+  assert.equal(conflictFallback.status, "true");
+  assert.equal(conflictFallback.undecidableByConflict, true);
+
+  // Failure path 1: empty / malformed expression or unknown decision/option
+  assert.throws(() => evaluateWhenExpression("", BASE_META), {
+    name: "TypeError",
+    message: /must be a non-empty string/,
+  });
+  assert.throws(() => evaluateWhenExpression("missing_dec == a", BASE_META), {
+    message: /unknown decision 'missing_dec'/,
+  });
+
+  // Failure path 2: invalid metadata or invalid selections option
+  assert.throws(
+    // @ts-expect-error testing runtime validation
+    () => evaluateWhenExpression("lang == cpp", null),
+    { name: "TypeError", message: /requires a valid metadata object/ }
+  );
+  assert.throws(
+    () => evaluateWhenExpression("lang == cpp", BASE_META, { lang: "rust" }),
+    { message: /invalid option 'rust' for decision 'lang'/ }
+  );
+});
+
+test("analyzeWhenBranchGroup — happy path (exactly_one, at_most_one, independent) & failure paths", () => {
+  // Exhaustive 3-way partition
+  const langPartition = analyzeWhenBranchGroup(
+    ["lang == python", "lang == cpp", "lang == java"],
+    BASE_META
+  );
+  assert.equal(langPartition.mutuallyExclusive, true);
+  assert.equal(langPartition.exhaustive, true);
+  assert.equal(langPartition.cardinality, "exactly_one");
+  assert.equal(langPartition.sharedDecisionId, "lang");
+
+  // Partial disjoint (only 2 of 3 options covered)
+  const partialDisjoint = analyzeWhenBranchGroup(
+    ["lang == python", "lang == cpp"],
+    BASE_META
+  );
+  assert.equal(partialDisjoint.mutuallyExclusive, true);
+  assert.equal(partialDisjoint.exhaustive, false);
+  assert.equal(partialDisjoint.cardinality, "at_most_one");
+  assert.equal(partialDisjoint.sharedDecisionId, "lang");
+
+  // Two independent decisions adjacent -> NOT mutually exclusive!
+  const crossDecision = analyzeWhenBranchGroup(
+    ["protocol == grpc", "state_store == rocksdb"],
+    BASE_META
+  );
+  assert.equal(crossDecision.mutuallyExclusive, false);
+  assert.equal(crossDecision.exhaustive, false);
+  assert.equal(crossDecision.cardinality, "independent");
+  assert.equal(crossDecision.sharedDecisionId, null);
+
+  // Cross-decision mutually exclusive pair via constraints:
+  // lang == cpp => state_store == rocksdb, so (lang == cpp) and (state_store == duckdb) cannot both hold!
+  const constrainedDisjoint = analyzeWhenBranchGroup(
+    ["lang == cpp", "state_store == duckdb"],
+    BASE_META
+  );
+  assert.equal(constrainedDisjoint.mutuallyExclusive, true);
+  assert.equal(constrainedDisjoint.sharedDecisionId, null);
+
+  // Selecting lang & protocol narrows both residual formulas down to state_store alone
+  const narrowedGroup = analyzeWhenBranchGroup(
+    [
+      "(lang == java && state_store == rocksdb) || lang == cpp",
+      "(lang == java && state_store == sqlite_wal) || (protocol == http_json && state_store == duckdb)",
+    ],
+    BASE_META,
+    { lang: "java", protocol: "grpc", state_store: null, packaging: null }
+  );
+  assert.equal(narrowedGroup.mutuallyExclusive, true);
+  assert.equal(narrowedGroup.exhaustive, false);
+  assert.equal(narrowedGroup.cardinality, "at_most_one");
+  assert.equal(narrowedGroup.sharedDecisionId, "state_store");
+
+  // Failure path 1: empty / non-array expressions or empty expression entry
+  assert.throws(() => analyzeWhenBranchGroup([], BASE_META), {
+    name: "TypeError",
+    message: /non-empty array of expressions/,
+  });
+  assert.throws(() => analyzeWhenBranchGroup(["lang == cpp", "   "], BASE_META), {
+    name: "TypeError",
+    message: /expressions\[1\] must be a non-empty string/,
+  });
+
+  // Failure path 2: invalid metadata or bad selection override
+  assert.throws(
+    // @ts-expect-error testing runtime validation
+    () => analyzeWhenBranchGroup(["lang == cpp"], {}),
+    { name: "TypeError", message: /requires a valid metadata object/ }
+  );
+  assert.throws(
+    () => analyzeWhenBranchGroup(["lang == cpp"], BASE_META, { ghost: "x" }),
+    { message: /unknown decision 'ghost'/ }
+  );
+});
+
+test("simplifyWhenExpression — happy path (cofactoring, tautology/contradiction collapse) & failure paths", () => {
+  // Partial cofactoring: lang=java fixed, state_store still unmaterialized
+  const partial = simplifyWhenExpression(
+    "lang == java && state_store == duckdb",
+    BASE_META,
+    { lang: "java", state_store: null }
+  );
+  assert.equal(partial.result, "expr");
+  assert.equal(partial.expression, "state_store == duckdb");
+
+  // Falsified conjunction collapses to "false"
+  const falsified = simplifyWhenExpression(
+    "lang == cpp && state_store == rocksdb",
+    BASE_META,
+    { lang: "java", state_store: null }
+  );
+  assert.equal(falsified.result, "false");
+  assert.equal(falsified.expression, null);
+
+  // Disjunction satisfied by fixed decision collapses to "true"
+  const satisfied = simplifyWhenExpression(
+    "lang == java || state_store == duckdb",
+    BASE_META,
+    { lang: "java", state_store: null }
+  );
+  assert.equal(satisfied.result, "true");
+  assert.equal(satisfied.expression, null);
+
+  // Unreferenced decisions stay "unchanged"
+  const untouched = simplifyWhenExpression(
+    "protocol == grpc || protocol == http_json",
+    BASE_META,
+    { lang: "java" }
+  );
+  // Note: domainClauses knows (protocol == grpc || protocol == http_json) is a domain tautology!
+  assert.equal(untouched.result, "true");
+
+  const kept = simplifyWhenExpression("protocol == grpc", BASE_META, { lang: "java" });
+  assert.equal(kept.result, "unchanged");
+  assert.equal(kept.expression, "protocol == grpc");
+
+  // Failure path 1: non-object fixedSelections or unknown fixed decision
+  assert.throws(
+    // @ts-expect-error testing runtime validation
+    () => simplifyWhenExpression("lang == java", BASE_META, null),
+    { name: "TypeError", message: /requires a fixedSelections plain object/ }
+  );
+  assert.throws(
+    () => simplifyWhenExpression("lang == java", BASE_META, { ghost: "a" }),
+    { message: /unknown decision 'ghost'/ }
+  );
+
+  // Failure path 2: invalid expression or invalid option in fixedSelections
+  assert.throws(
+    () => simplifyWhenExpression("lang ==", BASE_META, {}),
+    { message: /Expected option identifier/ }
+  );
+  assert.throws(
+    () => simplifyWhenExpression("lang == java", BASE_META, { lang: "bogus" }),
+    { message: /invalid option 'bogus'/ }
+  );
+});

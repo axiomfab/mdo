@@ -406,7 +406,7 @@ function buildSelfClosingTagNode(tag) {
 }
 
 /**
- * Validates and constructs an open `WhenNode` from an opening `<When ...>` tag segment.
+ * Validates and constructs an open `WhenNode` from an opening `<When expr="...">` tag segment.
  * @param {TagSegment} tag
  * @returns {WhenNode}
  */
@@ -414,54 +414,21 @@ function buildOpeningWhenNode(tag) {
   const lineNumber = tag.position.start.line;
   const attrs = parseTagAttributes(tag.attrText, lineNumber, "When");
   for (const key of Object.keys(attrs)) {
-    if (key !== "decision" && key !== "is" && key !== "in" && key !== "not") {
+    if (key !== "expr") {
       throw new Error(
-        `CRITICAL: Body line ${lineNumber}: Unsupported attribute '${key}' on <When> (allowed: decision, is, in, not).`
+        `CRITICAL: Body line ${lineNumber}: Unsupported attribute '${key}' on <When> (expected expr="<booleanExpr>").`
       );
     }
   }
-  if (typeof attrs.decision !== "string" || !attrs.decision.trim()) {
+  if (typeof attrs.expr !== "string" || !attrs.expr.trim()) {
     throw new Error(
-      `CRITICAL: Body line ${lineNumber}: <When> requires decision="<decisionId>".`
-    );
-  }
-
-  const operators = /** @type {Array<"is" | "in" | "not">} */ (
-    ["is", "in", "not"].filter((op) => Object.prototype.hasOwnProperty.call(attrs, op))
-  );
-  if (operators.length !== 1) {
-    throw new Error(
-      `CRITICAL: Body line ${lineNumber}: <When> must specify exactly one matcher attribute ('is', 'in', or 'not').`
-    );
-  }
-
-  const operator = operators[0];
-  const rawValues = attrs[operator]
-    .split(",")
-    .map((s) => s.trim())
-    .filter(Boolean);
-
-  if (operator === "is" && rawValues.length !== 1) {
-    throw new Error(
-      `CRITICAL: Body line ${lineNumber}: <When is="..."> must specify a single option ID (use in="a,b" for multiple).`
-    );
-  }
-  if (operator === "in" && rawValues.length < 2) {
-    throw new Error(
-      `CRITICAL: Body line ${lineNumber}: <When in="..."> must specify at least 2 comma-separated option IDs.`
-    );
-  }
-  if (operator === "not" && rawValues.length < 1) {
-    throw new Error(
-      `CRITICAL: Body line ${lineNumber}: <When not="..."> must specify at least 1 option ID.`
+      `CRITICAL: Body line ${lineNumber}: <When> requires a non-empty expr="<booleanExpr>" attribute.`
     );
   }
 
   return {
     type: "when",
-    decision: attrs.decision.trim(),
-    operator,
-    values: rawValues,
+    expression: attrs.expr.trim(),
     openRaw: tag.raw,
     closeRaw: "</When>",
     children: [],
@@ -816,7 +783,7 @@ function resolveExpandedItems(flat) {
   if (whenStack.length > 0) {
     const unclosed = whenStack[whenStack.length - 1];
     throw new Error(
-      `CRITICAL: Body line ${unclosed.lineNumber}: Unclosed <When decision="${unclosed.node.decision}"> block (missing </When>).`
+      `CRITICAL: Body line ${unclosed.lineNumber}: Unclosed <When expr="${unclosed.node.expression}"> block (missing </When>).`
     );
   }
 

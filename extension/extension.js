@@ -132,6 +132,38 @@ function hasValidIncrementalEdits(msg, currentText) {
 }
 
 /**
+ * Reads user `markdown.preview` typography settings (`fontFamily`, `fontSize`, `lineHeight`)
+ * from VS Code / Antigravity IDE workspace configuration when available.
+ * @param {typeof import("vscode")} vscode
+ * @param {import("vscode").Uri | undefined} resourceUri
+ * @returns {{ fontFamily?: string, fontSize?: number, lineHeight?: number } | undefined}
+ */
+function readMarkdownPreviewConfig(vscode, resourceUri) {
+  if (!vscode || !vscode.workspace || typeof vscode.workspace.getConfiguration !== "function") {
+    return undefined;
+  }
+  const cfg = vscode.workspace.getConfiguration("markdown.preview", resourceUri);
+  if (!cfg || typeof cfg.get !== "function") {
+    return undefined;
+  }
+  /** @type {{ fontFamily?: string, fontSize?: number, lineHeight?: number }} */
+  const out = {};
+  const fontFamily = cfg.get("fontFamily");
+  if (typeof fontFamily === "string" && fontFamily.trim() && !/[\r\n{};<>]/.test(fontFamily)) {
+    out.fontFamily = fontFamily.trim();
+  }
+  const fontSize = cfg.get("fontSize");
+  if (typeof fontSize === "number" && Number.isFinite(fontSize) && fontSize > 0) {
+    out.fontSize = fontSize;
+  }
+  const lineHeight = cfg.get("lineHeight");
+  if (typeof lineHeight === "number" && Number.isFinite(lineHeight) && lineHeight > 0) {
+    out.lineHeight = lineHeight;
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
+/**
  * Custom text editor provider for `*.mdo` and `*.opt.md` files with native undo/redo and live disk sync.
  */
 class XspecCustomEditorProvider {
@@ -255,9 +287,11 @@ class XspecCustomEditorProvider {
     const renderSource = (rawSource) => {
       mods.parseXspecAst(rawSource);
       lastWebviewSource = rawSource;
+      const mdPreviewCfg = readMarkdownPreviewConfig(vscode, document.uri);
       webviewPanel.webview.html = mods.renderInteractiveHtml(rawSource, {
         vscodeWebview: true,
         activeFile: activeFileName,
+        ...(mdPreviewCfg ? { markdownPreviewConfig: mdPreviewCfg } : {}),
       });
       inErrorState = false;
     };
@@ -406,6 +440,16 @@ class XspecCustomEditorProvider {
       watcherCreateSub = fileWatcher.onDidCreate(handleDiskChange);
     }
 
+    /** @type {import("vscode").Disposable | null} */
+    let configSub = null;
+    if (typeof vscode.workspace.onDidChangeConfiguration === "function") {
+      configSub = vscode.workspace.onDidChangeConfiguration((e) => {
+        if (!disposed && e && typeof e.affectsConfiguration === "function" && e.affectsConfiguration("markdown.preview")) {
+          renderFull();
+        }
+      });
+    }
+
     webviewPanel.onDidDispose(() => {
       disposed = true;
       if (saveTimer !== null) {
@@ -414,6 +458,7 @@ class XspecCustomEditorProvider {
       }
       msgSub.dispose();
       docSub.dispose();
+      if (configSub) configSub.dispose();
       if (watcherChangeSub) watcherChangeSub.dispose();
       if (watcherCreateSub) watcherCreateSub.dispose();
       if (fileWatcher) fileWatcher.dispose();
@@ -458,6 +503,7 @@ module.exports = {
   activate,
   deactivate,
   loadXspecModules,
+  readMarkdownPreviewConfig,
   renderErrorHtml,
   XspecCustomEditorProvider,
 };

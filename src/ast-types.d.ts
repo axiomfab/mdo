@@ -35,14 +35,36 @@ export interface ChoiceNode extends UnistNode {
 
 export interface WhenNode extends UnistParent {
   type: "when";
-  decision: string;
-  operator: "is" | "in" | "not";
-  values: string[];
+  expression: string;
   openRaw: string;
   closeRaw: string;
   children: Array<RootContent | PhrasingContent>;
   position?: Position;
   data?: XspecHastData;
+}
+
+export interface WhenEvaluationResult {
+  status: "true" | "false" | "unknown";
+  canBeTrue: boolean;
+  canBeFalse: boolean;
+  undecidableByConflict: boolean;
+  referencedDecisions: string[];
+  pendingDecisions: string[];
+  readable: string;
+  residualExpression: string | null;
+  residualReadable: string | null;
+}
+
+export interface WhenBranchGroupAnalysis {
+  mutuallyExclusive: boolean;
+  exhaustive: boolean;
+  cardinality: "exactly_one" | "at_most_one" | "independent";
+  sharedDecisionId: string | null;
+}
+
+export interface WhenSimplificationResult {
+  result: "true" | "false" | "unchanged" | "expr";
+  expression: string | null;
 }
 
 export interface ConstraintNode extends UnistNode {
