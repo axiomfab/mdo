@@ -171,6 +171,7 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
     const {
       parseXspecAst,
       renderMdastToHtml,
+      renderFormulaHtml,
       compileToMarkdown,
       spliceDecisionSelection,
       spliceDecisionStatus,
@@ -412,6 +413,18 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
 
     const LOCK_ICON_SVG = '<svg class="w-3 h-3 text-[var(--foreground)] opacity-75 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-label="Locked"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>';
 
+    function renderConstraintMessageHtml(msg) {
+      const exprs = (parsedAst.constraintGraph && Array.isArray(parsedAst.constraintGraph.expressions))
+        ? parsedAst.constraintGraph.expressions
+        : (parsedAst.metadata.constraints || []);
+      for (const expr of exprs) {
+        if (formatConstraintExpr(expr, parsedAst.metadata.decisions) === msg) {
+          return renderFormulaHtml(expr, parsedAst.metadata.decisions);
+        }
+      }
+      return escapeHtml(msg);
+    }
+
     function showOptionHoverCard(decisionId, optId, rowEl) {
       const d = parsedAst.metadata.decisions[decisionId];
       if (!d || !d.options[optId]) return;
@@ -420,13 +433,14 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
       const resolved = parsedAst.constraintGraph.resolved;
       const candidateCheck = evaluateOptionCandidate(parsedAst.metadata, resolved.effectiveSelections, decisionId, optId);
       const atomRe = new RegExp("\\\\b" + decisionId + "\\\\s*[!=]=\\\\s*" + optId + "\\\\b");
-      const effects = (parsedAst.metadata.constraints || [])
-        .filter((expr) => atomRe.test(expr))
-        .map((expr) => formatConstraintExpr(expr, parsedAst.metadata.decisions));
+      const allExprs = (parsedAst.constraintGraph && Array.isArray(parsedAst.constraintGraph.expressions))
+        ? parsedAst.constraintGraph.expressions
+        : (parsedAst.metadata.constraints || []);
+      const effectExprs = Array.from(new Set(allExprs.filter((expr) => atomRe.test(expr))));
       const conflictReasons = candidateCheck.reasons || [];
       const bannerHtml = conflictReasons.length > 0
-        ? '<div class="rounded border border-[var(--error)] bg-[var(--background)] px-2 py-1 text-[var(--error)]">' +
-            conflictReasons.map((r) => "<div>! " + escapeHtml(r) + "</div>").join("") + "</div>"
+        ? '<div class="rounded border border-[var(--error)] bg-[var(--background)] px-2 py-1.5 text-[var(--error)] space-y-1">' +
+            conflictReasons.map((r) => '<div class="flex flex-wrap items-center gap-1"><span>!</span>' + renderConstraintMessageHtml(r) + "</div>").join("") + "</div>"
         : "";
       const hoverCard = document.getElementById("option-hover-card");
       hoverCard.innerHTML =
@@ -436,7 +450,12 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
         opt.pros.map((p) => "<li>+ " + escapeHtml(p) + "</li>").join("") + "</ul></div>" +
         '<div><div class="font-semibold text-[var(--warning)]">Cons</div><ul class="space-y-1">' +
         opt.cons.map((c) => "<li>- " + escapeHtml(c) + "</li>").join("") + "</ul></div>" +
-        (effects.length > 0 ? '<div class="pt-1 border-t border-[var(--card-border)] text-[var(--muted-foreground)]">Constraints: ' + escapeHtml(effects.join(" | ")) + "</div>" : "");
+        (effectExprs.length > 0
+          ? '<div class="pt-1.5 border-t border-[var(--card-border)] text-[var(--muted-foreground)] space-y-1">' +
+            '<div class="font-medium">Constraints</div><div class="space-y-1">' +
+            effectExprs.map((expr) => "<div>" + renderFormulaHtml(expr, parsedAst.metadata.decisions) + "</div>").join("") +
+            "</div></div>"
+          : "");
       hoverCard.classList.remove("hidden");
       positionElementNear(hoverCard, {
         left: document.getElementById("decision-menu").getBoundingClientRect().left,
@@ -480,7 +499,7 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
       menu.innerHTML =
         '<div class="px-3 py-2 xspec-popover-header flex items-center justify-between"><span class="font-semibold truncate">' + escapeHtml(d.label) + "</span>" +
         '<span class="font-mono">' + (hasConflict ? "Conflict" : isLocked ? "Locked" : "Open") + "</span></div>" +
-        (hasConflict ? '<div class="px-3 py-2 xspec-menu-conflict-banner">' + decConflicts.map((m) => "<div>" + escapeHtml(m) + "</div>").join("") + "</div>" : "") +
+        (hasConflict ? '<div class="px-3 py-2 xspec-menu-conflict-banner">' + decConflicts.map((m) => "<div>" + renderConstraintMessageHtml(m) + "</div>").join("") + "</div>" : "") +
         '<div id="decision-options-list" class="divide-y divide-[var(--border)]">' + rowsHtml + "</div>" +
         (!isLocked && activeOptId !== null ? '<button type="button" data-clear-decision="' + escapeHtml(decisionId) + '" class="xspec-option-row w-full text-left px-3 py-2 text-[var(--muted-foreground)] border-t border-[var(--border)]">Leave undecided</button>' : "") +
         '<div class="px-3 py-2 xspec-popover-header border-t border-[var(--border)] border-b-0 flex items-center justify-between gap-2">' +

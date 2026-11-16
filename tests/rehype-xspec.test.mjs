@@ -6,6 +6,7 @@ import rehypeStringify from "rehype-stringify";
 import { parseXspecAst } from "../src/compiler.mjs";
 import {
   renderFormulaHast,
+  renderFormulaHtml,
   matchesWhenCondition,
   resolveChoiceValue,
   createXspecToHastHandlers,
@@ -438,6 +439,20 @@ test("renderFormulaHast — happy path renders boxed atoms, operators, parenthes
   });
   assert.throws(() => renderFormulaHast("ghost == opt", metadata.decisions), {
     message: /unknown decision 'ghost'/,
+  });
+
+  // renderFormulaHtml happy path & failure paths
+  const directHtml = renderFormulaHtml("lang == ts => cache == redis", metadata.decisions);
+  assert.match(directHtml, /<span class="xspec-formula-atom" title="Programming Language = TypeScript"/);
+  assert.match(directHtml, /<span class="xspec-formula-op">⇒<\/span>/);
+  assert.throws(() => renderFormulaHtml("", metadata.decisions), {
+    name: "TypeError",
+    message: /requires a non-empty formula string/,
+  });
+  // @ts-expect-error testing runtime check
+  assert.throws(() => renderFormulaHtml("lang == ts", null), {
+    name: "TypeError",
+    message: /requires a decisions map/,
   });
 });
 

@@ -46,6 +46,8 @@ export {
 } from "./remark-constraint-graph.mjs";
 
 export {
+  renderFormulaHast,
+  renderFormulaHtml,
   matchesWhenCondition,
   resolveChoiceValue,
   createXspecToHastHandlers,

@@ -1103,3 +1103,107 @@ HTTP details.
   assert.equal(branchBtn0.classList.contains("xspec-when-branch-btn-active"), false);
   assert.equal(branchBtn0.getAttribute("aria-expanded"), "false");
 });
+
+test("renderInteractiveHtml decision menu & hover card VM — formats conflict & constraint formulas with boxed pills", () => {
+  const conflictSpec = `---
+title: "Conflict Pill Test"
+version: "0.1.0"
+decisions:
+  auth:
+    label: "Authentication Mode"
+    status: "open"
+    selected: "mtls"
+    options:
+      mtls:
+        label: "Mutual TLS (SPIFFE)"
+        pros: ["Fast"]
+        cons: ["Certs"]
+      jwt:
+        label: "OIDC Bearer JWT"
+        pros: ["Stateless"]
+        cons: ["JWKS"]
+  limiter:
+    label: "Rate Limiting Strategy"
+    status: "open"
+    selected: "sliding"
+    options:
+      token:
+        label: "Token Bucket"
+        pros: ["Local"]
+        cons: ["Drift"]
+      sliding:
+        label: "Redis Sliding Window"
+        pros: ["Global"]
+        cons: ["Latency"]
+constraints:
+  - "auth == mtls => limiter == token"
+---
+
+Use <Decision id="auth" /> and <Decision id="limiter" />.
+`;
+  const html = renderInteractiveHtml(conflictSpec);
+  const scriptMatch = html.match(/<script>([\s\S]*?)<\/script>/);
+  assert.ok(scriptMatch);
+
+  const elements = new Map();
+  const makeClassList = () => {
+    const set = new Set();
+    return {
+      add: (...names) => names.forEach((n) => set.add(n)),
+      remove: (...names) => names.forEach((n) => set.delete(n)),
+      toggle: (n, f) => (f === undefined ? (set.has(n) ? (set.delete(n), false) : (set.add(n), true)) : (f ? set.add(n) : set.delete(n), Boolean(f))),
+      contains: (n) => set.has(n),
+    };
+  };
+  const getEl = (id) => {
+    if (!elements.has(id)) {
+      elements.set(id, {
+        id,
+        textContent: "",
+        innerHTML: "",
+        value: "",
+        checked: false,
+        style: {},
+        classList: makeClassList(),
+        addEventListener() {},
+        querySelectorAll: () => [],
+        getBoundingClientRect: () => ({ left: 10, right: 200, top: 10, bottom: 30 }),
+      });
+    }
+    return elements.get(id);
+  };
+
+  const ctx = vm.createContext({
+    URLSearchParams,
+    navigator: { clipboard: { writeText: async () => {} } },
+    setTimeout,
+    console,
+    document: {
+      title: "",
+      getElementById: getEl,
+      querySelector: () => null,
+      querySelectorAll: () => [],
+      addEventListener() {},
+    },
+    window: { innerWidth: 1024, innerHeight: 768, location: { search: "" }, addEventListener() {} },
+  });
+
+  vm.runInContext(scriptMatch[1], ctx);
+
+  const fakeTrigger = {
+    classList: makeClassList(),
+    getBoundingClientRect: () => ({ left: 20, right: 120, top: 40, bottom: 60 }),
+  };
+  ctx.openDecisionMenu("auth", fakeTrigger);
+  const menuHtml = getEl("decision-menu").innerHTML;
+  assert.match(menuHtml, /class="px-3 py-2 xspec-menu-conflict-banner"/);
+  assert.match(menuHtml, /title="Authentication Mode = Mutual TLS \(SPIFFE\)"/);
+  assert.match(menuHtml, /<span class="xspec-formula-op">⇒<\/span>/);
+  assert.match(menuHtml, /title="Rate Limiting Strategy = Token Bucket"/);
+
+  ctx.showOptionHoverCard("auth", "mtls", fakeTrigger);
+  const hoverHtml = getEl("option-hover-card").innerHTML;
+  assert.match(hoverHtml, /class="font-medium">Constraints<\/div>/);
+  assert.match(hoverHtml, /title="Authentication Mode = Mutual TLS \(SPIFFE\)"/);
+  assert.match(hoverHtml, /title="Rate Limiting Strategy = Token Bucket"/);
+});

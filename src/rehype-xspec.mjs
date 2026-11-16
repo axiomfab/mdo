@@ -304,6 +304,18 @@ export function renderFormulaHast(expr, decisions) {
 }
 
 /**
+ * Renders a boolean expression into an HTML string using `renderFormulaHast` and `rehype-stringify`.
+ * @param {string} expr
+ * @param {ValidatedXspecMetadata["decisions"]} decisions
+ * @returns {string}
+ */
+export function renderFormulaHtml(expr, decisions) {
+  const formulaEl = renderFormulaHast(expr, decisions);
+  const serializer = unified().use(rehypeStringify);
+  return String(serializer.stringify({ type: "root", children: [formulaEl] }));
+}
+
+/**
  * Evaluates whether a `<When expr="...">` node evaluates strictly to `true` under SAT + current selections.
  * @param {WhenNode} node
  * @param {ValidatedXspecMetadata} metadata
