@@ -8,12 +8,12 @@ import {
   parseConstraintExpr,
   formatConstraintExpr,
   astToCnfClauses,
-  compileXspecClauses,
+  compileMdoClauses,
   solveSatAssignment,
 } from "./sat-solver.mjs";
 
 /**
- * @typedef {import("./ast-types.d.ts").ValidatedXspecMetadata} ValidatedXspecMetadata
+ * @typedef {import("./ast-types.d.ts").ValidatedMdoMetadata} ValidatedMdoMetadata
  * @typedef {import("./ast-types.d.ts").WhenEvaluationResult} WhenEvaluationResult
  * @typedef {import("./ast-types.d.ts").WhenBranchGroupAnalysis} WhenBranchGroupAnalysis
  * @typedef {import("./ast-types.d.ts").WhenSimplificationResult} WhenSimplificationResult
@@ -42,7 +42,7 @@ function isPlainObject(value) {
 /**
  * Type guard verifying a metadata object containing a `decisions` map.
  * @param {unknown} value
- * @returns {value is ValidatedXspecMetadata}
+ * @returns {value is ValidatedMdoMetadata}
  */
 function isDecisionsMetadata(value) {
   return isPlainObject(value) && isPlainObject(value.decisions);
@@ -52,7 +52,7 @@ function isDecisionsMetadata(value) {
  * Validates metadata and returns a normalized `decisions` map.
  * @param {unknown} metadata
  * @param {string} caller
- * @returns {ValidatedXspecMetadata}
+ * @returns {ValidatedMdoMetadata}
  */
 function assertDecisionsMetadata(metadata, caller) {
   if (!isDecisionsMetadata(metadata)) {
@@ -63,7 +63,7 @@ function assertDecisionsMetadata(metadata, caller) {
 
 /**
  * Normalizes a partial selection map against `metadata.decisions`, failing fast on unknown options.
- * @param {ValidatedXspecMetadata} metadata
+ * @param {ValidatedMdoMetadata} metadata
  * @param {Record<string, string | null> | undefined} selections
  * @param {string} caller
  * @returns {Record<string, string | null>}
@@ -83,18 +83,18 @@ function normalizeSelectionMap(metadata, selections, caller) {
 
   /** @type {Record<string, string | null>} */
   const effective = {};
-  for (const [id, decSpec] of Object.entries(decisions)) {
+  for (const [id, decDef] of Object.entries(decisions)) {
     const raw =
       selections !== undefined
         ? Object.prototype.hasOwnProperty.call(selections, id)
           ? selections[id]
           : null
-        : decSpec.selected ?? null;
+        : decDef.selected ?? null;
     if (raw === null || raw === undefined) {
       effective[id] = null;
       continue;
     }
-    if (typeof raw !== "string" || !Object.prototype.hasOwnProperty.call(decSpec.options, raw)) {
+    if (typeof raw !== "string" || !Object.prototype.hasOwnProperty.call(decDef.options, raw)) {
       throw new Error(
         `CRITICAL: ${caller} selections has invalid option '${String(raw)}' for decision '${id}'.`
       );
@@ -221,7 +221,7 @@ export function evaluateFormulaKleene(ast, selections) {
  * using SAT modal truth (`true` = entailed, `false` = impossible, `unknown` = contingent),
  * falling back to 3-valued Kleene evaluation if current selections already conflict globally.
  * @param {string} expr
- * @param {ValidatedXspecMetadata} metadata
+ * @param {ValidatedMdoMetadata} metadata
  * @param {Record<string, string | null>} [selections]
  * @returns {WhenEvaluationResult}
  */
@@ -233,7 +233,7 @@ export function evaluateWhenExpression(expr, metadata, selections) {
   const effective = normalizeSelectionMap(validMeta, selections, "evaluateWhenExpression");
   const pendingDecisions = referencedDecisions.filter((id) => effective[id] === null);
 
-  const { domainClauses, constraintRules } = compileXspecClauses(validMeta);
+  const { domainClauses, constraintRules } = compileMdoClauses(validMeta);
   /** @type {SatLiteral[][]} */
   const baseClauses = [...domainClauses, ...constraintRules.map((r) => r.literals)];
   const baseSat = solveSatAssignment(validMeta.decisions, baseClauses, effective);
@@ -304,7 +304,7 @@ export function evaluateWhenExpression(expr, metadata, selections) {
  * Verifies via DPLL SAT whether `expressions` are pairwise mutually exclusive and/or exhaustive
  * across all valid completions of undecided choices under global constraints.
  * @param {string[]} expressions
- * @param {ValidatedXspecMetadata} metadata
+ * @param {ValidatedMdoMetadata} metadata
  * @param {Record<string, string | null>} [selections]
  * @returns {WhenBranchGroupAnalysis}
  */
@@ -315,7 +315,7 @@ export function analyzeWhenBranchGroup(expressions, metadata, selections) {
   }
 
   const effective = normalizeSelectionMap(validMeta, selections, "analyzeWhenBranchGroup");
-  const { domainClauses, constraintRules } = compileXspecClauses(validMeta);
+  const { domainClauses, constraintRules } = compileMdoClauses(validMeta);
   /** @type {SatLiteral[][]} */
   const baseClauses = [...domainClauses, ...constraintRules.map((r) => r.literals)];
   const baseSat = solveSatAssignment(validMeta.decisions, baseClauses, effective);
@@ -523,7 +523,7 @@ function flattenBinaryChain(node, op) {
  * Reduces associative `and` / `or` chains using per-decision domain mutual-exclusion
  * and SAT-viable options (e.g., collapsing redundant `!=` or multi-exclusion chains).
  * @param {Record<string, unknown>} ast
- * @param {ValidatedXspecMetadata} validMeta
+ * @param {ValidatedMdoMetadata} validMeta
  * @param {Record<string, string | null>} effective
  * @param {SatLiteral[][]} baseClauses
  * @param {boolean} isBaseSatisfiable
@@ -735,7 +735,7 @@ function simplifyDomainChains(ast, validMeta, effective, baseClauses, isBaseSati
  * Eliminates SAT-determined (`0` / `1`) clauses from a contingent boolean formula
  * and simplifies remaining domain chains.
  * @param {Record<string, unknown>} ast
- * @param {ValidatedXspecMetadata} validMeta
+ * @param {ValidatedMdoMetadata} validMeta
  * @param {Record<string, string | null>} effective
  * @param {SatLiteral[][]} baseClauses
  * @param {boolean} isBaseSatisfiable
@@ -865,7 +865,7 @@ function serializeBooleanAst(node) {
  * Simplifies (cofactors) a `<When expr="...">` expression given `fixedSelections` for decisions
  * being materialized, collapsing tautologies (`"true"`), contradictions (`"false"`), and partial expressions.
  * @param {string} expr
- * @param {ValidatedXspecMetadata} metadata
+ * @param {ValidatedMdoMetadata} metadata
  * @param {Record<string, string | null>} fixedSelections
  * @returns {WhenSimplificationResult}
  */
@@ -888,7 +888,7 @@ export function simplifyWhenExpression(expr, metadata, fixedSelections) {
   }
 
   const serialized = serializeBooleanAst(simplified);
-  const { domainClauses } = compileXspecClauses({
+  const { domainClauses } = compileMdoClauses({
     decisions: validMeta.decisions,
     constraints: [],
   });

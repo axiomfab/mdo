@@ -5,20 +5,20 @@ import os from "node:os";
 import path from "node:path";
 import vm from "node:vm";
 import { visit } from "unist-util-visit";
-import { parseXspecDocument } from "../src/frontmatter.mjs";
-import { validateXspecMetadata } from "../src/schema.mjs";
+import { parseMdoDocument } from "../src/frontmatter.mjs";
+import { validateMdoMetadata } from "../src/schema.mjs";
 import {
-  parseXspecAst,
-  validateXspecBody,
+  parseMdoAst,
+  validateMdoBody,
   materializeDecisions,
   compileToMarkdown,
 } from "../src/compiler.mjs";
 import { renderInteractiveHtml } from "../src/html-renderer.mjs";
 import { validateMarkdownPreviewConfig, renderViewerStylesheet } from "../src/html-styles.mjs";
-import { runCli } from "../scripts/xspec-cli.mjs";
+import { runCli } from "../scripts/mdo-cli.mjs";
 
-const SAMPLE_XSPEC = `---
-title: "Compiler Test Spec"
+const SAMPLE_MDO = `---
+title: "Compiler Test Document"
 version: "0.1.0"
 decisions:
   lang:
@@ -83,10 +83,10 @@ Embedded SQLite mode active.
 </When>
 `;
 
-test("validateXspecBody — happy path parses tags while ignoring C++ generics inside code fences and backticks", () => {
-  const { metadata: rawMeta, body } = parseXspecDocument(SAMPLE_XSPEC);
-  const meta = validateXspecMetadata(rawMeta);
-  const ast = validateXspecBody(body, meta);
+test("validateMdoBody — happy path parses tags while ignoring C++ generics inside code fences and backticks", () => {
+  const { metadata: rawMeta, body } = parseMdoDocument(SAMPLE_MDO);
+  const meta = validateMdoMetadata(rawMeta);
+  const ast = validateMdoBody(body, meta);
   assert.equal(ast.type, "root");
   assert.ok(Array.isArray(ast.children) && ast.children.length > 0);
 
@@ -126,40 +126,40 @@ test("validateXspecBody — happy path parses tags while ignoring C++ generics i
   );
 });
 
-test("validateXspecBody — failure path 1: rejects unclosed <When> or non-self-closing <Decision>", () => {
-  const { metadata: rawMeta } = parseXspecDocument(SAMPLE_XSPEC);
-  const meta = validateXspecMetadata(rawMeta);
+test("validateMdoBody — failure path 1: rejects unclosed <When> or non-self-closing <Decision>", () => {
+  const { metadata: rawMeta } = parseMdoDocument(SAMPLE_MDO);
+  const meta = validateMdoMetadata(rawMeta);
 
   assert.throws(
-    () => validateXspecBody('<When expr="lang == cpp">Missing close', meta),
+    () => validateMdoBody('<When expr="lang == cpp">Missing close', meta),
     { message: /Unclosed <When expr="lang == cpp">/ }
   );
   assert.throws(
-    () => validateXspecBody('<Decision id="lang">', meta),
+    () => validateMdoBody('<Decision id="lang">', meta),
     { message: /<Decision \/> must be self-closing/ }
   );
 });
 
-test("validateXspecBody — failure path 2: rejects unknown decision ID, unknown option ID, or missing Choice token", () => {
-  const { metadata: rawMeta } = parseXspecDocument(SAMPLE_XSPEC);
-  const meta = validateXspecMetadata(rawMeta);
+test("validateMdoBody — failure path 2: rejects unknown decision ID, unknown option ID, or missing Choice token", () => {
+  const { metadata: rawMeta } = parseMdoDocument(SAMPLE_MDO);
+  const meta = validateMdoMetadata(rawMeta);
 
   assert.throws(
-    () => validateXspecBody('<Decision id="unknown" />', meta),
+    () => validateMdoBody('<Decision id="unknown" />', meta),
     { message: /references unknown decision 'unknown'/ }
   );
   assert.throws(
-    () => validateXspecBody('<When expr="lang == rust">x</When>', meta),
+    () => validateMdoBody('<When expr="lang == rust">x</When>', meta),
     { message: /unknown option 'rust'/ }
   );
   assert.throws(
-    () => validateXspecBody('<Choice id="lang" field="missing_token" />', meta),
+    () => validateMdoBody('<Choice id="lang" field="missing_token" />', meta),
     { message: /requires token 'missing_token' on every option/ }
   );
 });
 
 test("materializeDecisions — happy path progressively materializes locked decision while keeping open decision interactive", () => {
-  const partial = materializeDecisions(SAMPLE_XSPEC);
+  const partial = materializeDecisions(SAMPLE_MDO);
   assert.deepEqual(partial.materializedIds, ["lang"]);
   assert.deepEqual(partial.remainingIds, ["db"]);
   assert.equal(partial.isFullyMaterialized, false);
@@ -179,11 +179,11 @@ test("materializeDecisions — happy path progressively materializes locked deci
 
 test("materializeDecisions — failure path 1: rejects invalid options type or empty decisionIds array", () => {
   // @ts-expect-error testing runtime check
-  assert.throws(() => materializeDecisions(SAMPLE_XSPEC, "bad"), {
+  assert.throws(() => materializeDecisions(SAMPLE_MDO, "bad"), {
     name: "TypeError",
     message: /options must be a plain object/,
   });
-  assert.throws(() => materializeDecisions(SAMPLE_XSPEC, { decisionIds: [] }), {
+  assert.throws(() => materializeDecisions(SAMPLE_MDO, { decisionIds: [] }), {
     name: "TypeError",
     message: /decisionIds must be a non-empty array/,
   });
@@ -191,48 +191,59 @@ test("materializeDecisions — failure path 1: rejects invalid options type or e
 
 test("materializeDecisions — failure path 2: rejects unknown decision ID or unselected decision in decisionIds", () => {
   assert.throws(
-    () => materializeDecisions(SAMPLE_XSPEC, { decisionIds: ["nonexistent"] }),
+    () => materializeDecisions(SAMPLE_MDO, { decisionIds: ["nonexistent"] }),
     { message: /Cannot materialize unknown decision 'nonexistent'/ }
   );
 
-  const unselectedSpec = SAMPLE_XSPEC.replace('selected: "sqlite"', "selected: null");
+  const unselectedDoc = SAMPLE_MDO.replace('selected: "sqlite"', "selected: null");
   assert.throws(
-    () => materializeDecisions(unselectedSpec, { decisionIds: ["db"] }),
+    () => materializeDecisions(unselectedDoc, { decisionIds: ["db"] }),
     { message: /Cannot materialize decision 'db' because no option is selected/ }
   );
 });
 
-test("compileToMarkdown — happy path compiles complete spec with overrides and ADR appendix", () => {
-  const md = compileToMarkdown(SAMPLE_XSPEC, { overrides: { db: "postgres" } });
+test("compileToMarkdown — happy path compiles complete document with overrides and Decision Records appendix", () => {
+  const md = compileToMarkdown(SAMPLE_MDO, { overrides: { db: "postgres" } });
   assert.match(md, /# C\+\+20 Architecture/);
   assert.match(
     md,
     /For the implementation we use the \*\*C\+\+20\*\* programming language with CMake\./
   );
   assert.doesNotMatch(md, /Embedded SQLite mode active\./);
-  assert.match(md, /## Architecture Decision Records/);
-  assert.match(md, /### ADR — Database: PostgreSQL/);
+  assert.match(md, /## Decision Records/);
+  assert.match(md, /### Decision — Database: PostgreSQL/);
+
+  const noAppendix = compileToMarkdown(SAMPLE_MDO, { appendDecisionRecords: false });
+  assert.doesNotMatch(noAppendix, /## Decision Records/);
 });
 
 test("compileToMarkdown — failure path 1: fails fast when an open decision is unselected in strict mode", () => {
-  const unselectedSpec = SAMPLE_XSPEC.replace('selected: "sqlite"', "selected: null");
-  assert.throws(() => compileToMarkdown(unselectedSpec), {
+  const unselectedDoc = SAMPLE_MDO.replace('selected: "sqlite"', "selected: null");
+  assert.throws(() => compileToMarkdown(unselectedDoc), {
     message: /decisions remain unselected: \[db\]/,
   });
 });
 
 test("compileToMarkdown — failure path 2: rejects invalid option types", () => {
   // @ts-expect-error testing runtime check
-  assert.throws(() => compileToMarkdown(SAMPLE_XSPEC, null), {
+  assert.throws(() => compileToMarkdown(SAMPLE_MDO, null), {
     name: "TypeError",
     message: /options must be a plain object/,
   });
   assert.throws(
     // @ts-expect-error testing runtime check
-    () => compileToMarkdown(SAMPLE_XSPEC, { requireAllSelected: "yes" }),
+    () => compileToMarkdown(SAMPLE_MDO, { requireAllSelected: "yes" }),
     {
       name: "TypeError",
       message: /requireAllSelected must be a boolean/,
+    }
+  );
+  assert.throws(
+    // @ts-expect-error testing runtime check
+    () => compileToMarkdown(SAMPLE_MDO, { appendDecisionRecords: "no" }),
+    {
+      name: "TypeError",
+      message: /options\.appendDecisionRecords must be a boolean/,
     }
   );
 });
@@ -317,21 +328,21 @@ function runViewerScriptInVm(html) {
 }
 
 test("renderInteractiveHtml — happy path generates self-contained HTML artifact with allowlisted Tailwind", () => {
-  const html = renderInteractiveHtml(SAMPLE_XSPEC);
+  const html = renderInteractiveHtml(SAMPLE_MDO);
   assert.match(html, /<!DOCTYPE html>/);
   assert.match(html, /tailwindcss\.min\.js/);
   assert.match(html, />Preview</);
   assert.match(html, />Compiled \.md</);
-  assert.doesNotMatch(html, />Specification</);
-  assert.match(html, /Compiler Test Spec/);
+  assert.match(html, /Compiled Markdown \+ Decision Records/);
+  assert.match(html, /Compiler Test Document/);
   assert.match(html, /data-decision-trigger/);
-  assert.match(html, /xspec-pill-open/);
-  assert.match(html, /xspec-pill-locked[\s\S]*border:\s*1\.5px solid/);
+  assert.match(html, /mdo-pill-open/);
+  assert.match(html, /mdo-pill-locked[\s\S]*border:\s*1\.5px solid/);
   assert.doesNotMatch(html, /🔒/);
   assert.match(html, /aria-label="Locked"/);
-  assert.match(html, /xspec-pill-conflict/);
-  assert.match(html, /xspec-option-conflict/);
-  assert.match(html, /resolveXspecSatState/);
+  assert.match(html, /mdo-pill-conflict/);
+  assert.match(html, /mdo-option-conflict/);
+  assert.match(html, /resolveMdoSatState/);
   assert.match(html, /evaluateOptionCandidate/);
   assert.match(html, /canLockDecision/);
   assert.match(html, /formatConstraintExpr/);
@@ -345,7 +356,7 @@ test("renderInteractiveHtml — happy path generates self-contained HTML artifac
   assert.match(html, /id="btn-open-file"/);
   assert.match(html, /id="viewer-drop-overlay"/);
 
-  const webviewHtml = renderInteractiveHtml(SAMPLE_XSPEC, { vscodeWebview: true });
+  const webviewHtml = renderInteractiveHtml(SAMPLE_MDO, { vscodeWebview: true });
   assert.match(webviewHtml, /syncDocument/);
   assert.match(webviewHtml, /externalUpdate/);
   assert.match(webviewHtml, /id="btn-undo"/);
@@ -360,7 +371,7 @@ test("renderInteractiveHtml — happy path generates self-contained HTML artifac
   assert.equal(wvScripts.length, 1);
   assert.doesNotThrow(() => new vm.Script(wvScripts[0][1]));
 
-  const sidecarHtml = renderInteractiveHtml(SAMPLE_XSPEC, {
+  const sidecarHtml = renderInteractiveHtml(SAMPLE_MDO, {
     sidecarMode: true,
     activeFile: "examples/telemetry-engine.mdo",
     sidecarFiles: ["examples/telemetry-engine.mdo", "examples/starter-template.opt.md"],
@@ -380,21 +391,21 @@ test("renderInteractiveHtml — happy path generates self-contained HTML artifac
 
   assert.throws(
     // @ts-expect-error testing runtime check for non-boolean sidecarMode
-    () => renderInteractiveHtml(SAMPLE_XSPEC, { sidecarMode: "yes" }),
+    () => renderInteractiveHtml(SAMPLE_MDO, { sidecarMode: "yes" }),
     {
       name: "TypeError",
       message: /options\.sidecarMode must be a boolean/,
     }
   );
   assert.throws(
-    () => renderInteractiveHtml(SAMPLE_XSPEC, { sidecarFiles: [""] }),
+    () => renderInteractiveHtml(SAMPLE_MDO, { sidecarFiles: [""] }),
     {
       name: "TypeError",
       message: /options\.sidecarFiles\[0\] must be a non-empty string/,
     }
   );
   assert.throws(
-    () => renderInteractiveHtml(SAMPLE_XSPEC, { vscodeWebview: true, sidecarMode: true }),
+    () => renderInteractiveHtml(SAMPLE_MDO, { vscodeWebview: true, sidecarMode: true }),
     {
       message: /options\.vscodeWebview and options\.sidecarMode cannot both be true/,
     }
@@ -406,7 +417,7 @@ test("renderInteractiveHtml — happy path generates self-contained HTML artifac
 });
 
 test("renderInteractiveHtml viewer file picker and drag-and-drop — happy path & failure paths", async () => {
-  const html = renderInteractiveHtml(SAMPLE_XSPEC, { activeFile: "examples/telemetry-engine.mdo" });
+  const html = renderInteractiveHtml(SAMPLE_MDO, { activeFile: "examples/telemetry-engine.mdo" });
   const { ctx, getEl, windowListeners } = runViewerScriptInVm(html);
 
   // Happy path: load a valid .opt.md file in client-side viewer
@@ -418,12 +429,12 @@ test("renderInteractiveHtml viewer file picker and drag-and-drop — happy path 
   assert.match(ctx.document.title, /API Gateway Rollout Template/);
   assert.equal(getEl("tab-btn-source").textContent, ".opt.md");
   assert.equal(getEl("source-ext-label").textContent, ".opt.md");
-  assert.equal(getEl("btn-copy-xspec").textContent, "Copy .opt.md");
+  assert.equal(getEl("btn-copy-source").textContent, "Copy .opt.md");
   assert.equal(getEl("viewer-file-error").classList.contains("hidden"), true);
 
-  // Failure path 1: reject unsupported plain .md or legacy .xspec.mdx filenames
+  // Failure path 1: reject unsupported plain .md or legacy .doc.mdx filenames
   assert.equal(ctx.isSupportedViewerFileName("README.md"), false);
-  assert.equal(ctx.isSupportedViewerFileName("legacy.xspec.mdx"), false);
+  assert.equal(ctx.isSupportedViewerFileName("legacy.doc.mdx"), false);
   assert.equal(ctx.applyLoadedViewerSource("README.md", "# Plain markdown"), false);
   assert.equal(getEl("viewer-file-error").classList.contains("hidden"), false);
   assert.match(getEl("viewer-file-error-text").textContent, /Expected a \.mdo or \.opt\.md/);
@@ -446,27 +457,27 @@ test("renderInteractiveHtml viewer file picker and drag-and-drop — happy path 
   assert.match(getEl("viewer-file-error-text").textContent, /Unsupported file 'notes\.txt'/);
 });
 
-test("renderInteractiveHtml — failure path 1 & 2: rejects invalid options and malformed xspec input", () => {
+test("renderInteractiveHtml — failure path 1 & 2: rejects invalid options and malformed mdo input", () => {
   // @ts-expect-error testing runtime check
-  assert.throws(() => renderInteractiveHtml(SAMPLE_XSPEC, 123), {
+  assert.throws(() => renderInteractiveHtml(SAMPLE_MDO, 123), {
     name: "TypeError",
     message: /options must be a plain object/,
   });
   // @ts-expect-error testing runtime check
-  assert.throws(() => renderInteractiveHtml(SAMPLE_XSPEC, { bogusOpt: true }), {
+  assert.throws(() => renderInteractiveHtml(SAMPLE_MDO, { bogusOpt: true }), {
     name: "TypeError",
     message: /Unknown option 'bogusOpt'/,
   });
-  assert.throws(() => renderInteractiveHtml("not valid xspec"), {
+  assert.throws(() => renderInteractiveHtml("not valid mdo"), {
     message: /must start with a '---' YAML frontmatter fence/,
   });
 });
 
 test("renderInteractiveHtml sidecarMode VM — persists via /api/save and supports client-side Undo/Redo", async () => {
-  const html = renderInteractiveHtml(SAMPLE_XSPEC, {
+  const html = renderInteractiveHtml(SAMPLE_MDO, {
     sidecarMode: true,
-    activeFile: "examples/spec.mdo",
-    sidecarFiles: ["examples/spec.mdo"],
+    activeFile: "examples/doc.mdo",
+    sidecarFiles: ["examples/doc.mdo"],
   });
   const { ctx } = runViewerScriptInVm(html);
   /** @type {Array<{ url: string, body: Record<string, unknown> }>} */
@@ -482,8 +493,8 @@ test("renderInteractiveHtml sidecarMode VM — persists via /api/save and suppor
   assert.equal(ctx.performSidecarUndo(), false);
   assert.equal(ctx.performSidecarRedo(), false);
 
-  const currentAst = ctx.XspecRuntime.parseXspecAst(ctx.computeLiveOutput());
-  const mutated = ctx.XspecRuntime.spliceDecisionSelection(
+  const currentAst = ctx.MdoRuntime.parseMdoAst(ctx.computeLiveOutput());
+  const mutated = ctx.MdoRuntime.spliceDecisionSelection(
     ctx.computeLiveOutput(),
     "db",
     "postgres",
@@ -495,7 +506,7 @@ test("renderInteractiveHtml sidecarMode VM — persists via /api/save and suppor
 
   assert.equal(saves.length, 1);
   assert.match(saves[0].url, /\/api\/save\?workspaceUri=/);
-  assert.equal(saves[0].body.file, "examples/spec.mdo");
+  assert.equal(saves[0].body.file, "examples/doc.mdo");
   assert.match(String(saves[0].body.content), /selected: "?postgres"?/);
 
   // Undo reverts to sqlite and syncs to disk
@@ -513,17 +524,17 @@ test("renderInteractiveHtml sidecarMode VM — persists via /api/save and suppor
 
 test("html-styles & native Markdown preview layout — happy path & failure paths", () => {
   // Happy path: native docked panel, full-bleed Markdown preview typography, and custom preview config
-  const html = renderInteractiveHtml(SAMPLE_XSPEC, {
+  const html = renderInteractiveHtml(SAMPLE_MDO, {
     vscodeWebview: true,
-    activeFile: "examples/spec.mdo",
+    activeFile: "examples/doc.mdo",
     markdownPreviewConfig: {
       fontFamily: "Georgia",
       fontSize: 16,
       lineHeight: 1.75,
     },
   });
-  assert.match(html, /id="xspec-top-panel"/);
-  assert.match(html, /id="xspec-document-shell"/);
+  assert.match(html, /id="mdo-top-panel"/);
+  assert.match(html, /id="mdo-document-shell"/);
   assert.doesNotMatch(html, /max-w-4xl/);
   assert.match(html, /padding:\s*1em 26px 32px 26px/);
   assert.match(html, /font-size:\s*2em/);
@@ -538,7 +549,7 @@ test("html-styles & native Markdown preview layout — happy path & failure path
   // Failure path 1: non-object markdownPreviewConfig, unknown keys, or empty/non-string fontFamily
   assert.throws(
     // @ts-expect-error testing runtime check
-    () => renderInteractiveHtml(SAMPLE_XSPEC, { markdownPreviewConfig: "bad" }),
+    () => renderInteractiveHtml(SAMPLE_MDO, { markdownPreviewConfig: "bad" }),
     {
       name: "TypeError",
       message: /markdownPreviewConfig must be a plain object/,
@@ -605,11 +616,11 @@ test("runCli — happy path validates .mdo, .opt.md, directory discovery, and re
   const dirLogs = [];
   const dirRes = runCli(["validate", path.resolve("examples")], { stdout: (m) => dirLogs.push(m) });
   assert.equal(dirRes.command, "validate");
-  assert.equal(dirRes.summary, "VALIDATED 2 specifications");
+  assert.equal(dirRes.summary, "VALIDATED 2 documents");
   assert.ok(dirLogs.some((l) => l.includes("telemetry-engine.mdo")));
   assert.ok(dirLogs.some((l) => l.includes("starter-template.opt.md")));
 
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "xspec-cli-test-"));
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "mdo-cli-test-"));
   try {
     const outHtml = path.join(tmpDir, "out.html");
     const renderRes = runCli(["render-html", optPath, outHtml], {
@@ -625,40 +636,40 @@ test("runCli — happy path validates .mdo, .opt.md, directory discovery, and re
 
 test("runCli — failure path 1 & 2: rejects missing args, unknown commands, unsupported extensions, missing files, and empty dirs", () => {
   assert.throws(() => runCli([]), {
-    message: /Usage: xspec-cli/,
+    message: /Usage: mdo-cli/,
   });
   assert.throws(
     () => runCli(["unknown-cmd", "examples/telemetry-engine.mdo"]),
     { message: /Unknown CLI command 'unknown-cmd'/ }
   );
   assert.throws(() => runCli(["validate", "README.md"]), {
-    message: /Unsupported specification file extension/,
+    message: /Unsupported document file extension/,
   });
-  assert.throws(() => runCli(["validate", "examples/telemetry-engine.xspec.mdx"]), {
-    message: /Unsupported specification file extension/,
+  assert.throws(() => runCli(["validate", "examples/telemetry-engine.doc.mdx"]), {
+    message: /Unsupported document file extension/,
   });
   assert.throws(() => runCli(["validate", "examples/does-not-exist.mdo"]), {
-    message: /Input specification file does not exist/,
+    message: /Input document file does not exist/,
   });
 
-  const emptyDir = fs.mkdtempSync(path.join(os.tmpdir(), "xspec-cli-empty-"));
+  const emptyDir = fs.mkdtempSync(path.join(os.tmpdir(), "mdo-cli-empty-"));
   try {
     assert.throws(() => runCli(["validate", emptyDir]), {
-      message: /No \.mdo or \.opt\.md specification files found/,
+      message: /No \.mdo or \.opt\.md documents found/,
     });
   } finally {
     fs.rmSync(emptyDir, { recursive: true, force: true });
   }
 });
 
-test("parseXspecAst — happy path returns mdast tree, file.data SAT graph, and exact source offsets", () => {
-  const result = parseXspecAst(SAMPLE_XSPEC);
+test("parseMdoAst — happy path returns mdast tree, file.data SAT graph, and exact source offsets", () => {
+  const result = parseMdoAst(SAMPLE_MDO);
   assert.equal(result.tree.type, "root");
-  assert.equal(result.file.data.xspecConstraintGraph, result.constraintGraph);
-  assert.equal(result.file.data.xspecMetadata, result.metadata);
+  assert.equal(result.file.data.mdoConstraintGraph, result.constraintGraph);
+  assert.equal(result.file.data.mdoMetadata, result.metadata);
   assert.equal(result.frontmatterOffsets.eol, "\n");
   assert.equal(
-    SAMPLE_XSPEC.slice(
+    SAMPLE_MDO.slice(
       result.frontmatterOffsets.decisions.lang.selected.startOffset,
       result.frontmatterOffsets.decisions.lang.selected.endOffset
     ),
@@ -678,45 +689,45 @@ test("parseXspecAst — happy path returns mdast tree, file.data SAT graph, and 
   assert.ok(decNode?.position?.start?.offset !== undefined);
   assert.ok(decNode?.position?.end?.offset !== undefined);
   assert.equal(
-    SAMPLE_XSPEC.slice(decNode.position.start.offset, decNode.position.end.offset),
+    SAMPLE_MDO.slice(decNode.position.start.offset, decNode.position.end.offset),
     '<Decision id="lang" />'
   );
   assert.ok(whenNode?.position?.start?.offset !== undefined);
   assert.ok(whenNode?.position?.end?.offset !== undefined);
   assert.ok(
-    SAMPLE_XSPEC.slice(whenNode.position.start.offset, whenNode.position.end.offset).startsWith(
+    SAMPLE_MDO.slice(whenNode.position.start.offset, whenNode.position.end.offset).startsWith(
       '<When expr="lang == cpp">'
     )
   );
 });
 
-test("parseXspecAst — failure path 1 & 2: rejects invalid inputs, unknown options, and bad AST references", () => {
-  assert.throws(() => parseXspecAst(""), {
+test("parseMdoAst — failure path 1 & 2: rejects invalid inputs, unknown options, and bad AST references", () => {
+  assert.throws(() => parseMdoAst(""), {
     name: "TypeError",
-    message: /parseXspecAst requires a non-empty rawSource string/,
+    message: /parseMdoAst requires a non-empty rawSource string/,
   });
   // @ts-expect-error testing invalid runtime input
-  assert.throws(() => parseXspecAst(null), {
+  assert.throws(() => parseMdoAst(null), {
     name: "TypeError",
-    message: /parseXspecAst requires a non-empty rawSource string/,
+    message: /parseMdoAst requires a non-empty rawSource string/,
   });
   // @ts-expect-error testing unknown option key validation
-  assert.throws(() => parseXspecAst(SAMPLE_XSPEC, { unsupportedFlag: true }), {
+  assert.throws(() => parseMdoAst(SAMPLE_MDO, { unsupportedFlag: true }), {
     name: "TypeError",
   });
 
-  const badRefSource = SAMPLE_XSPEC.replace(
+  const badRefSource = SAMPLE_MDO.replace(
     '<When expr="db == sqlite">',
     '<When expr="nonexistent == sqlite">'
   );
-  assert.throws(() => parseXspecAst(badRefSource), {
+  assert.throws(() => parseMdoAst(badRefSource), {
     message: /nonexistent/,
   });
 });
 
 test("renderInteractiveHtml vscodeWebview VM — preserves YAML comments and emits incremental syncDocument edits", () => {
   const commentedSource = `---
-title: "VM Persistence Spec"
+title: "VM Persistence Document"
 version: "0.1.0"
 # Top YAML comment must stay untouched
 decisions:
@@ -1086,7 +1097,7 @@ HTTP details.
   }
   assert.equal(branchPanel0.classList.contains("hidden"), false);
   assert.equal(branchPanel1.classList.contains("hidden"), true);
-  assert.equal(branchBtn0.classList.contains("xspec-when-branch-btn-active"), true);
+  assert.equal(branchBtn0.classList.contains("mdo-when-branch-btn-active"), true);
   assert.equal(branchBtn0.getAttribute("aria-expanded"), "true");
 
   // Click branch 0 again -> collapses back
@@ -1100,12 +1111,12 @@ HTTP details.
     });
   }
   assert.equal(branchPanel0.classList.contains("hidden"), true);
-  assert.equal(branchBtn0.classList.contains("xspec-when-branch-btn-active"), false);
+  assert.equal(branchBtn0.classList.contains("mdo-when-branch-btn-active"), false);
   assert.equal(branchBtn0.getAttribute("aria-expanded"), "false");
 });
 
 test("renderInteractiveHtml decision menu & hover card VM — formats conflict & constraint formulas with boxed pills", () => {
-  const conflictSpec = `---
+  const conflictDoc = `---
 title: "Conflict Pill Test"
 version: "0.1.0"
 decisions:
@@ -1141,7 +1152,7 @@ constraints:
 
 Use <Decision id="auth" /> and <Decision id="limiter" />.
 `;
-  const html = renderInteractiveHtml(conflictSpec);
+  const html = renderInteractiveHtml(conflictDoc);
   const scriptMatch = html.match(/<script>([\s\S]*?)<\/script>/);
   assert.ok(scriptMatch);
 
@@ -1201,14 +1212,14 @@ Use <Decision id="auth" /> and <Decision id="limiter" />.
   ctx.openDecisionMenu("auth", fakeTrigger);
   const menuHtml = getEl("decision-menu").innerHTML;
   assert.doesNotMatch(menuHtml, />Conflict</);
-  assert.doesNotMatch(menuHtml, /xspec-menu-conflict-banner/);
+  assert.doesNotMatch(menuHtml, /mdo-menu-conflict-banner/);
 
   // Selected open option shows toggleable deselect hint & hover symbol, no Leave undecided row, icon-only lock button
   assert.doesNotMatch(menuHtml, /Leave undecided/);
   assert.doesNotMatch(menuHtml, /data-clear-decision/);
-  assert.match(menuHtml, /xspec-option-toggleable/);
+  assert.match(menuHtml, /mdo-option-toggleable/);
   assert.match(menuHtml, /Click to clear/);
-  assert.match(menuHtml, /xspec-opt-sym-hover/);
+  assert.match(menuHtml, /mdo-opt-sym-hover/);
   assert.match(menuHtml, /data-lock="auth" aria-label="Lock choice" title="Lock choice"/);
   assert.doesNotMatch(menuHtml, />Lock choice</);
 
@@ -1239,7 +1250,7 @@ Use <Decision id="auth" /> and <Decision id="limiter" />.
 });
 
 test("renderInteractiveHtml hover target VM — hovering formula atom highlights matching decision pill", () => {
-  const html = renderInteractiveHtml(SAMPLE_XSPEC);
+  const html = renderInteractiveHtml(SAMPLE_MDO);
   const scriptMatch = html.match(/<script>([\s\S]*?)<\/script>/);
   assert.ok(scriptMatch);
 
@@ -1284,8 +1295,8 @@ test("renderInteractiveHtml hover target VM — hovering formula atom highlights
       querySelector: () => null,
       querySelectorAll(sel) {
         if (sel === '[data-decision-trigger="db"]') return [dbTrigger];
-        if (sel === "[data-decision-trigger].xspec-decision-hover-target") {
-          return dbTrigger.classList.contains("xspec-decision-hover-target") ? [dbTrigger] : [];
+        if (sel === "[data-decision-trigger].mdo-decision-hover-target") {
+          return dbTrigger.classList.contains("mdo-decision-hover-target") ? [dbTrigger] : [];
         }
         return [];
       },
@@ -1301,23 +1312,23 @@ test("renderInteractiveHtml hover target VM — hovering formula atom highlights
 
   const atomEl = {
     getAttribute: (k) => (k === "data-decision-id" ? "db" : null),
-    closest: (sel) => (sel.includes("xspec-formula-atom") ? atomEl : null),
+    closest: (sel) => (sel.includes("mdo-formula-atom") ? atomEl : null),
   };
 
   for (const h of listeners.mouseover || []) {
     h({ target: atomEl });
   }
-  assert.equal(dbTrigger.classList.contains("xspec-decision-hover-target"), true);
+  assert.equal(dbTrigger.classList.contains("mdo-decision-hover-target"), true);
 
   for (const h of listeners.mouseout || []) {
     h({ target: atomEl, relatedTarget: null });
   }
-  assert.equal(dbTrigger.classList.contains("xspec-decision-hover-target"), false);
+  assert.equal(dbTrigger.classList.contains("mdo-decision-hover-target"), false);
 });
 
 test("renderInteractiveHtml VM — renders confidence %, rationale, Details bullets, and suppresses empty hover cards", () => {
-  const genericSpec = `---
-title: "Generic Option Descriptions Spec"
+  const genericDoc = `---
+title: "Generic Option Descriptions Document"
 decisions:
   tier:
     label: "Compute Tier"
@@ -1352,7 +1363,7 @@ decisions:
 Tier: <Decision id="tier" /> / TZ: <Decision id="tz" />.
 `;
 
-  const html = renderInteractiveHtml(genericSpec);
+  const html = renderInteractiveHtml(genericDoc);
   const scriptMatch = html.match(/<script>([\s\S]*?)<\/script>/);
   assert.ok(scriptMatch);
 
@@ -1413,8 +1424,8 @@ Tier: <Decision id="tier" /> / TZ: <Decision id="tz" />.
   assert.doesNotMatch(tierMenuHtml, />Open</);
   assert.doesNotMatch(tierMenuHtml, />Confidence<\/span>/);
   assert.equal((tierMenuHtml.match(/title="Recommendation: 50%"/g) || []).length, 2);
-  assert.equal((tierMenuHtml.match(/class="xspec-star-slot"/g) || []).length, 6);
-  assert.match(tierMenuHtml, /class="xspec-confidence-stars"/);
+  assert.equal((tierMenuHtml.match(/class="mdo-star-slot"/g) || []).length, 6);
+  assert.match(tierMenuHtml, /class="mdo-confidence-stars"/);
 
   // Hover card on `standard` renders Recommendation: 50% + 3 stars + Details and omits Pros/Cons headers
   ctx.showOptionHoverCard("tier", "standard", trigger);
@@ -1422,7 +1433,7 @@ Tier: <Decision id="tier" /> / TZ: <Decision id="tz" />.
   assert.equal(standardHover.classList.contains("hidden"), false);
   assert.match(standardHover.innerHTML, /Recommendation:/);
   assert.match(standardHover.innerHTML, />50%</);
-  assert.match(standardHover.innerHTML, /class="xspec-confidence-stars"/);
+  assert.match(standardHover.innerHTML, /class="mdo-confidence-stars"/);
   assert.match(standardHover.innerHTML, />Details<\/div>/);
   assert.match(standardHover.innerHTML, /• 4 GB RAM ceiling/);
   assert.doesNotMatch(standardHover.innerHTML, />Pros<\/div>/);

@@ -3,9 +3,9 @@ import assert from "node:assert/strict";
 import {
   tokenizeConstraintExpr,
   parseConstraintExpr,
-  compileXspecClauses,
+  compileMdoClauses,
   solveSatAssignment,
-  resolveXspecSatState,
+  resolveMdoSatState,
   evaluateOptionCandidate,
   canLockDecision,
   formatConstraintExpr
@@ -13,9 +13,9 @@ import {
 
 function makeBaseMetadata() {
   return {
-    spec_version: "0.1",
-    id: "test-spec",
-    title: "Test Spec",
+    version: "0.1",
+    id: "test-doc",
+    title: "Test Document",
     decisions: {
       lang: {
         label: "Language",
@@ -112,23 +112,23 @@ test("parseConstraintExpr fails fast on unknown references and syntax errors", (
   assert.throws(() => parseConstraintExpr("lang == cpp packaging", meta.decisions), /Unexpected trailing token/);
 });
 
-test("compileXspecClauses builds CNF clauses and fails fast on bad input", () => {
+test("compileMdoClauses builds CNF clauses and fails fast on bad input", () => {
   const meta = makeBaseMetadata();
   meta.constraints = ["lang == cpp => packaging == oci"];
-  const compiled = compileXspecClauses(meta);
+  const compiled = compileMdoClauses(meta);
   assert.ok(compiled.domainClauses.length > 0);
   assert.ok(compiled.constraintRules.length > 0);
 
-  assert.throws(() => compileXspecClauses(null), /CRITICAL/);
+  assert.throws(() => compileMdoClauses(null), /CRITICAL/);
   const badMeta = makeBaseMetadata();
   badMeta.constraints = ["lang == unknown_opt"];
-  assert.throws(() => compileXspecClauses(badMeta), /unknown option 'unknown_opt'/);
+  assert.throws(() => compileMdoClauses(badMeta), /unknown option 'unknown_opt'/);
 });
 
 test("solveSatAssignment finds valid completions and returns { satisfiable: false } for UNSAT", () => {
   const meta = makeBaseMetadata();
   meta.constraints = ["lang == cpp => packaging == oci"];
-  const compiled = compileXspecClauses(meta);
+  const compiled = compileMdoClauses(meta);
   const allClauses = [
     ...compiled.domainClauses,
     ...compiled.constraintRules.map((r) => r.literals)
@@ -142,7 +142,7 @@ test("solveSatAssignment finds valid completions and returns { satisfiable: fals
 
   const unsatMeta = makeBaseMetadata();
   unsatMeta.constraints = ["lang == cpp", "lang == python"];
-  const unsatCompiled = compileXspecClauses(unsatMeta);
+  const unsatCompiled = compileMdoClauses(unsatMeta);
   const unsatClauses = [
     ...unsatCompiled.domainClauses,
     ...unsatCompiled.constraintRules.map((r) => r.literals)
@@ -155,12 +155,12 @@ test("solveSatAssignment finds valid completions and returns { satisfiable: fals
   assert.throws(() => solveSatAssignment(null, allClauses, {}), TypeError);
 });
 
-test("resolveXspecSatState highlights both open conflicting sides symmetrically and respects locked anchors", () => {
+test("resolveMdoSatState highlights both open conflicting sides symmetrically and respects locked anchors", () => {
   const meta = makeBaseMetadata();
   meta.decisions.state_store.selected = "sqlite";
 
   // Both lang and state_store are open -> symmetric conflict highlighting
-  const bothOpen = resolveXspecSatState(meta);
+  const bothOpen = resolveMdoSatState(meta);
   assert.equal(bothOpen.isSatisfiable, false);
   assert.ok(bothOpen.conflicts.length > 0);
   assert.ok(bothOpen.decisionConflicts.lang.length > 0);
@@ -168,12 +168,12 @@ test("resolveXspecSatState highlights both open conflicting sides symmetrically 
 
   // Lock lang -> lang is anchored, only state_store is flagged
   meta.decisions.lang.status = "locked";
-  const langLocked = resolveXspecSatState(meta);
+  const langLocked = resolveMdoSatState(meta);
   assert.equal(langLocked.decisionConflicts.lang.length, 0);
   assert.ok(langLocked.decisionConflicts.state_store.length > 0);
 });
 
-test("resolveXspecSatState detects 3-way boolean deadlocks and fails fast on bad overrides", () => {
+test("resolveMdoSatState detects 3-way boolean deadlocks and fails fast on bad overrides", () => {
   const meta = makeBaseMetadata();
   meta.decisions.lang.selected = "cpp";
   meta.decisions.state_store.selected = "sqlite";
@@ -183,14 +183,14 @@ test("resolveXspecSatState detects 3-way boolean deadlocks and fails fast on bad
     "packaging == oci => lang == python"
   ];
 
-  const resolved = resolveXspecSatState(meta);
+  const resolved = resolveMdoSatState(meta);
   assert.equal(resolved.isSatisfiable, false);
   assert.ok(resolved.conflicts.length > 0);
 
-  assert.throws(() => resolveXspecSatState(null), /CRITICAL/);
+  assert.throws(() => resolveMdoSatState(null), /CRITICAL/);
   const badMeta = makeBaseMetadata();
   badMeta.constraints = ["nope == x"];
-  assert.throws(() => resolveXspecSatState(badMeta), /unknown decision 'nope'/);
+  assert.throws(() => resolveMdoSatState(badMeta), /unknown decision 'nope'/);
 });
 
 test("evaluateOptionCandidate warns on conflicting options and validates inputs", () => {

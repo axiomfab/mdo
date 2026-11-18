@@ -6,9 +6,9 @@
  */
 
 import { visit } from "unist-util-visit";
-import { parseXspecDocumentWithOffsets } from "./frontmatter.mjs";
-import { validateXspecMetadata, resolveDecisionState } from "./schema.mjs";
-import { parseConstraintExpr, compileXspecClauses } from "./sat-solver.mjs";
+import { parseMdoDocumentWithOffsets } from "./frontmatter.mjs";
+import { validateMdoMetadata, resolveDecisionState } from "./schema.mjs";
+import { parseConstraintExpr, compileMdoClauses } from "./sat-solver.mjs";
 
 /**
  * @typedef {import("mdast").Root} MdastRoot
@@ -17,8 +17,8 @@ import { parseConstraintExpr, compileXspecClauses } from "./sat-solver.mjs";
  * @typedef {import("./ast-types.d.ts").ChoiceNode} ChoiceNode
  * @typedef {import("./ast-types.d.ts").WhenNode} WhenNode
  * @typedef {import("./ast-types.d.ts").ConstraintNode} ConstraintNode
- * @typedef {import("./ast-types.d.ts").ValidatedXspecMetadata} ValidatedXspecMetadata
- * @typedef {import("./ast-types.d.ts").XspecConstraintGraph} XspecConstraintGraph
+ * @typedef {import("./ast-types.d.ts").ValidatedMdoMetadata} ValidatedMdoMetadata
+ * @typedef {import("./ast-types.d.ts").MdoConstraintGraph} MdoConstraintGraph
  * @typedef {import("./ast-types.d.ts").ConstraintGraphAstNodeEntry} ConstraintGraphAstNodeEntry
  */
 
@@ -58,7 +58,7 @@ function collectConstraintDecisionIds(astNode, targetSet) {
 }
 
 /**
- * Unified transform plugin validating custom xspec AST nodes and attaching `xspecConstraintGraph` to `file.data`.
+ * Unified transform plugin validating custom MDO AST nodes and attaching `mdoConstraintGraph` to `file.data`.
  * @param {{ metadata?: unknown, overrides?: Record<string, string | null> }} [options={}]
  * @returns {(tree: MdastRoot, file: VFile) => void}
  */
@@ -81,15 +81,15 @@ export function remarkConstraintGraph(options = {}) {
       throw new TypeError("CRITICAL: remarkConstraintGraph requires a valid VFile with a data map.");
     }
 
-    /** @type {ValidatedXspecMetadata} */
+    /** @type {ValidatedMdoMetadata} */
     let validatedMeta;
     if (options.metadata !== undefined) {
-      validatedMeta = validateXspecMetadata(options.metadata);
+      validatedMeta = validateMdoMetadata(options.metadata);
     } else {
       const rawSource = typeof file.value === "string" ? file.value : String(file);
-      const parsed = parseXspecDocumentWithOffsets(rawSource);
-      file.data.xspecFrontmatterOffsets = parsed.offsets;
-      validatedMeta = validateXspecMetadata(parsed.metadata);
+      const parsed = parseMdoDocumentWithOffsets(rawSource);
+      file.data.mdoFrontmatterOffsets = parsed.offsets;
+      validatedMeta = validateMdoMetadata(parsed.metadata);
     }
 
     /** @type {Set<string>} */
@@ -116,8 +116,8 @@ export function remarkConstraintGraph(options = {}) {
 
       if (node.type === "choice") {
         const choiceNode = /** @type {ChoiceNode} */ (node);
-        const decisionSpec = validatedMeta.decisions[choiceNode.id];
-        if (!decisionSpec) {
+        const decisionDef = validatedMeta.decisions[choiceNode.id];
+        if (!decisionDef) {
           throw new Error(
             `CRITICAL: Body line ${line}: <Choice id="${choiceNode.id}" /> references unknown decision '${choiceNode.id}'.`
           );
@@ -125,14 +125,14 @@ export function remarkConstraintGraph(options = {}) {
         referencedSet.add(choiceNode.id);
 
         if (choiceNode.field !== "label") {
-          for (const [optId, optSpec] of Object.entries(decisionSpec.options)) {
+          for (const [optId, optDef] of Object.entries(decisionDef.options)) {
             if (choiceNode.field === "summary") {
-              if (!optSpec.summary) {
+              if (!optDef.summary) {
                 throw new Error(
                   `CRITICAL: Body line ${line}: <Choice id="${choiceNode.id}" field="summary" /> requires 'summary' on option '${optId}'.`
                 );
               }
-            } else if (!Object.prototype.hasOwnProperty.call(optSpec.tokens, choiceNode.field)) {
+            } else if (!Object.prototype.hasOwnProperty.call(optDef.tokens, choiceNode.field)) {
               throw new Error(
                 `CRITICAL: Body line ${line}: <Choice id="${choiceNode.id}" field="${choiceNode.field}" /> requires token '${choiceNode.field}' on every option of '${choiceNode.id}' (missing on '${optId}').`
               );
@@ -199,19 +199,19 @@ export function remarkConstraintGraph(options = {}) {
       }
     }
 
-    /** @type {ValidatedXspecMetadata} */
+    /** @type {ValidatedMdoMetadata} */
     const mergedMeta = {
       ...validatedMeta,
       constraints: expressions,
     };
 
-    const { domainClauses, constraintRules } = compileXspecClauses(mergedMeta);
+    const { domainClauses, constraintRules } = compileMdoClauses(mergedMeta);
     const resolved = resolveDecisionState(
       mergedMeta,
       /** @type {Record<string, string | null>} */ (options.overrides || {})
     );
 
-    /** @type {XspecConstraintGraph} */
+    /** @type {MdoConstraintGraph} */
     const constraintGraph = {
       expressions,
       astNodes,
@@ -221,8 +221,8 @@ export function remarkConstraintGraph(options = {}) {
       referencedDecisions: Array.from(referencedSet),
     };
 
-    file.data.xspecMetadata = mergedMeta;
-    file.data.xspecConstraintGraph = constraintGraph;
+    file.data.mdoMetadata = mergedMeta;
+    file.data.mdoConstraintGraph = constraintGraph;
   };
 }
 

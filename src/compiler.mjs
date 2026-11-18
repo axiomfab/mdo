@@ -13,14 +13,14 @@ import remarkFrontmatter from "remark-frontmatter";
 import remarkGfm from "remark-gfm";
 import { remarkDecisions } from "./remark-decisions.mjs";
 import { remarkConstraintGraph } from "./remark-constraint-graph.mjs";
-import { serializeXspecDocument } from "./frontmatter.mjs";
-import { validateXspecMetadata } from "./schema.mjs";
+import { serializeMdoDocument } from "./frontmatter.mjs";
+import { validateMdoMetadata } from "./schema.mjs";
 import { spliceMaterializeDecisions } from "./persistence.mjs";
 
 /**
  * @typedef {import("mdast").Root} MdastRoot
- * @typedef {import("./ast-types.d.ts").ParsedXspecAstResult} ParsedXspecAstResult
- * @typedef {import("./ast-types.d.ts").ValidatedXspecMetadata} ValidatedXspecMetadata
+ * @typedef {import("./ast-types.d.ts").ParsedMdoAstResult} ParsedMdoAstResult
+ * @typedef {import("./ast-types.d.ts").ValidatedMdoMetadata} ValidatedMdoMetadata
  * @typedef {import("./ast-types.d.ts").MaterializeResult} MaterializeResult
  */
 
@@ -34,7 +34,7 @@ function isPlainObject(value) {
 }
 
 /**
- * Checks whether an object looks like xspec frontmatter metadata (`decisions` map).
+ * Checks whether an object looks like MDO frontmatter metadata (`decisions` map).
  * @param {unknown} value
  * @returns {value is Record<string, unknown>}
  */
@@ -47,22 +47,22 @@ function isMetadataObject(value) {
  * constraint graph, and exact source offsets.
  * @param {string} rawSource
  * @param {{ overrides?: Record<string, string | null> }} [options={}]
- * @returns {ParsedXspecAstResult}
+ * @returns {ParsedMdoAstResult}
  */
-export function parseXspecAst(rawSource, options = {}) {
+export function parseMdoAst(rawSource, options = {}) {
   if (typeof rawSource !== "string" || !rawSource.trim()) {
-    throw new TypeError("CRITICAL: parseXspecAst requires a non-empty rawSource string.");
+    throw new TypeError("CRITICAL: parseMdoAst requires a non-empty rawSource string.");
   }
   if (!isPlainObject(options)) {
-    throw new TypeError("CRITICAL: parseXspecAst options must be a plain object.");
+    throw new TypeError("CRITICAL: parseMdoAst options must be a plain object.");
   }
   for (const key of Object.keys(options)) {
     if (key !== "overrides") {
-      throw new TypeError(`CRITICAL: Unknown option '${key}' in parseXspecAst.`);
+      throw new TypeError(`CRITICAL: Unknown option '${key}' in parseMdoAst.`);
     }
   }
   if (options.overrides !== undefined && !isPlainObject(options.overrides)) {
-    throw new TypeError("CRITICAL: parseXspecAst options.overrides must be a plain object.");
+    throw new TypeError("CRITICAL: parseMdoAst options.overrides must be a plain object.");
   }
 
   const file = new VFile(rawSource);
@@ -78,11 +78,11 @@ export function parseXspecAst(rawSource, options = {}) {
   const parsedTree = processor.parse(file);
   const transformedTree = /** @type {MdastRoot} */ (processor.runSync(parsedTree, file));
 
-  const metadata = file.data.xspecMetadata;
-  const constraintGraph = file.data.xspecConstraintGraph;
-  const frontmatterOffsets = file.data.xspecFrontmatterOffsets;
+  const metadata = file.data.mdoMetadata;
+  const constraintGraph = file.data.mdoConstraintGraph;
+  const frontmatterOffsets = file.data.mdoFrontmatterOffsets;
   if (!metadata || !constraintGraph || !frontmatterOffsets) {
-    throw new Error("CRITICAL: parseXspecAst failed to attach complete xspec graph metadata to VFile.");
+    throw new Error("CRITICAL: parseMdoAst failed to attach complete MDO graph metadata to VFile.");
   }
 
   return {
@@ -98,27 +98,27 @@ export function parseXspecAst(rawSource, options = {}) {
  * Validates Markdown body syntax, decision/choice/when/constraint references,
  * and returns the transformed `mdast` Root tree with exact line/column/offset positions.
  * @param {string} body
- * @param {ValidatedXspecMetadata} metadata
+ * @param {ValidatedMdoMetadata} metadata
  * @param {{ overrides?: Record<string, string | null> }} [options={}]
  * @returns {MdastRoot}
  */
-export function validateXspecBody(body, metadata, options = {}) {
+export function validateMdoBody(body, metadata, options = {}) {
   if (typeof body !== "string") {
-    throw new TypeError("CRITICAL: validateXspecBody requires body to be a string.");
+    throw new TypeError("CRITICAL: validateMdoBody requires body to be a string.");
   }
   if (!isPlainObject(metadata)) {
-    throw new TypeError("CRITICAL: validateXspecBody requires a metadata object.");
+    throw new TypeError("CRITICAL: validateMdoBody requires a metadata object.");
   }
   if (!isPlainObject(options)) {
-    throw new TypeError("CRITICAL: validateXspecBody options must be a plain object.");
+    throw new TypeError("CRITICAL: validateMdoBody options must be a plain object.");
   }
   for (const key of Object.keys(options)) {
     if (key !== "overrides") {
-      throw new TypeError(`CRITICAL: Unknown option '${key}' in validateXspecBody.`);
+      throw new TypeError(`CRITICAL: Unknown option '${key}' in validateMdoBody.`);
     }
   }
 
-  const validatedMeta = /** @type {ValidatedXspecMetadata} */ (validateXspecMetadata(metadata));
+  const validatedMeta = /** @type {ValidatedMdoMetadata} */ (validateMdoMetadata(metadata));
   const file = new VFile(body);
   const processor = unified()
     .use(remarkParse)
@@ -145,7 +145,7 @@ export function validateXspecBody(body, metadata, options = {}) {
  *     decisionIds?: string[],
  *     onlyLocked?: boolean,
  *     requireAllSelected?: boolean,
- *     appendAdr?: boolean,
+ *     appendDecisionRecords?: boolean,
  *     overrides?: Record<string, string | null>
  *   }
  * }}
@@ -156,15 +156,15 @@ function normalizeSourceAndOptions(sourceOrBody, secondArg, thirdArg) {
   }
 
   if (isMetadataObject(secondArg)) {
-    const validatedMeta = validateXspecMetadata(secondArg);
+    const validatedMeta = validateMdoMetadata(secondArg);
     const opts = thirdArg === undefined ? {} : thirdArg;
     if (!isPlainObject(opts)) {
       throw new TypeError("CRITICAL: options must be a plain object.");
     }
-    const rawSource = serializeXspecDocument(validatedMeta, sourceOrBody);
+    const rawSource = serializeMdoDocument(validatedMeta, sourceOrBody);
     return {
       rawSource,
-      options: /** @type {{ decisions?: string[], decisionIds?: string[], onlyLocked?: boolean, requireAllSelected?: boolean, appendAdr?: boolean, overrides?: Record<string, string | null> }} */ (
+      options: /** @type {{ decisions?: string[], decisionIds?: string[], onlyLocked?: boolean, requireAllSelected?: boolean, appendDecisionRecords?: boolean, overrides?: Record<string, string | null> }} */ (
         opts
       ),
     };
@@ -179,7 +179,7 @@ function normalizeSourceAndOptions(sourceOrBody, secondArg, thirdArg) {
 
   return {
     rawSource: sourceOrBody,
-    options: /** @type {{ decisions?: string[], decisionIds?: string[], onlyLocked?: boolean, requireAllSelected?: boolean, appendAdr?: boolean, overrides?: Record<string, string | null> }} */ (
+    options: /** @type {{ decisions?: string[], decisionIds?: string[], onlyLocked?: boolean, requireAllSelected?: boolean, appendDecisionRecords?: boolean, overrides?: Record<string, string | null> }} */ (
       secondArg || {}
     ),
   };
@@ -200,14 +200,14 @@ export function materializeDecisions(sourceOrBody, secondArg, thirdArg) {
       key !== "decisions" &&
       key !== "decisionIds" &&
       key !== "onlyLocked" &&
-      key !== "appendAdr" &&
+      key !== "appendDecisionRecords" &&
       key !== "overrides"
     ) {
       throw new TypeError(`CRITICAL: Unknown option '${key}' in materializeDecisions.`);
     }
   }
 
-  const parsedAst = parseXspecAst(
+  const parsedAst = parseMdoAst(
     rawSource,
     options.overrides !== undefined ? { overrides: options.overrides } : {}
   );
@@ -221,12 +221,14 @@ export function materializeDecisions(sourceOrBody, secondArg, thirdArg) {
     ...(options.decisionIds !== undefined ? { decisionIds: options.decisionIds } : {}),
     ...(options.decisions !== undefined ? { decisions: options.decisions } : {}),
     onlyLocked,
-    ...(options.appendAdr !== undefined ? { appendAdr: options.appendAdr } : {}),
+    ...(options.appendDecisionRecords !== undefined
+      ? { appendDecisionRecords: options.appendDecisionRecords }
+      : {}),
   });
 }
 
 /**
- * Compiles a resolved `.mdo` / `.opt.md` specification into clean static Markdown (`.md`).
+ * Compiles a resolved `.mdo` / `.opt.md` document into clean static Markdown (`.md`).
  * Supports `(rawSource, options = {})` or `(body, metadata, options = {})`.
  * @param {string} sourceOrBody
  * @param {unknown} [secondArg]
@@ -240,7 +242,7 @@ export function compileToMarkdown(sourceOrBody, secondArg, thirdArg) {
       key !== "decisions" &&
       key !== "decisionIds" &&
       key !== "requireAllSelected" &&
-      key !== "appendAdr" &&
+      key !== "appendDecisionRecords" &&
       key !== "overrides"
     ) {
       throw new TypeError(`CRITICAL: Unknown option '${key}' in compileToMarkdown.`);
@@ -250,7 +252,7 @@ export function compileToMarkdown(sourceOrBody, secondArg, thirdArg) {
     throw new TypeError("CRITICAL: options.requireAllSelected must be a boolean.");
   }
 
-  const parsedAst = parseXspecAst(
+  const parsedAst = parseMdoAst(
     rawSource,
     options.overrides !== undefined ? { overrides: options.overrides } : {}
   );
@@ -273,9 +275,11 @@ export function compileToMarkdown(sourceOrBody, secondArg, thirdArg) {
     parsedAst,
     decisionIds: targetIds,
     allowUndecided: options.requireAllSelected === false,
-    ...(options.appendAdr !== undefined ? { appendAdr: options.appendAdr } : {}),
+    ...(options.appendDecisionRecords !== undefined
+      ? { appendDecisionRecords: options.appendDecisionRecords }
+      : {}),
   });
   return result.output;
 }
 
-export default parseXspecAst;
+export default parseMdoAst;

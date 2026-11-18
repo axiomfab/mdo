@@ -75,12 +75,12 @@ function runGraphPipeline(rawSource, pluginOptions = {}) {
 
 test("remarkConstraintGraph — happy path attaches metadata, offsets, and SAT graph to file.data", () => {
   const { file } = runGraphPipeline(GRAPH_DOC);
-  assert.ok(file.data.xspecFrontmatterOffsets);
-  assert.ok(file.data.xspecMetadata);
-  assert.ok(file.data.xspecConstraintGraph);
+  assert.ok(file.data.mdoFrontmatterOffsets);
+  assert.ok(file.data.mdoMetadata);
+  assert.ok(file.data.mdoConstraintGraph);
 
-  const graph = /** @type {import("../src/ast-types.d.ts").XspecConstraintGraph} */ (
-    file.data.xspecConstraintGraph
+  const graph = /** @type {import("../src/ast-types.d.ts").MdoConstraintGraph} */ (
+    file.data.mdoConstraintGraph
   );
   assert.deepEqual(graph.expressions, [
     "runtime == container => store == postgres",
@@ -100,8 +100,8 @@ test("remarkConstraintGraph — happy path supports explicit metadata and overri
   const { file } = runGraphPipeline(GRAPH_DOC, {
     overrides: { runtime: "container" },
   });
-  const graph = /** @type {import("../src/ast-types.d.ts").XspecConstraintGraph} */ (
-    file.data.xspecConstraintGraph
+  const graph = /** @type {import("../src/ast-types.d.ts").MdoConstraintGraph} */ (
+    file.data.mdoConstraintGraph
   );
   assert.equal(graph.resolved.effectiveSelections.runtime, "container");
   assert.equal(graph.resolved.effectiveSelections.store, "postgres");
@@ -110,14 +110,14 @@ test("remarkConstraintGraph — happy path supports explicit metadata and overri
   const bodyProcessor = unified()
     .use(remarkParse)
     .use(remarkDecisions)
-    .use(remarkConstraintGraph, { metadata: parsed.file.data.xspecMetadata });
+    .use(remarkConstraintGraph, { metadata: parsed.file.data.mdoMetadata });
   const bodyFile = new VFile('Body only <Decision id="runtime" />.');
   const bodyTree = bodyProcessor.parse(bodyFile);
   bodyProcessor.runSync(bodyTree, bodyFile);
-  assert.ok(bodyFile.data.xspecConstraintGraph);
+  assert.ok(bodyFile.data.mdoConstraintGraph);
   assert.deepEqual(
-    /** @type {import("../src/ast-types.d.ts").XspecConstraintGraph} */ (
-      bodyFile.data.xspecConstraintGraph
+    /** @type {import("../src/ast-types.d.ts").MdoConstraintGraph} */ (
+      bodyFile.data.mdoConstraintGraph
     ).referencedDecisions,
     ["runtime", "store"]
   );

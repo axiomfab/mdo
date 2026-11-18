@@ -13,7 +13,7 @@ function isPlainObject(value) {
 
 /**
  * Lazily resolves the VS Code Extension Host API so Node tests can import and verify
- * `XspecCustomEditorProvider` without requiring the Extension Host runtime.
+ * `MdoCustomEditorProvider` without requiring the Extension Host runtime.
  * @returns {typeof import("vscode")}
  */
 function getHostVscode() {
@@ -21,16 +21,16 @@ function getHostVscode() {
 }
 
 /**
- * Dynamically loads the bundled ESM xspec core modules from `./src`.
+ * Dynamically loads the bundled ESM MDO core modules from `./src`.
  * @param {string} extensionPath
  * @returns {Promise<{
- *   parseXspecAst: Function,
+ *   parseMdoAst: Function,
  *   renderInteractiveHtml: Function
  * }>}
  */
-async function loadXspecModules(extensionPath) {
+async function loadMdoModules(extensionPath) {
   if (typeof extensionPath !== "string" || !extensionPath.trim()) {
-    throw new TypeError("CRITICAL: loadXspecModules requires a non-empty extensionPath string.");
+    throw new TypeError("CRITICAL: loadMdoModules requires a non-empty extensionPath string.");
   }
   const srcDir = path.join(extensionPath, "src");
   const [compiler, htmlRenderer] = await Promise.all([
@@ -39,7 +39,7 @@ async function loadXspecModules(extensionPath) {
   ]);
 
   return {
-    parseXspecAst: compiler.parseXspecAst,
+    parseMdoAst: compiler.parseMdoAst,
     renderInteractiveHtml: htmlRenderer.renderInteractiveHtml,
   };
 }
@@ -166,22 +166,22 @@ function readMarkdownPreviewConfig(vscode, resourceUri) {
 /**
  * Custom text editor provider for `*.mdo` and `*.opt.md` files with native undo/redo and live disk sync.
  */
-class XspecCustomEditorProvider {
+class MdoCustomEditorProvider {
   /**
    * @param {{ extensionPath: string }} context
    * @param {{
    *   vscodeApi?: typeof import("vscode"),
-   *   moduleLoader?: (extensionPath: string) => Promise<{ parseXspecAst: Function, renderInteractiveHtml: Function }>,
+   *   moduleLoader?: (extensionPath: string) => Promise<{ parseMdoAst: Function, renderInteractiveHtml: Function }>,
    *   readDiskFile?: (fsPath: string) => Promise<string>,
    *   undoSaveDelayMs?: number
    * }} [options={}]
    */
   constructor(context, options = {}) {
     if (!isPlainObject(context) || typeof context.extensionPath !== "string" || !context.extensionPath.trim()) {
-      throw new TypeError("CRITICAL: XspecCustomEditorProvider requires a context with a non-empty extensionPath.");
+      throw new TypeError("CRITICAL: MdoCustomEditorProvider requires a context with a non-empty extensionPath.");
     }
     if (!isPlainObject(options)) {
-      throw new TypeError("CRITICAL: XspecCustomEditorProvider options must be a plain object.");
+      throw new TypeError("CRITICAL: MdoCustomEditorProvider options must be a plain object.");
     }
     for (const key of Object.keys(options)) {
       if (
@@ -190,7 +190,7 @@ class XspecCustomEditorProvider {
         key !== "readDiskFile" &&
         key !== "undoSaveDelayMs"
       ) {
-        throw new TypeError(`CRITICAL: Unknown option '${key}' in XspecCustomEditorProvider.`);
+        throw new TypeError(`CRITICAL: Unknown option '${key}' in MdoCustomEditorProvider.`);
       }
     }
     if (options.vscodeApi !== undefined && !isPlainObject(options.vscodeApi)) {
@@ -213,7 +213,7 @@ class XspecCustomEditorProvider {
 
     this.context = context;
     this.vscode = options.vscodeApi ?? getHostVscode();
-    this.moduleLoader = options.moduleLoader ?? loadXspecModules;
+    this.moduleLoader = options.moduleLoader ?? loadMdoModules;
     this.readDiskFile = options.readDiskFile ?? ((fsPath) => fs.promises.readFile(fsPath, "utf8"));
     this.undoSaveDelayMs = options.undoSaveDelayMs ?? 60;
   }
@@ -255,12 +255,12 @@ class XspecCustomEditorProvider {
     /** @type {Promise<void>} */
     let editQueue = Promise.resolve();
 
-    const activeFileName = path.basename(document.uri.fsPath || "spec.mdo");
+    const activeFileName = path.basename(document.uri.fsPath || "document.mdo");
 
     const enqueueOperation = (fn) => {
       const run = editQueue.then(fn, fn);
       editQueue = run.catch((err) => {
-        console.error("[xspec] custom editor operation failed:", err);
+        console.error("[mdo] custom editor operation failed:", err);
       });
       return run;
     };
@@ -279,13 +279,13 @@ class XspecCustomEditorProvider {
       saveTimer = setTimeout(() => {
         saveTimer = null;
         void persistDocumentToDisk().catch((err) => {
-          console.error("[xspec] disk save after undo/redo failed:", err);
+          console.error("[mdo] disk save after undo/redo failed:", err);
         });
       }, this.undoSaveDelayMs);
     };
 
     const renderSource = (rawSource) => {
-      mods.parseXspecAst(rawSource);
+      mods.parseMdoAst(rawSource);
       lastWebviewSource = rawSource;
       const mdPreviewCfg = readMarkdownPreviewConfig(vscode, document.uri);
       webviewPanel.webview.html = mods.renderInteractiveHtml(rawSource, {
@@ -312,7 +312,7 @@ class XspecCustomEditorProvider {
         return;
       }
       try {
-        mods.parseXspecAst(rawSource);
+        mods.parseMdoAst(rawSource);
         if (inErrorState) {
           renderSource(rawSource);
         } else {
@@ -375,7 +375,7 @@ class XspecCustomEditorProvider {
             const applied = await vscode.workspace.applyEdit(edit);
             if (applied === false) {
               lastWebviewSource = prevSource;
-              throw new Error("CRITICAL: VS Code rejected WorkspaceEdit for xspec document sync.");
+              throw new Error("CRITICAL: VS Code rejected WorkspaceEdit for MDO document sync.");
             }
             await persistDocumentToDisk();
           } finally {
@@ -433,7 +433,7 @@ class XspecCustomEditorProvider {
             syncExternalSourceToWebview(diskText);
           }
         } catch (err) {
-          console.error("[xspec] failed reading external disk update:", err);
+          console.error("[mdo] failed reading external disk update:", err);
         }
       };
       watcherChangeSub = fileWatcher.onDidChange(handleDiskChange);
@@ -467,7 +467,7 @@ class XspecCustomEditorProvider {
 }
 
 /**
- * Activates the xspec Custom Editor VS Code / Antigravity IDE extension.
+ * Activates the MDO Custom Editor VS Code / Antigravity IDE extension.
  * @param {import("vscode").ExtensionContext} context
  * @param {typeof import("vscode")} [vscodeOverride]
  * @returns {void}
@@ -477,14 +477,14 @@ function activate(context, vscodeOverride) {
     throw new TypeError("CRITICAL: activate requires a valid VS Code ExtensionContext.");
   }
   const vscode = vscodeOverride ?? getHostVscode();
-  const provider = new XspecCustomEditorProvider(context, { vscodeApi: vscode });
+  const provider = new MdoCustomEditorProvider(context, { vscodeApi: vscode });
   context.subscriptions.push(
-    vscode.window.registerCustomEditorProvider("xspec.mdoEditor", provider, {
+    vscode.window.registerCustomEditorProvider("mdo.editor", provider, {
       webviewOptions: { retainContextWhenHidden: true },
     })
   );
   context.subscriptions.push(
-    vscode.commands.registerCommand("xspec.openSource", async (uri) => {
+    vscode.commands.registerCommand("mdo.openSource", async (uri) => {
       const target = uri || vscode.window.activeTextEditor?.document.uri;
       if (target) {
         await vscode.commands.executeCommand("vscode.openWith", target, "default");
@@ -494,7 +494,7 @@ function activate(context, vscodeOverride) {
 }
 
 /**
- * Deactivates the xspec extension.
+ * Deactivates the MDO Editor extension.
  * @returns {void}
  */
 function deactivate() {}
@@ -502,8 +502,8 @@ function deactivate() {}
 module.exports = {
   activate,
   deactivate,
-  loadXspecModules,
+  loadMdoModules,
   readMarkdownPreviewConfig,
   renderErrorHtml,
-  XspecCustomEditorProvider,
+  MdoCustomEditorProvider,
 };

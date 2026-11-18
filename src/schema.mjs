@@ -2,12 +2,12 @@
  * Strict schema validation and cross-decision boolean/SAT constraint solver for .mdo and .opt.md.
  */
 
-import { parseConstraintExpr, resolveXspecSatState } from "./sat-solver.mjs";
+import { parseConstraintExpr, resolveMdoSatState } from "./sat-solver.mjs";
 
 const ID_PATTERN = /^[a-z][a-z0-9_]*$/;
 
 /**
- * @typedef {Object} XspecOptionSpec
+ * @typedef {Object} MdoOptionConfig
  * @property {string} label
  * @property {string} summary
  * @property {string[]} details
@@ -17,21 +17,21 @@ const ID_PATTERN = /^[a-z][a-z0-9_]*$/;
  */
 
 /**
- * @typedef {Object} XspecDecisionSpec
+ * @typedef {Object} MdoDecisionConfig
  * @property {string} label
  * @property {string} category
  * @property {"open" | "locked"} status
  * @property {string | null} selected
  * @property {string} rationale
  * @property {Record<string, number>} [confidence]
- * @property {Record<string, XspecOptionSpec>} options
+ * @property {Record<string, MdoOptionConfig>} options
  */
 
 /**
- * @typedef {Object} ValidatedXspecMetadata
+ * @typedef {Object} ValidatedMdoMetadata
  * @property {string} title
  * @property {string} version
- * @property {Record<string, XspecDecisionSpec>} decisions
+ * @property {Record<string, MdoDecisionConfig>} decisions
  * @property {string[]} constraints
  */
 
@@ -81,7 +81,7 @@ function parseOptionalStringList(value, contextLabel) {
 /**
  * Validates an optional decision-level `confidence` weight map against defined options.
  * @param {unknown} rawConfidence
- * @param {Record<string, XspecOptionSpec>} options
+ * @param {Record<string, MdoOptionConfig>} options
  * @param {string} decisionId
  * @returns {Record<string, number> | undefined}
  */
@@ -183,9 +183,9 @@ export function computeConfidencePercentages(decision) {
 /**
  * Validates `.mdo` / `.opt.md` frontmatter metadata and cross-decision references.
  * @param {unknown} rawMetadata
- * @returns {ValidatedXspecMetadata}
+ * @returns {ValidatedMdoMetadata}
  */
-export function validateXspecMetadata(rawMetadata) {
+export function validateMdoMetadata(rawMetadata) {
   if (!isPlainObject(rawMetadata)) {
     throw new TypeError("CRITICAL: metadata must be a non-null plain object.");
   }
@@ -203,10 +203,10 @@ export function validateXspecMetadata(rawMetadata) {
   }
 
   if (!isPlainObject(rawMetadata.decisions)) {
-    throw new TypeError("CRITICAL: metadata.decisions must be a plain object mapping decision IDs to specs.");
+    throw new TypeError("CRITICAL: metadata.decisions must be a plain object mapping decision IDs to definitions.");
   }
 
-  /** @type {Record<string, XspecDecisionSpec>} */
+  /** @type {Record<string, MdoDecisionConfig>} */
   const decisions = {};
 
   for (const [decisionId, rawDecision] of Object.entries(rawMetadata.decisions)) {
@@ -222,7 +222,7 @@ export function validateXspecMetadata(rawMetadata) {
       throw new TypeError(`CRITICAL: decisions.${decisionId}.label must be a non-empty string.`);
     }
 
-    let category = "Architecture";
+    let category = "General";
     if (rawDecision.category !== undefined) {
       if (typeof rawDecision.category !== "string" || !rawDecision.category.trim()) {
         throw new TypeError(
@@ -256,7 +256,7 @@ export function validateXspecMetadata(rawMetadata) {
       );
     }
 
-    /** @type {Record<string, XspecOptionSpec>} */
+    /** @type {Record<string, MdoOptionConfig>} */
     const options = {};
     for (const [optionId, rawOption] of optionEntries) {
       if (!ID_PATTERN.test(optionId)) {
@@ -421,12 +421,12 @@ export function validateXspecMetadata(rawMetadata) {
 
 /**
  * Resolves effective selections, SAT implications, symmetric lock-aware conflicts, and completions.
- * @param {ValidatedXspecMetadata} metadata
+ * @param {ValidatedMdoMetadata} metadata
  * @param {Record<string, string | null>} [overrides={}]
  * @returns {ResolvedDecisionState}
  */
 export function resolveDecisionState(metadata, overrides = {}) {
-  const validated = validateXspecMetadata(metadata);
+  const validated = validateMdoMetadata(metadata);
   if (!isPlainObject(overrides)) {
     throw new TypeError("CRITICAL: overrides must be a plain object mapping decision IDs to option IDs or null.");
   }
@@ -451,5 +451,5 @@ export function resolveDecisionState(metadata, overrides = {}) {
     }
   }
 
-  return resolveXspecSatState(validated, overrides);
+  return resolveMdoSatState(validated, overrides);
 }

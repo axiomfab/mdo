@@ -1,16 +1,16 @@
 {
-  "name": "xspec",
-  "displayName": "xspec Interactive Specs",
+  "name": "mdo",
+  "displayName": "MDO",
   "version": "0.1.0",
-  "description": "Interactive .mdo and .opt.md specification explorer sidecar for Antigravity 2.0 plus agent skill for authoring, validating, reviewing comments, and materializing decisions.",
+  "description": "Interactive .mdo and .opt.md document explorer sidecar for Antigravity 2.0 plus agent skill for authoring, validating, reviewing comments, and materializing decisions.",
   "logo": "assets/logo.svg",
   "repository": {
     "type": "git",
-    "url": "https://github.com/axiomfab/xspec"
+    "url": "https://github.com/axiomfab/mdo"
   },
   "suggestedPrompts": [
-    "Create a new .mdo (or .opt.md) specification with inline decisions and SAT constraints",
-    "Review unresolved comments in the .mdo spec and update the decisions",
-    "Materialize locked decisions in the .mdo specification into plain Markdown"
+    "Create a new .mdo (or .opt.md) document with inline decisions and SAT constraints",
+    "Review unresolved comments in the .mdo document and update the decisions",
+    "Materialize locked decisions in the .mdo document into plain Markdown"
   ]
 }

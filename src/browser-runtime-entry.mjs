@@ -1,18 +1,18 @@
 // @ts-check
 /**
  * Browser/webview bundle entry point (`browser-runtime-entry.mjs`) compiled by `esbuild`
- * into the standalone `XspecRuntime` global for `src/html-renderer.mjs` and the VS Code VSIX.
+ * into the standalone `MdoRuntime` global for `src/html-renderer.mjs` and the VS Code VSIX.
  */
 
 export {
-  parseXspecDocumentWithOffsets,
-  parseXspecDocument,
+  parseMdoDocumentWithOffsets,
+  parseMdoDocument,
   formatCommentsYamlBlock,
-  serializeXspecDocument,
+  serializeMdoDocument,
 } from "./frontmatter.mjs";
 
 export {
-  validateXspecMetadata,
+  validateMdoMetadata,
   resolveDecisionState,
   computeConfidencePercentages,
 } from "./schema.mjs";
@@ -22,9 +22,9 @@ export {
   parseConstraintExpr,
   formatConstraintExpr,
   astToCnfClauses,
-  compileXspecClauses,
+  compileMdoClauses,
   solveSatAssignment,
-  resolveXspecSatState,
+  resolveMdoSatState,
   evaluateOptionCandidate,
   canLockDecision,
 } from "./sat-solver.mjs";
@@ -51,11 +51,11 @@ export {
   renderFormulaHtml,
   matchesWhenCondition,
   resolveChoiceValue,
-  createXspecToHastHandlers,
-  applyXspecHastTheme,
-  mdastToXspecHast,
+  createMdoToHastHandlers,
+  applyMdoHastTheme,
+  mdastToMdoHast,
   renderMdastToHtml,
-} from "./rehype-xspec.mjs";
+} from "./rehype-mdo.mjs";
 
 export {
   applyOffsetEdits,
@@ -66,8 +66,8 @@ export {
 } from "./persistence.mjs";
 
 export {
-  parseXspecAst,
-  validateXspecBody,
+  parseMdoAst,
+  validateMdoBody,
   materializeDecisions,
   compileToMarkdown,
 } from "./compiler.mjs";

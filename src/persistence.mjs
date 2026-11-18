@@ -9,7 +9,7 @@ import { visit } from "unist-util-visit";
 import { formatCommentsYamlBlock } from "./frontmatter.mjs";
 import { computeConfidencePercentages } from "./schema.mjs";
 import { parseConstraintExpr } from "./sat-solver.mjs";
-import { resolveChoiceValue } from "./rehype-xspec.mjs";
+import { resolveChoiceValue } from "./rehype-mdo.mjs";
 import { evaluateWhenExpression, simplifyWhenExpression } from "./when-evaluator.mjs";
 
 /**
@@ -20,10 +20,10 @@ import { evaluateWhenExpression, simplifyWhenExpression } from "./when-evaluator
  * @typedef {import("./ast-types.d.ts").WhenNode} WhenNode
  * @typedef {import("./ast-types.d.ts").ConstraintNode} ConstraintNode
  * @typedef {import("./ast-types.d.ts").OffsetEdit} OffsetEdit
- * @typedef {import("./ast-types.d.ts").ParsedXspecAstResult} ParsedXspecAstResult
- * @typedef {import("./ast-types.d.ts").ValidatedXspecMetadata} ValidatedXspecMetadata
+ * @typedef {import("./ast-types.d.ts").ParsedMdoAstResult} ParsedMdoAstResult
+ * @typedef {import("./ast-types.d.ts").ValidatedMdoMetadata} ValidatedMdoMetadata
  * @typedef {import("./ast-types.d.ts").ResolvedDecisionState} ResolvedDecisionState
- * @typedef {import("./ast-types.d.ts").XspecCommentEntry} XspecCommentEntry
+ * @typedef {import("./ast-types.d.ts").MdoCommentEntry} MdoCommentEntry
  * @typedef {import("./ast-types.d.ts").DecisionFieldOffsets} DecisionFieldOffsets
  * @typedef {import("./ast-types.d.ts").MaterializeResult} MaterializeResult
  */
@@ -40,9 +40,9 @@ function isPlainObject(value) {
 }
 
 /**
- * Type guard verifying a `ParsedXspecAstResult` structure before offset splicing.
+ * Type guard verifying a `ParsedMdoAstResult` structure before offset splicing.
  * @param {unknown} value
- * @returns {value is ParsedXspecAstResult}
+ * @returns {value is ParsedMdoAstResult}
  */
 function isParsedAstResult(value) {
   return (
@@ -55,14 +55,14 @@ function isParsedAstResult(value) {
 }
 
 /**
- * Validates and narrows a `ParsedXspecAstResult` structure before offset splicing.
+ * Validates and narrows a `ParsedMdoAstResult` structure before offset splicing.
  * @param {unknown} parsedAst
  * @param {string} caller
- * @returns {ParsedXspecAstResult}
+ * @returns {ParsedMdoAstResult}
  */
 function assertParsedAst(parsedAst, caller) {
   if (!isParsedAstResult(parsedAst)) {
-    throw new TypeError(`CRITICAL: ${caller} requires a valid ParsedXspecAstResult.`);
+    throw new TypeError(`CRITICAL: ${caller} requires a valid ParsedMdoAstResult.`);
   }
   return parsedAst;
 }
@@ -169,7 +169,7 @@ export function applyOffsetEdits(rawSource, edits) {
  * @param {string} rawSource
  * @param {string} decisionId
  * @param {string | null} selectedOptionId
- * @param {ParsedXspecAstResult} parsedAst
+ * @param {ParsedMdoAstResult} parsedAst
  * @returns {{ output: string, edits: OffsetEdit[] }}
  */
 export function spliceDecisionSelection(rawSource, decisionId, selectedOptionId, parsedAst) {
@@ -184,16 +184,16 @@ export function spliceDecisionSelection(rawSource, decisionId, selectedOptionId,
   }
   const ast = assertParsedAst(parsedAst, "spliceDecisionSelection");
 
-  const decisionSpec = ast.metadata.decisions[decisionId];
-  if (!decisionSpec) {
+  const decisionDef = ast.metadata.decisions[decisionId];
+  if (!decisionDef) {
     throw new Error(`CRITICAL: Unknown decision '${decisionId}' in spliceDecisionSelection.`);
   }
-  if (decisionSpec.status === "locked") {
+  if (decisionDef.status === "locked") {
     throw new Error(`CRITICAL: Decision '${decisionId}' is locked and cannot change selection.`);
   }
   if (
     selectedOptionId !== null &&
-    !Object.prototype.hasOwnProperty.call(decisionSpec.options, selectedOptionId)
+    !Object.prototype.hasOwnProperty.call(decisionDef.options, selectedOptionId)
   ) {
     throw new Error(
       `CRITICAL: Option '${selectedOptionId}' does not exist on decision '${decisionId}'.`
@@ -291,7 +291,7 @@ function buildDecisionFieldEdits(decOffsets, eol, fields) {
  * @param {string} rawSource
  * @param {string} decisionId
  * @param {"open" | "locked"} nextStatus
- * @param {{ parsedAst?: ParsedXspecAstResult, selected?: string | null, rationale?: string }} [options={}]
+ * @param {{ parsedAst?: ParsedMdoAstResult, selected?: string | null, rationale?: string }} [options={}]
  * @returns {{ output: string, edits: OffsetEdit[] }}
  */
 export function spliceDecisionStatus(rawSource, decisionId, nextStatus, options = {}) {
@@ -314,8 +314,8 @@ export function spliceDecisionStatus(rawSource, decisionId, nextStatus, options 
   }
 
   const ast = assertParsedAst(options.parsedAst, "spliceDecisionStatus");
-  const decisionSpec = ast.metadata.decisions[decisionId];
-  if (!decisionSpec) {
+  const decisionDef = ast.metadata.decisions[decisionId];
+  if (!decisionDef) {
     throw new Error(`CRITICAL: Unknown decision '${decisionId}' in spliceDecisionStatus.`);
   }
 
@@ -325,7 +325,7 @@ export function spliceDecisionStatus(rawSource, decisionId, nextStatus, options 
     }
     if (
       options.selected !== null &&
-      !Object.prototype.hasOwnProperty.call(decisionSpec.options, options.selected)
+      !Object.prototype.hasOwnProperty.call(decisionDef.options, options.selected)
     ) {
       throw new Error(
         `CRITICAL: Option '${options.selected}' does not exist on decision '${decisionId}'.`
@@ -336,7 +336,7 @@ export function spliceDecisionStatus(rawSource, decisionId, nextStatus, options 
     throw new TypeError("CRITICAL: options.rationale must be a string.");
   }
 
-  const effectiveSelected = options.selected !== undefined ? options.selected : decisionSpec.selected;
+  const effectiveSelected = options.selected !== undefined ? options.selected : decisionDef.selected;
   if (nextStatus === "locked" && effectiveSelected === null) {
     throw new Error(
       `CRITICAL: Cannot lock decision '${decisionId}' when no option is selected.`
@@ -359,7 +359,7 @@ export function spliceDecisionStatus(rawSource, decisionId, nextStatus, options 
 
 /**
  * Validates comment list items before serializing into frontmatter.
- * @param {XspecCommentEntry[]} comments
+ * @param {MdoCommentEntry[]} comments
  * @returns {Array<Record<string, unknown>>}
  */
 function validateCommentEntries(comments) {
@@ -397,8 +397,8 @@ function validateCommentEntries(comments) {
 /**
  * Splices updated `comments` into frontmatter while leaving all other lines untouched.
  * @param {string} rawSource
- * @param {XspecCommentEntry[]} comments
- * @param {ParsedXspecAstResult} parsedAst
+ * @param {MdoCommentEntry[]} comments
+ * @param {ParsedMdoAstResult} parsedAst
  * @returns {{ output: string, edits: OffsetEdit[] }}
  */
 export function spliceCommentsUpdate(rawSource, comments, parsedAst) {
@@ -460,7 +460,7 @@ function collectExprDecisionIds(node, out) {
 /**
  * Checks whether a constraint expression references at least one materialized decision ID.
  * @param {string} expr
- * @param {ValidatedXspecMetadata} metadata
+ * @param {ValidatedMdoMetadata} metadata
  * @param {Set<string>} targetSet
  * @returns {boolean}
  */
@@ -538,7 +538,7 @@ function findNextStartOffset(children, startIndex, maxCeiling) {
  * @param {string} rawSource
  * @param {Array<MdastRootContent>} children
  * @param {Set<string>} targetSet
- * @param {ValidatedXspecMetadata} metadata
+ * @param {ValidatedMdoMetadata} metadata
  * @param {ResolvedDecisionState} resolved
  * @param {number} minFloor
  * @param {number} maxCeiling
@@ -580,10 +580,10 @@ function collectBodyMaterializationEdits(
             `CRITICAL: Cannot materialize decision '${child.id}' because no option is selected or implied.`
           );
         }
-        const decSpec = metadata.decisions[child.id];
+        const decDef = metadata.decisions[child.id];
         const newText = optId
-          ? `**${decSpec.options[optId].label}**`
-          : `**[OPEN: ${decSpec.label || child.id}]**`;
+          ? `**${decDef.options[optId].label}**`
+          : `**[OPEN: ${decDef.label || child.id}]**`;
         bodyEdits.push({ startOffset, endOffset, newText });
         cursorFloor = Math.max(cursorFloor, endOffset);
       }
@@ -603,8 +603,8 @@ function collectBodyMaterializationEdits(
             `CRITICAL: Cannot materialize Choice '${child.id}.${child.field}' while '${child.id}' is undecided.`
           );
         }
-        const decSpec = metadata.decisions[child.id];
-        const newText = value !== null ? value : `[TBD: ${decSpec.label || child.id}]`;
+        const decDef = metadata.decisions[child.id];
+        const newText = value !== null ? value : `[TBD: ${decDef.label || child.id}]`;
         bodyEdits.push({ startOffset, endOffset, newText });
         cursorFloor = Math.max(cursorFloor, endOffset);
       }
@@ -785,9 +785,9 @@ function collectBodyMaterializationEdits(
 }
 
 /**
- * Formats a rejected alternative bullet line for the ADR appendix using whichever descriptive
+ * Formats a rejected alternative bullet line for the Decision Records appendix using whichever descriptive
  * fields (`confidence`, `pros`, `cons`, `details`, `summary`) are defined on the option.
- * @param {import("./ast-types.d.ts").XspecOptionSpec} opt
+ * @param {import("./ast-types.d.ts").MdoOptionConfig} opt
  * @param {number | undefined} pct
  * @returns {string}
  */
@@ -813,14 +813,14 @@ function formatRejectedAlternativeLine(opt, pct) {
 }
 
 /**
- * Formats the Architecture Decision Records appendix appended after materialization.
- * @param {ValidatedXspecMetadata} metadata
+ * Formats the Decision Records appendix appended after materialization.
+ * @param {ValidatedMdoMetadata} metadata
  * @param {ResolvedDecisionState} resolved
  * @param {string[]} materializedIds
  * @param {"\n" | "\r\n"} eol
  * @returns {string}
  */
-function buildAdrSection(metadata, resolved, materializedIds, eol) {
+function buildDecisionRecordsSection(metadata, resolved, materializedIds, eol) {
   /** @type {string[]} */
   const blocks = [];
   for (const id of materializedIds) {
@@ -837,7 +837,7 @@ function buildAdrSection(metadata, resolved, materializedIds, eol) {
       .map(([k, o]) => formatRejectedAlternativeLine(o, confidencePctMap ? confidencePctMap[k] : undefined));
     const statusLabel = dec.status === "locked" ? "Locked" : "Tentative";
     const lines = [
-      `### ADR — ${dec.label}: ${chosen.label}`,
+      `### Decision — ${dec.label}: ${chosen.label}`,
       `- **Status:** ${statusLabel}`,
       ...(typeof chosenPct === "number" ? [`- **Confidence:** ${chosenPct}%`] : []),
       ...(dec.rationale && dec.rationale.trim() ? [`- **Rationale:** ${dec.rationale.trim()}`] : []),
@@ -852,19 +852,19 @@ function buildAdrSection(metadata, resolved, materializedIds, eol) {
   if (blocks.length === 0) {
     return "";
   }
-  return `${eol}---${eol}${eol}## Architecture Decision Records${eol}${eol}${blocks.join(eol + eol)}${eol}`;
+  return `${eol}---${eol}${eol}## Decision Records${eol}${eol}${blocks.join(eol + eol)}${eol}`;
 }
 
 /**
  * Splices selective or full materialization edits across YAML frontmatter and Markdown AST nodes.
  * @param {string} rawSource
  * @param {{
- *   parsedAst?: ParsedXspecAstResult,
+ *   parsedAst?: ParsedMdoAstResult,
  *   decisions?: string[],
  *   decisionIds?: string[],
  *   onlyLocked?: boolean,
  *   allowUndecided?: boolean,
- *   appendAdr?: boolean
+ *   appendDecisionRecords?: boolean
  * }} [options={}]
  * @returns {MaterializeResult}
  */
@@ -882,7 +882,7 @@ export function spliceMaterializeDecisions(rawSource, options = {}) {
       key !== "decisionIds" &&
       key !== "onlyLocked" &&
       key !== "allowUndecided" &&
-      key !== "appendAdr"
+      key !== "appendDecisionRecords"
     ) {
       throw new TypeError(`CRITICAL: Unknown option '${key}' in spliceMaterializeDecisions.`);
     }
@@ -896,8 +896,8 @@ export function spliceMaterializeDecisions(rawSource, options = {}) {
   if (options.allowUndecided !== undefined && typeof options.allowUndecided !== "boolean") {
     throw new TypeError("CRITICAL: options.allowUndecided must be a boolean.");
   }
-  if (options.appendAdr !== undefined && typeof options.appendAdr !== "boolean") {
-    throw new TypeError("CRITICAL: options.appendAdr must be a boolean.");
+  if (options.appendDecisionRecords !== undefined && typeof options.appendDecisionRecords !== "boolean") {
+    throw new TypeError("CRITICAL: options.appendDecisionRecords must be a boolean.");
   }
 
   const ast = assertParsedAst(options.parsedAst, "spliceMaterializeDecisions");
@@ -988,9 +988,9 @@ export function spliceMaterializeDecisions(rawSource, options = {}) {
     }
 
     for (const remId of remainingIds) {
-      const remSpec = metadata.decisions[remId];
+      const remDef = metadata.decisions[remId];
       const impliedOpt = resolved.effectiveSelections[remId];
-      if (remSpec.selected === null && impliedOpt !== null) {
+      if (remDef.selected === null && impliedOpt !== null) {
         const remOffsets = frontmatterOffsets.decisions[remId];
         if (!remOffsets) {
           throw new Error(`CRITICAL: Missing frontmatter offsets for remaining decision '${remId}'.`);
@@ -1081,15 +1081,15 @@ export function spliceMaterializeDecisions(rawSource, options = {}) {
     );
   }
 
-  const shouldAppendAdr = isFullyMaterialized ? options.appendAdr !== false : options.appendAdr === true;
-  if (shouldAppendAdr) {
-    const adrSection = buildAdrSection(metadata, resolved, materializedIds, eol);
-    if (adrSection) {
+  const shouldAppendRecords = isFullyMaterialized ? options.appendDecisionRecords !== false : options.appendDecisionRecords === true;
+  if (shouldAppendRecords) {
+    const decisionRecordsSection = buildDecisionRecordsSection(metadata, resolved, materializedIds, eol);
+    if (decisionRecordsSection) {
       const leadingGap = rawSource.endsWith("\n") ? "" : eol;
       edits.push({
         startOffset: rawSource.length,
         endOffset: rawSource.length,
-        newText: leadingGap + adrSection,
+        newText: leadingGap + decisionRecordsSection,
       });
     }
   }

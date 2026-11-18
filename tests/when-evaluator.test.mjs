@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { validateXspecMetadata } from "../src/schema.mjs";
+import { validateMdoMetadata } from "../src/schema.mjs";
 import { parseConstraintExpr } from "../src/sat-solver.mjs";
 import {
   collectExpressionDecisionIds,
@@ -10,8 +10,8 @@ import {
   simplifyWhenExpression,
 } from "../src/when-evaluator.mjs";
 
-const BASE_META = validateXspecMetadata({
-  title: "When Evaluator Test Spec",
+const BASE_META = validateMdoMetadata({
+  title: "When Evaluator Test Document",
   version: "0.1.0",
   decisions: {
     lang: {

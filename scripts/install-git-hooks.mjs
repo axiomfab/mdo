@@ -94,7 +94,7 @@ export function buildPostCommitHookScript() {
     "#!/bin/sh",
     "BRANCH=$(git rev-parse --abbrev-ref HEAD)",
     'if [ "$BRANCH" = "main" ]; then',
-    '  echo "[xspec] Updating Antigravity plugin and VS Code Custom Editor after commit to main..."',
+    '  echo "[mdo] Updating Antigravity plugin and VS Code Custom Editor after commit to main..."',
     '  if [ ! -d "node_modules" ]; then',
     "    npm ci --no-audit --no-fund",
     "  fi",

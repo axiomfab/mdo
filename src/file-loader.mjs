@@ -1,6 +1,6 @@
 /**
  * Standard file extension matching, loading, and workspace discovery for `.mdo` (primary)
- * and `.opt.md` (Markdown-compatible compound alias) specification files.
+ * and `.opt.md` (Markdown-compatible compound alias) documents.
  */
 
 import fs from "node:fs";
@@ -42,7 +42,7 @@ function isPlainObject(value) {
  * @param {string} filePath
  * @returns {".mdo" | ".opt.md" | null}
  */
-export function getSpecExtension(filePath) {
+export function getMdoExtension(filePath) {
   if (typeof filePath !== "string" || !filePath.trim()) {
     throw new TypeError("CRITICAL: filePath must be a non-empty string.");
   }
@@ -57,12 +57,12 @@ export function getSpecExtension(filePath) {
 }
 
 /**
- * Returns `true` if `filePath` has a supported specification extension (`.mdo` or `.opt.md`).
+ * Returns `true` if `filePath` has a supported document extension (`.mdo` or `.opt.md`).
  * @param {string} filePath
  * @returns {boolean}
  */
-export function isSupportedSpecPath(filePath) {
-  return getSpecExtension(filePath) !== null;
+export function isSupportedMdoPath(filePath) {
+  return getMdoExtension(filePath) !== null;
 }
 
 /**
@@ -70,30 +70,30 @@ export function isSupportedSpecPath(filePath) {
  * @param {string} filePath
  * @returns {".mdo" | ".opt.md"}
  */
-export function assertSupportedSpecPath(filePath) {
-  const ext = getSpecExtension(filePath);
+export function assertSupportedMdoPath(filePath) {
+  const ext = getMdoExtension(filePath);
   if (!ext) {
     throw new Error(
-      `CRITICAL: Unsupported specification file extension for '${filePath}' (expected .mdo or .opt.md).`
+      `CRITICAL: Unsupported document file extension for '${filePath}' (expected .mdo or .opt.md).`
     );
   }
   return ext;
 }
 
 /**
- * Validates extension, existence, and file type, then reads a `.mdo` or `.opt.md` specification.
+ * Validates extension, existence, and file type, then reads a `.mdo` or `.opt.md` document.
  * @param {string} filePath
  * @returns {{ path: string, extension: ".mdo" | ".opt.md", rawSource: string }}
  */
-export function loadSpecFile(filePath) {
-  const extension = assertSupportedSpecPath(filePath);
+export function loadMdoFile(filePath) {
+  const extension = assertSupportedMdoPath(filePath);
   const resolvedPath = path.resolve(filePath.trim());
   if (!fs.existsSync(resolvedPath)) {
-    throw new Error(`CRITICAL: Input specification file does not exist: ${resolvedPath}`);
+    throw new Error(`CRITICAL: Input document file does not exist: ${resolvedPath}`);
   }
   if (!fs.statSync(resolvedPath).isFile()) {
     throw new Error(
-      `CRITICAL: Expected a specification file but found non-file path: ${resolvedPath}`
+      `CRITICAL: Expected a document file but found non-file path: ${resolvedPath}`
     );
   }
   const rawSource = fs.readFileSync(resolvedPath, "utf8");
@@ -101,12 +101,12 @@ export function loadSpecFile(filePath) {
 }
 
 /**
- * Recursively discovers `.mdo` and `.opt.md` specification files under `workspaceRoot`.
+ * Recursively discovers `.mdo` and `.opt.md` documents under `workspaceRoot`.
  * @param {string} workspaceRoot
  * @param {{ maxDepth?: number }} [options={}]
  * @returns {Array<{ name: string, path: string, relPath: string, extension: ".mdo" | ".opt.md", mtime: number, size: number }>}
  */
-export function discoverSpecFiles(workspaceRoot, options = {}) {
+export function discoverMdoFiles(workspaceRoot, options = {}) {
   if (typeof workspaceRoot !== "string" || !workspaceRoot.trim()) {
     throw new TypeError("CRITICAL: workspaceRoot must be a non-empty string.");
   }
@@ -164,7 +164,7 @@ export function discoverSpecFiles(workspaceRoot, options = {}) {
       if (!entry.isFile()) {
         continue;
       }
-      const extension = getSpecExtension(entry.name);
+      const extension = getMdoExtension(entry.name);
       if (!extension) {
         continue;
       }
@@ -196,17 +196,17 @@ export function discoverSpecFiles(workspaceRoot, options = {}) {
 
 /**
  * Resolves a requested relative `.mdo` / `.opt.md` path safely inside `workspaceRoot`,
- * falling back to the most recently modified workspace specification if omitted or invalid.
+ * falling back to the most recently modified workspace document if omitted or invalid.
  * @param {string} workspaceRoot
  * @param {string | undefined} requestedRelPath
  * @returns {{ path: string, relPath: string, extension: ".mdo" | ".opt.md" } | null}
  */
-export function resolveWorkspaceSpec(workspaceRoot, requestedRelPath) {
+export function resolveWorkspaceMdo(workspaceRoot, requestedRelPath) {
   if (requestedRelPath !== undefined && typeof requestedRelPath !== "string") {
     throw new TypeError("CRITICAL: requestedRelPath must be a string when provided.");
   }
 
-  const all = discoverSpecFiles(workspaceRoot);
+  const all = discoverMdoFiles(workspaceRoot);
   if (all.length === 0) {
     return null;
   }
@@ -222,7 +222,7 @@ export function resolveWorkspaceSpec(workspaceRoot, requestedRelPath) {
       fs.existsSync(candidate) &&
       fs.statSync(candidate).isFile()
     ) {
-      const extension = getSpecExtension(candidate);
+      const extension = getMdoExtension(candidate);
       if (extension) {
         return {
           path: candidate,

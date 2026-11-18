@@ -1,6 +1,6 @@
 // @ts-check
 /**
- * Unified/remark plugin (`remark-decisions`) converting JSX-style xspec tags
+ * Unified/remark plugin (`remark-decisions`) converting JSX-style MDO tags
  * (`<Decision />`, `<Choice />`, `<When>...</When>`, `<Constraint />`) and frontmatter
  * constraints into typed `mdast` nodes while preserving exact `node.position` offsets.
  */
@@ -8,7 +8,7 @@
 import { unified } from "unified";
 import remarkParse from "remark-parse";
 import remarkGfm from "remark-gfm";
-import { parseXspecDocumentWithOffsets } from "./frontmatter.mjs";
+import { parseMdoDocumentWithOffsets } from "./frontmatter.mjs";
 
 /**
  * @typedef {import("unist").Point} UnistPoint
@@ -43,7 +43,7 @@ const PHRASING_CONTAINERS = new Set([
   "tableCell",
 ]);
 const SKIP_NODE_TYPES = new Set(["code", "inlineCode", "yaml"]);
-const XSPEC_TAG_HINT_RE = /<\/?(?:Decision|Choice|When|Constraint)\b/;
+const MDO_TAG_HINT_RE = /<\/?(?:Decision|Choice|When|Constraint)\b/;
 
 const subMarkdownProcessor = unified().use(remarkParse).use(remarkGfm);
 
@@ -185,7 +185,7 @@ function parseTagAttributes(attrString, lineNumber, tagName) {
 }
 
 /**
- * Scans `value` into xspec tag tokens and intermediate slices while skipping code fences/backticks.
+ * Scans `value` into MDO tag tokens and intermediate slices while skipping code fences/backticks.
  * In block `html` nodes, inline `<Decision />`/`<Choice />`/`<Constraint />` embedded inside
  * Markdown text lines are left inside the slice so sub-parsing preserves surrounding paragraphs/lists.
  * @param {string} value
@@ -322,7 +322,7 @@ function scanSegments(value, basePoint, mode) {
 }
 
 /**
- * Converts a validated `TagSegment` (non-When) into an xspec `mdast` node.
+ * Converts a validated `TagSegment` (non-When) into an MDO `mdast` node.
  * @param {TagSegment} tag
  * @returns {DecisionNode | ChoiceNode | ConstraintNode}
  */
@@ -446,7 +446,7 @@ function expandChildNode(child, isBlockContainer) {
   if (child.type !== "html" && child.type !== "text") {
     return [child];
   }
-  if (!XSPEC_TAG_HINT_RE.test(child.value)) {
+  if (!MDO_TAG_HINT_RE.test(child.value)) {
     return [child];
   }
   if (!child.position) {
@@ -495,7 +495,7 @@ function isChildBlockContainer(nodeType) {
 }
 
 /**
- * Recursively transforms a container node's `children` to parse xspec tags into `mdast` nodes.
+ * Recursively transforms a container node's `children` to parse MDO tags into `mdast` nodes.
  * @param {MdastRoot | MdastRootContent} container
  * @param {boolean} isBlockContainer
  * @returns {void}
@@ -791,7 +791,7 @@ function resolveExpandedItems(flat) {
 }
 
 /**
- * Recursively parses xspec JSX tags inside container nodes while preserving skip zones.
+ * Recursively parses MDO JSX tags inside container nodes while preserving skip zones.
  * @param {MdastRoot | MdastRootContent} container
  * @param {boolean} isBlockContainer
  * @returns {void}
@@ -823,7 +823,7 @@ function transformContainer(container, isBlockContainer) {
 }
 
 /**
- * Checks whether `nodeType` is a container traversed for xspec syntax.
+ * Checks whether `nodeType` is a container traversed for MDO syntax.
  * @param {string} nodeType
  * @returns {boolean}
  */
@@ -832,7 +832,7 @@ export function isSupportedContainerType(nodeType) {
 }
 
 /**
- * Unified/remark plugin transforming JSX-style xspec tags and frontmatter constraints into typed `mdast` nodes.
+ * Unified/remark plugin transforming JSX-style MDO tags and frontmatter constraints into typed `mdast` nodes.
  * @param {Record<string, unknown>} [options={}]
  * @returns {(tree: MdastRoot, file: VFile) => void}
  */
@@ -849,9 +849,9 @@ export function remarkDecisions(options = {}) {
     const rawSource = typeof file?.value === "string" ? file.value : String(file ?? "");
     const firstChild = tree.children[0];
     if (firstChild && firstChild.type === "yaml" && rawSource.trim()) {
-      const parsed = parseXspecDocumentWithOffsets(rawSource);
+      const parsed = parseMdoDocumentWithOffsets(rawSource);
       if (file && isPlainObject(file.data)) {
-        file.data.xspecFrontmatterOffsets = parsed.offsets;
+        file.data.mdoFrontmatterOffsets = parsed.offsets;
       }
 
       const rawConstraints = parsed.metadata.constraints;

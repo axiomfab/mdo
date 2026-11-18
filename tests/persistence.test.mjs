@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { parseXspecAst } from "../src/compiler.mjs";
+import { parseMdoAst } from "../src/compiler.mjs";
 import {
   applyOffsetEdits,
   spliceDecisionSelection,
@@ -9,8 +9,8 @@ import {
   spliceMaterializeDecisions,
 } from "../src/persistence.mjs";
 
-const BASE_SPEC = `---
-title: "Persistence Test Spec"
+const BASE_DOC = `---
+title: "Persistence Test Document"
 version: "0.1.0"
 # Leading YAML comment that must stay untouched
 decisions:
@@ -127,20 +127,20 @@ test("applyOffsetEdits — happy path applies non-overlapping edits cleanly and 
 });
 
 test("spliceDecisionSelection — happy path updates/inserts selection preserving YAML comments & CRLF, and failure paths", () => {
-  const crlfSpec = BASE_SPEC.replace(/\n/g, "\r\n");
-  const ast = parseXspecAst(crlfSpec);
+  const crlfDoc = BASE_DOC.replace(/\n/g, "\r\n");
+  const ast = parseMdoAst(crlfDoc);
 
-  const updated = spliceDecisionSelection(crlfSpec, "lang", "go", ast);
+  const updated = spliceDecisionSelection(crlfDoc, "lang", "go", ast);
   assert.match(updated.output, /selected: go # Inline selection comment\r\n/);
   assert.match(updated.output, /# Leading YAML comment that must stay untouched\r\n/);
   assert.match(updated.output, /# Decisions section comment\r\n/);
   assert.match(updated.output, /Unrelated prose stays byte-for-byte identical\.\r\n/);
-  assert.equal(applyOffsetEdits(crlfSpec, updated.edits), updated.output);
+  assert.equal(applyOffsetEdits(crlfDoc, updated.edits), updated.output);
 
   // Also test inserting selected: after status: when selected line is absent
-  const noSelectedSpec = BASE_SPEC.replace("    selected: null\n", "");
-  const astNoSelected = parseXspecAst(noSelectedSpec);
-  const inserted = spliceDecisionSelection(noSelectedSpec, "db", "pg", astNoSelected);
+  const noSelectedDoc = BASE_DOC.replace("    selected: null\n", "");
+  const astNoSelected = parseMdoAst(noSelectedDoc);
+  const inserted = spliceDecisionSelection(noSelectedDoc, "db", "pg", astNoSelected);
   assert.match(inserted.output, /db:\n[\s\S]*status: "open"\n {4}selected: pg\n/);
 
   assert.throws(
@@ -149,19 +149,19 @@ test("spliceDecisionSelection — happy path updates/inserts selection preservin
     { name: "TypeError", message: /non-empty rawSource string/ }
   );
   assert.throws(
-    () => spliceDecisionSelection(crlfSpec, "deploy", "bare", ast),
+    () => spliceDecisionSelection(crlfDoc, "deploy", "bare", ast),
     { message: /Decision 'deploy' is locked/ }
   );
   assert.throws(
-    () => spliceDecisionSelection(crlfSpec, "lang", "rust", ast),
+    () => spliceDecisionSelection(crlfDoc, "lang", "rust", ast),
     { message: /Option 'rust' does not exist/ }
   );
 });
 
 test("spliceDecisionStatus — happy path locks/unlocks with rationale preserving comments, and failure paths", () => {
-  const ast = parseXspecAst(BASE_SPEC);
+  const ast = parseMdoAst(BASE_DOC);
 
-  const locked = spliceDecisionStatus(BASE_SPEC, "lang", "locked", {
+  const locked = spliceDecisionStatus(BASE_DOC, "lang", "locked", {
     parsedAst: ast,
     selected: "go",
     rationale: "Single binary rollout.",
@@ -170,13 +170,13 @@ test("spliceDecisionStatus — happy path locks/unlocks with rationale preservin
   assert.match(locked.output, /# Leading YAML comment that must stay untouched/);
 
   const unlocked = spliceDecisionStatus(locked.output, "lang", "open", {
-    parsedAst: parseXspecAst(locked.output),
+    parsedAst: parseMdoAst(locked.output),
   });
   assert.match(unlocked.output, /status: open\n/);
 
   assert.throws(
     () =>
-      spliceDecisionStatus(BASE_SPEC, "db", "locked", {
+      spliceDecisionStatus(BASE_DOC, "db", "locked", {
         parsedAst: ast,
         // @ts-expect-error testing unknown option validation
         extraFlag: true,
@@ -184,20 +184,20 @@ test("spliceDecisionStatus — happy path locks/unlocks with rationale preservin
     { name: "TypeError", message: /Unknown option 'extraFlag'/ }
   );
   assert.throws(
-    () => spliceDecisionStatus(BASE_SPEC, "db", "locked", { parsedAst: ast }),
+    () => spliceDecisionStatus(BASE_DOC, "db", "locked", { parsedAst: ast }),
     { message: /Cannot lock decision 'db' when no option is selected/ }
   );
   assert.throws(
     // @ts-expect-error testing invalid status check
-    () => spliceDecisionStatus(BASE_SPEC, "lang", "archived", { parsedAst: ast }),
+    () => spliceDecisionStatus(BASE_DOC, "lang", "archived", { parsedAst: ast }),
     { name: "TypeError", message: /nextStatus must be 'open' or 'locked'/ }
   );
 });
 
 test("spliceCommentsUpdate — happy path inserts, replaces, and clears comments preserving unrelated lines, and failure paths", () => {
-  const ast = parseXspecAst(BASE_SPEC);
+  const ast = parseMdoAst(BASE_DOC);
   const withComment = spliceCommentsUpdate(
-    BASE_SPEC,
+    BASE_DOC,
     [{ id: "c1", target: "lang", text: "Agree on TypeScript", resolved: false }],
     ast
   );
@@ -207,7 +207,7 @@ test("spliceCommentsUpdate — happy path inserts, replaces, and clears comments
   const replaced = spliceCommentsUpdate(
     withComment.output,
     [{ id: "c1", target: "lang", text: "Resolved after benchmark", resolved: true }],
-    parseXspecAst(withComment.output)
+    parseMdoAst(withComment.output)
   );
   assert.match(replaced.output, /text: "Resolved after benchmark"/);
   assert.match(replaced.output, /resolved: true/);
@@ -215,25 +215,25 @@ test("spliceCommentsUpdate — happy path inserts, replaces, and clears comments
   const cleared = spliceCommentsUpdate(
     replaced.output,
     [],
-    parseXspecAst(replaced.output)
+    parseMdoAst(replaced.output)
   );
   assert.doesNotMatch(cleared.output, /comments:/);
   assert.match(cleared.output, /Unrelated prose stays byte-for-byte identical\./);
 
   assert.throws(
     // @ts-expect-error testing invalid comments array
-    () => spliceCommentsUpdate(BASE_SPEC, "bad-comments", ast),
+    () => spliceCommentsUpdate(BASE_DOC, "bad-comments", ast),
     { name: "TypeError", message: /comments must be an array/ }
   );
   assert.throws(
     // @ts-expect-error testing invalid parsedAst
-    () => spliceCommentsUpdate(BASE_SPEC, [], {}),
-    { name: "TypeError", message: /valid ParsedXspecAstResult/ }
+    () => spliceCommentsUpdate(BASE_DOC, [], {}),
+    { name: "TypeError", message: /valid ParsedMdoAstResult/ }
   );
   assert.throws(
     () =>
       spliceCommentsUpdate(
-        BASE_SPEC,
+        BASE_DOC,
         [{ id: "c1", target: "lang", text: "   ", resolved: false }],
         ast
       ),
@@ -241,11 +241,11 @@ test("spliceCommentsUpdate — happy path inserts, replaces, and clears comments
   );
 });
 
-test("spliceMaterializeDecisions — selective & full materialization preserve implied state and ADRs, and failure paths", () => {
-  const ast = parseXspecAst(BASE_SPEC);
+test("spliceMaterializeDecisions — selective & full materialization preserve implied state and Decision Records, and failure paths", () => {
+  const ast = parseMdoAst(BASE_DOC);
 
   // Selective materialization of `lang` while keeping `db` (implied sqlite) and `deploy`
-  const selective = spliceMaterializeDecisions(BASE_SPEC, {
+  const selective = spliceMaterializeDecisions(BASE_DOC, {
     parsedAst: ast,
     decisionIds: ["lang"],
   });
@@ -261,11 +261,11 @@ test("spliceMaterializeDecisions — selective & full materialization preserve i
   assert.match(selective.output, /# Leading YAML comment that must stay untouched/);
   assert.match(selective.output, /<Decision id="db" \/>/);
   // Implied db: sqlite must have been persisted into remaining db frontmatter before constraint pruning
-  const reparsedSelective = parseXspecAst(selective.output);
+  const reparsedSelective = parseMdoAst(selective.output);
   assert.equal(reparsedSelective.metadata.decisions.db.selected, "sqlite");
 
-  // Full materialization (including remaining decisions) strips frontmatter and emits ADR appendix
-  const full = spliceMaterializeDecisions(BASE_SPEC, {
+  // Full materialization (including remaining decisions) strips frontmatter and emits Decision Records appendix
+  const full = spliceMaterializeDecisions(BASE_DOC, {
     parsedAst: ast,
     onlyLocked: false,
   });
@@ -277,29 +277,47 @@ test("spliceMaterializeDecisions — selective & full materialization preserve i
   assert.doesNotMatch(full.output, /-> <Choice /);
   assert.doesNotMatch(full.output, /<When /);
   assert.doesNotMatch(full.output, /<Constraint /);
-  assert.match(full.output, /## Architecture Decision Records/);
-  assert.match(full.output, /### ADR — Programming Language: TypeScript/);
+  assert.match(full.output, /## Decision Records/);
+  assert.match(full.output, /### Decision — Programming Language: TypeScript/);
+
+  // Explicit appendDecisionRecords: false omits the Decision Records appendix
+  const withoutRecords = spliceMaterializeDecisions(BASE_DOC, {
+    parsedAst: ast,
+    onlyLocked: false,
+    appendDecisionRecords: false,
+  });
+  assert.equal(withoutRecords.isFullyMaterialized, true);
+  assert.doesNotMatch(withoutRecords.output, /## Decision Records/);
 
   // Failure paths
   assert.throws(
     // @ts-expect-error testing invalid options
-    () => spliceMaterializeDecisions(BASE_SPEC, { parsedAst: ast, unknownOpt: 1 }),
+    () => spliceMaterializeDecisions(BASE_DOC, { parsedAst: ast, unknownOpt: 1 }),
     { name: "TypeError", message: /Unknown option 'unknownOpt'/ }
   );
   assert.throws(
-    () => spliceMaterializeDecisions(BASE_SPEC, { parsedAst: ast, decisionIds: ["missing"] }),
+    () =>
+      spliceMaterializeDecisions(BASE_DOC, {
+        parsedAst: ast,
+        // @ts-expect-error testing invalid boolean option
+        appendDecisionRecords: "yes",
+      }),
+    { name: "TypeError", message: /options\.appendDecisionRecords must be a boolean/ }
+  );
+  assert.throws(
+    () => spliceMaterializeDecisions(BASE_DOC, { parsedAst: ast, decisionIds: ["missing"] }),
     { message: /Cannot materialize unknown decision 'missing'/ }
   );
 
   // Undecided open decision without constraint implication must fail unless allowUndecided: true
-  const unconstrainedSpec = BASE_SPEC.replace(
+  const unconstrainedDoc = BASE_DOC.replace(
     'constraints:\n  - "lang == ts => db == sqlite"\n',
     ""
   ).replace('<Constraint expr="deploy == oci => db == sqlite" />\n\n', "");
-  const unconstrainedAst = parseXspecAst(unconstrainedSpec);
+  const unconstrainedAst = parseMdoAst(unconstrainedDoc);
   assert.throws(
     () =>
-      spliceMaterializeDecisions(unconstrainedSpec, {
+      spliceMaterializeDecisions(unconstrainedDoc, {
         parsedAst: unconstrainedAst,
         decisionIds: ["db"],
       }),
@@ -307,9 +325,9 @@ test("spliceMaterializeDecisions — selective & full materialization preserve i
   );
 });
 
-test("spliceMaterializeDecisions — formats clean ADRs for optional pros/cons, details, summary, and confidence splits", () => {
-  const minimalSpec = `---
-title: "Flexible ADR Spec"
+test("spliceMaterializeDecisions — formats clean Decision Records for optional pros/cons, details, summary, and confidence splits", () => {
+  const minimalDoc = `---
+title: "Flexible Decision Records Document"
 decisions:
   mode:
     label: "Sync Mode"
@@ -340,17 +358,17 @@ decisions:
 Running <Decision id="mode" /> in <Decision id="theme" /> theme.
 `;
 
-  const minimalAst = parseXspecAst(minimalSpec);
-  const materialized = spliceMaterializeDecisions(minimalSpec, { parsedAst: minimalAst });
+  const minimalAst = parseMdoAst(minimalDoc);
+  const materialized = spliceMaterializeDecisions(minimalDoc, { parsedAst: minimalAst });
   assert.equal(materialized.isFullyMaterialized, true);
   assert.match(materialized.output, /Running \*\*Realtime Stream\*\* in \*\*Dark\*\* theme\./);
-  assert.match(materialized.output, /### ADR — Sync Mode: Realtime Stream/);
+  assert.match(materialized.output, /### Decision — Sync Mode: Realtime Stream/);
   assert.match(materialized.output, /- \*\*Confidence:\*\* 50%/);
   assert.match(materialized.output, /- \*\*Summary:\*\* Sub-second WebSocket fanout\./);
   assert.match(materialized.output, /- \*\*Details:\*\* Max 10k concurrent sockets per node/);
   assert.doesNotMatch(materialized.output, /Accepted Pros:/);
   assert.doesNotMatch(materialized.output, /Accepted Trade-offs:/);
   assert.match(materialized.output, /  - \*\*Hourly Batch\*\*: Confidence: 50%/);
-  assert.match(materialized.output, /### ADR — UI Palette: Dark/);
+  assert.match(materialized.output, /### Decision — UI Palette: Dark/);
   assert.match(materialized.output, /  - \*\*Light\*\*$/m);
 });

@@ -10,11 +10,13 @@ const ROOT_DIR = path.resolve(__dirname, "..");
 const ALLOWED_OPTIONS = new Set([
   "pluginDir",
   "pluginTargetDir",
+  "legacyPluginDir",
   "repoDir",
   "hooksDir",
   "skipHooks",
   "skipIdeInstall",
   "ideCandidates",
+  "legacyExtensionIds",
   "execCommand",
   "vsixBuilder",
 ]);
@@ -29,16 +31,18 @@ function isPlainObject(value) {
 }
 
 /**
- * Runs the unified installation for the agent-only Antigravity plugin, the VS Code /
+ * Runs the unified installation for the Antigravity plugin, the VS Code /
  * Antigravity IDE Custom Editor `.vsix`, and the `main`-branch `post-commit` Git hook.
  * @param {{
  *   pluginDir?: string,
  *   pluginTargetDir?: string,
+ *   legacyPluginDir?: string | null,
  *   repoDir?: string,
  *   hooksDir?: string,
  *   skipHooks?: boolean,
  *   skipIdeInstall?: boolean,
  *   ideCandidates?: Array<{ name: string, bin: string, shell?: boolean }>,
+ *   legacyExtensionIds?: string[],
  *   execCommand?: Function,
  *   vsixBuilder?: () => { vsixPath: string, version: string }
  * }} [options={}]
@@ -72,6 +76,7 @@ export function installAll(options = {}) {
   const pluginPath = installAntigravityPlugin({
     ...(options.pluginDir !== undefined ? { pluginDir: options.pluginDir } : {}),
     ...(options.pluginTargetDir !== undefined ? { targetDir: options.pluginTargetDir } : {}),
+    ...(options.legacyPluginDir !== undefined ? { legacyPluginDir: options.legacyPluginDir } : {}),
   });
 
   const buildFn = options.vsixBuilder ?? buildVsixPackage;
@@ -87,6 +92,9 @@ export function installAll(options = {}) {
       ? []
       : installVsixToIdes(vsixPath, {
           ...(options.ideCandidates !== undefined ? { candidates: options.ideCandidates } : {}),
+          ...(options.legacyExtensionIds !== undefined
+            ? { legacyExtensionIds: options.legacyExtensionIds }
+            : {}),
           ...(options.execCommand !== undefined ? { execCommand: options.execCommand } : {}),
         });
 
@@ -123,7 +131,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   console.log(
     result.installedIdes.length > 0
       ? `Installed VSIX into: ${result.installedIdes.join(", ")}`
-      : "Skipped or no supported IDE CLI found; install dist/xspec-editor.vsix manually if needed."
+      : "Skipped or no supported IDE CLI found; install dist/mdo-editor.vsix manually if needed."
   );
   if (result.hookPath) {
     console.log(`Installed Git post-commit hook -> ${result.hookPath}`);

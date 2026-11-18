@@ -7,22 +7,22 @@
 /**
  * @typedef {import("./ast-types.d.ts").OffsetSpan} OffsetSpan
  * @typedef {import("./ast-types.d.ts").DecisionFieldOffsets} DecisionFieldOffsets
- * @typedef {import("./ast-types.d.ts").XspecFrontmatterOffsets} XspecFrontmatterOffsets
+ * @typedef {import("./ast-types.d.ts").MdoFrontmatterOffsets} MdoFrontmatterOffsets
  * @typedef {{ indent: number, text: string, lineNumber: number, lineStartOffset: number, contentEndOffset: number, lineEndOffset: number, trimmedStartOffset: number, trimmedEndOffset: number }} YamlLineToken
  */
 
 /**
- * @typedef {Object} ParsedXspecDocument
+ * @typedef {Object} ParsedMdoDocument
  * @property {Record<string, unknown>} metadata
  * @property {string} body
  */
 
 /**
- * @typedef {Object} ParsedXspecDocumentWithOffsets
+ * @typedef {Object} ParsedMdoDocumentWithOffsets
  * @property {Record<string, unknown>} metadata
  * @property {string} body
  * @property {string} rawBody
- * @property {XspecFrontmatterOffsets} offsets
+ * @property {MdoFrontmatterOffsets} offsets
  */
 
 /**
@@ -406,7 +406,7 @@ function extractValueSpan(rawSource, line, colonRelativeIdx) {
  * @param {number} expectedIndent
  * @param {Record<string, unknown>} targetMap
  * @param {string[]} path
- * @param {XspecFrontmatterOffsets} offsets
+ * @param {MdoFrontmatterOffsets} offsets
  * @param {YamlLineToken} entryLine
  * @param {number} textBaseOffset
  * @returns {void}
@@ -551,7 +551,7 @@ function parseMappingEntryFromLine(
  * @param {{ index: number, lastConsumedIdx: number }} state
  * @param {number} expectedIndent
  * @param {string[]} path
- * @param {XspecFrontmatterOffsets} offsets
+ * @param {MdoFrontmatterOffsets} offsets
  * @returns {Record<string, unknown> | Array<unknown>}
  */
 function parseYamlBlock(rawSource, lines, state, expectedIndent, path, offsets) {
@@ -715,9 +715,9 @@ function parseYamlBlock(rawSource, lines, state, expectedIndent, path, offsets) 
 /**
  * Parses a raw `.mdo` or `.opt.md` document into structured metadata, body, and exact raw source offsets.
  * @param {string} rawSource
- * @returns {ParsedXspecDocumentWithOffsets}
+ * @returns {ParsedMdoDocumentWithOffsets}
  */
-export function parseXspecDocumentWithOffsets(rawSource) {
+export function parseMdoDocumentWithOffsets(rawSource) {
   if (typeof rawSource !== "string" || !rawSource.trim()) {
     throw new TypeError("CRITICAL: rawSource must be a non-empty string.");
   }
@@ -747,7 +747,7 @@ export function parseXspecDocumentWithOffsets(rawSource) {
   const bodyStartOffset = searchBase + closingMatch.index + closingMatch[0].length;
   const closingFenceLine = lineNumberAtOffset(rawSource, closingFenceStartOffset);
 
-  /** @type {XspecFrontmatterOffsets} */
+  /** @type {MdoFrontmatterOffsets} */
   const offsets = {
     fence: {
       startOffset: bomLen,
@@ -785,10 +785,10 @@ export function parseXspecDocumentWithOffsets(rawSource) {
 /**
  * Parses a raw `.mdo` or `.opt.md` document into structured frontmatter metadata and Markdown body.
  * @param {string} rawSource
- * @returns {ParsedXspecDocument}
+ * @returns {ParsedMdoDocument}
  */
-export function parseXspecDocument(rawSource) {
-  const { metadata, body } = parseXspecDocumentWithOffsets(rawSource);
+export function parseMdoDocument(rawSource) {
+  const { metadata, body } = parseMdoDocumentWithOffsets(rawSource);
   return { metadata, body };
 }
 
@@ -919,7 +919,7 @@ export function formatCommentsYamlBlock(comments, eol = "\n") {
  * @param {string} body
  * @returns {string}
  */
-export function serializeXspecDocument(metadata, body) {
+export function serializeMdoDocument(metadata, body) {
   if (!isPlainObject(metadata)) {
     throw new TypeError("CRITICAL: metadata must be a non-null plain object.");
   }

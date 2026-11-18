@@ -1,12 +1,12 @@
 {
-  "name": "xspec-editor",
-  "displayName": "xspec Interactive Specification Editor",
-  "description": "Interactive inline-decision specification editor for *.mdo and *.opt.md files with SAT constraint checking and inline review comments.",
+  "name": "mdo-editor",
+  "displayName": "MDO Editor",
+  "description": "Interactive inline-decision document editor for *.mdo and *.opt.md files with SAT constraint checking and inline review comments.",
   "version": "0.1.0",
   "publisher": "axiomfab",
   "repository": {
     "type": "git",
-    "url": "https://github.com/axiomfab/xspec"
+    "url": "https://github.com/axiomfab/mdo"
   },
   "engines": {
     "vscode": "^1.85.0"
@@ -15,7 +15,7 @@
     "Other"
   ],
   "activationEvents": [
-    "onCustomEditor:xspec.mdoEditor",
+    "onCustomEditor:mdo.editor",
     "onLanguage:mdo"
   ],
   "main": "./extension.js",
@@ -25,8 +25,8 @@
         "id": "mdo",
         "aliases": [
           "Markdown with Optionality",
-          "mdo",
-          "xspec"
+          "MDO",
+          "mdo"
         ],
         "extensions": [
           ".mdo",
@@ -43,8 +43,8 @@
     ],
     "customEditors": [
       {
-        "viewType": "xspec.mdoEditor",
-        "displayName": "xspec Interactive Spec",
+        "viewType": "mdo.editor",
+        "displayName": "MDO Editor",
         "selector": [
           {
             "filenamePattern": "*.mdo"
@@ -58,15 +58,15 @@
     ],
     "commands": [
       {
-        "command": "xspec.openSource",
-        "title": "xspec: Open Raw Source"
+        "command": "mdo.openSource",
+        "title": "MDO: Open Raw Source"
       }
     ],
     "menus": {
       "editor/title": [
         {
-          "command": "xspec.openSource",
-          "when": "activeCustomEditorId == xspec.mdoEditor",
+          "command": "mdo.openSource",
+          "when": "activeCustomEditorId == mdo.editor",
           "group": "navigation"
         }
       ]

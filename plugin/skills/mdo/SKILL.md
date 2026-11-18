@@ -1,15 +1,15 @@
 ---
-name: xspec
-description: Author, validate, review comments, and materialize interactive .mdo and .opt.md specifications with inline decision dropdowns and SAT constraints.
+name: mdo
+description: Author, validate, review comments, and materialize interactive .mdo and .opt.md documents with inline decision dropdowns and SAT constraints.
 ---
 
-# xspec Interactive Specifications (`.mdo` / `.opt.md`)
+# MDO Interactive Documents (`.mdo` / `.opt.md`)
 
-Use this skill when creating, editing, validating, reviewing comments in, or materializing interactive specification files in **any** workspace:
+Use this skill when creating, editing, validating, reviewing comments in, or materializing interactive `.mdo` / `.opt.md` documents in **any** workspace:
 
-- **`.mdo`** (*Markdown with Optionality*) — primary default extension for xspec specifications.
+- **`.mdo`** (*Markdown with Optionality*) — primary default extension for MDO documents.
 - **`.opt.md`** — compound alias for zero-config compatibility with platforms that only render `.md` files (GitHub, GitLab, Obsidian).
-- **`.md`** — compiled/materialized output only; plain `.md` files are rejected as specification inputs.
+- **`.md`** — compiled/materialized output only; plain `.md` files are rejected as MDO inputs.
 
 ## Strict Schema & Syntax Rules
 
@@ -29,7 +29,7 @@ Authoring errors fail fast during validation. Follow every rule below literally:
 ### 3. Top-Level Metadata Fields
 - `title` *(required)*: non-empty string.
 - `version` *(optional, default `"0.1.0"`)*: non-empty string when provided.
-- `decisions` *(required)*: mapping of `<decisionId>` -> decision object.
+- `decisions` *(required)*: mapping of `<decisionId>` -> decision definition.
 - `constraints` *(optional)*: `string[]` of non-empty boolean constraint formulas.
 - `comments` *(optional)*: array of `{ id, target, text, resolved?, quote?, author?, created_at? }` where `id`, `target` (`"general"` or `<decisionId>`), and `text` are non-empty strings and `resolved` is a boolean (default `false`).
 
@@ -37,7 +37,7 @@ Authoring errors fail fast during validation. Follow every rule below literally:
 - `label` *(required)*: non-empty string shown on the decision pill.
 - `status` *(required)*: `"open"` or `"locked"`.
 - `selected` *(required non-null when `status: "locked"`)*: defined `<optionId>` string or `null`. **`status: "locked"` with `selected: null` (or omitted) fails validation.**
-- `category` *(optional, default `"Architecture"`)*: non-empty string.
+- `category` *(optional, default `"General"`)*: non-empty string.
 - `rationale` *(optional)*: string explaining the decision recommendation or lock reason.
 - `confidence` *(optional)*: mapping of defined `<optionId>` -> non-negative finite number (`>= 0`) with a **positive total (`> 0`)**, normalized to `0%–100%` (e.g., `{ redis_cluster: 70, local_lru: 30 }` or `{ a: 50, b: 50 }`). Unknown option IDs, negative/NaN weights, or zero-sum maps fail validation. Omit `confidence` on purely stylistic choices.
 - `options` *(required)*: mapping containing **at least 2 options** (`>= 2` entries; single-option maps fail validation).
@@ -46,7 +46,7 @@ Authoring errors fail fast during validation. Follow every rule below literally:
 - `label` *(required)*: non-empty string.
 - `summary` *(optional)*: string (**required non-empty on every option** of `<decisionId>` when `<Choice id="<decisionId>" field="summary" />` is used).
 - `details`, `pros`, `cons` *(optional)*: `string[]` where **every entry must be a non-empty string** (`[]` or omitted is valid; empty `""` entries fail validation).
-  - Use `summary` + `details` (`string[]`) for neutral facts/specs, and include `pros` and/or `cons` (`string[]`) only when genuine trade-offs exist—never invent filler downsides on simple choices.
+  - Use `summary` + `details` (`string[]`) for neutral facts/parameters, and include `pros` and/or `cons` (`string[]`) only when genuine trade-offs exist—never invent filler downsides on simple choices.
 - `tokens` *(optional)*: mapping of `<tokenKey>` -> **non-empty string**. When `<Choice id="<decisionId>" field="<tokenKey>" />` is referenced in prose, **every option** of `<decisionId>` must define `tokens.<tokenKey>`.
 
 ### 6. Inline Body Tags & Boolean Formulas
@@ -62,11 +62,11 @@ Authoring errors fail fast during validation. Follow every rule below literally:
 
 ## Minimal Copy-Pasteable `.mdo` Example
 
-Copy and adapt this minimal valid `.mdo` template when starting a new specification:
+Copy and adapt this minimal valid `.mdo` template when starting a new document:
 
 ```mdo
 ---
-title: "Service Cache & Auth Spec"
+title: "Service Cache & Auth Decisions"
 version: "0.1.0"
 decisions:
   auth_mode:
@@ -118,7 +118,7 @@ constraints:
   - "auth_mode == jwt_oidc => cache_tier == redis_cluster"
 ---
 
-# Service Cache & Auth Spec
+# Service Cache & Auth Decisions
 
 Incoming requests authenticate with <Decision id="auth_mode" /> using the <Choice id="auth_mode" field="auth_header" /> header, backed by <Decision id="cache_tier" />.
 
@@ -135,30 +135,30 @@ Incoming requests authenticate with <Decision id="auth_mode" /> using the <Choic
 
 ## Standalone Bundled Validator & CLI Workflow
 
-**Never assume `scripts/xspec-cli.mjs` exists in the user's current workspace.** This skill ships a self-contained zero-dependency CLI bundle at [scripts/xspec-cli.mjs](./scripts/xspec-cli.mjs) inside the plugin skill directory (resolve `scripts/xspec-cli.mjs` next to this `SKILL.md` path shown in `<skills>` — typically `~/.gemini/config/plugins/xspec/skills/xspec/scripts/xspec-cli.mjs` on macOS/Linux or `$env:USERPROFILE/.gemini/config/plugins/xspec/skills/xspec/scripts/xspec-cli.mjs` on Windows).
+**Never assume `scripts/mdo-cli.mjs` exists in the user's current workspace.** This skill ships a self-contained zero-dependency CLI bundle at [scripts/mdo-cli.mjs](./scripts/mdo-cli.mjs) inside the plugin skill directory (resolve `scripts/mdo-cli.mjs` next to this `SKILL.md` path shown in `<skills>` — typically `~/.gemini/config/plugins/mdo/skills/mdo/scripts/mdo-cli.mjs` on macOS/Linux or `$env:USERPROFILE/.gemini/config/plugins/mdo/skills/mdo/scripts/mdo-cli.mjs` on Windows).
 
 Always run `validate` immediately after creating or editing any `.mdo` or `.opt.md` file:
 
-- **Validate specs (POSIX/bash):**
+- **Validate documents (POSIX/bash):**
   ```bash
-  node "$HOME/.gemini/config/plugins/xspec/skills/xspec/scripts/xspec-cli.mjs" validate <spec.mdo|spec.opt.md|dir>
+  node "$HOME/.gemini/config/plugins/mdo/skills/mdo/scripts/mdo-cli.mjs" validate <doc.mdo|doc.opt.md|dir>
   ```
-- **Validate specs (Windows PowerShell):**
+- **Validate documents (Windows PowerShell):**
   ```powershell
-  node "$env:USERPROFILE/.gemini/config/plugins/xspec/skills/xspec/scripts/xspec-cli.mjs" validate <spec.mdo|spec.opt.md|dir>
+  node "$env:USERPROFILE/.gemini/config/plugins/mdo/skills/mdo/scripts/mdo-cli.mjs" validate <doc.mdo|doc.opt.md|dir>
   ```
 - **Materialize locked or specified decisions via exact source offsets:**
-  `node "<SKILL_DIR>/scripts/xspec-cli.mjs" materialize <spec.mdo|spec.opt.md> [output] [--ids=id1,id2]`
-- **Compile resolved spec + ADRs to plain `.md`:**
-  `node "<SKILL_DIR>/scripts/xspec-cli.mjs" compile <spec.mdo|spec.opt.md> [output.md] [--allow-open]`
+  `node "<SKILL_DIR>/scripts/mdo-cli.mjs" materialize <doc.mdo|doc.opt.md> [output] [--ids=id1,id2]`
+- **Compile resolved document + Decision Records to plain `.md`:**
+  `node "<SKILL_DIR>/scripts/mdo-cli.mjs" compile <doc.mdo|doc.opt.md> [output.md] [--allow-open]`
 - **Render standalone interactive HTML explorer:**
-  `node "<SKILL_DIR>/scripts/xspec-cli.mjs" render-html <spec.mdo|spec.opt.md> <output.html>`
+  `node "<SKILL_DIR>/scripts/mdo-cli.mjs" render-html <doc.mdo|doc.opt.md> <output.html>`
 
 ## Hybrid Interactive UI & Review Workflow
 
-- **Antigravity 2.0 Auxiliary Side Pane (`xspec Explorer`):** Surface `[xspec Explorer](sidecar://xspec/panel/)` (following `ui-plugin-navigation` conventions when the `xspec` plugin is enabled) so the user can view and edit `.mdo` and `.opt.md` dropdowns, hover cards, SAT lock guards, and inline comments live in the right-hand auxiliary pane with Undo/Redo and automatic disk sync.
-- **VS Code / Antigravity IDE Custom Editor (`xspec.mdoEditor`):** Inside Antigravity IDE (`Open IDE`) or VS Code, `.mdo` and `.opt.md` files open directly in the **xspec Interactive Spec** custom editor tab with native `Ctrl+Z` / `Ctrl+Y` undo/redo and bidirectional live disk sync.
+- **Antigravity 2.0 Auxiliary Side Pane (`MDO Explorer`):** Surface `[MDO Explorer](sidecar://mdo/panel/)` (following `ui-plugin-navigation` conventions when the `mdo` plugin is enabled) so the user can view and edit `.mdo` and `.opt.md` dropdowns, hover cards, SAT lock guards, and inline comments live in the right-hand auxiliary pane with Undo/Redo and automatic disk sync.
+- **VS Code / Antigravity IDE Custom Editor (`mdo.editor`):** Inside Antigravity IDE (`Open IDE`) or VS Code, `.mdo` and `.opt.md` files open directly in the **MDO Editor** custom editor tab with native `Ctrl+Z` / `Ctrl+Y` undo/redo and bidirectional live disk sync.
 - **Working with the User:**
   - Never modify `status: "locked"` decisions without user approval.
-  - Inspect `comments:` in frontmatter; address unresolved comments (`resolved: false`), update the spec cleanly while preserving unrelated YAML comments, and mark addressed threads `resolved: true`.
+  - Inspect `comments:` in frontmatter; address unresolved comments (`resolved: false`), update the document cleanly while preserving unrelated YAML comments, and mark addressed threads `resolved: true`.
   - When updating a `.mdo` or `.opt.md` file on disk while the user has it open in the custom editor, edits sync live into the editor tab automatically.

@@ -9,7 +9,7 @@ import type {
 import type { ElementContent, Properties, Root as HastRoot } from "hast";
 import type { VFile } from "vfile";
 
-export interface XspecHastData {
+export interface MdoHastData {
   hName?: string;
   hProperties?: Properties;
   hChildren?: ElementContent[];
@@ -21,7 +21,7 @@ export interface DecisionNode extends UnistNode {
   id: string;
   raw: string;
   position?: Position;
-  data?: XspecHastData;
+  data?: MdoHastData;
 }
 
 export interface ChoiceNode extends UnistNode {
@@ -30,7 +30,7 @@ export interface ChoiceNode extends UnistNode {
   field: string;
   raw: string;
   position?: Position;
-  data?: XspecHastData;
+  data?: MdoHastData;
 }
 
 export interface WhenNode extends UnistParent {
@@ -40,7 +40,7 @@ export interface WhenNode extends UnistParent {
   closeRaw: string;
   children: Array<RootContent | PhrasingContent>;
   position?: Position;
-  data?: XspecHastData;
+  data?: MdoHastData;
 }
 
 export interface WhenEvaluationResult {
@@ -73,10 +73,10 @@ export interface ConstraintNode extends UnistNode {
   source: "frontmatter" | "body";
   raw: string;
   position?: Position;
-  data?: XspecHastData;
+  data?: MdoHastData;
 }
 
-export type XspecMdastNode = DecisionNode | ChoiceNode | WhenNode | ConstraintNode;
+export type MdoMdastNode = DecisionNode | ChoiceNode | WhenNode | ConstraintNode;
 
 export interface OffsetSpan {
   startOffset: number;
@@ -93,7 +93,7 @@ export interface DecisionFieldOffsets {
   statusLineEndOffset: number;
 }
 
-export interface XspecFrontmatterOffsets {
+export interface MdoFrontmatterOffsets {
   fence: OffsetSpan;
   bodyStartOffset: number;
   eol: "\n" | "\r\n";
@@ -105,7 +105,7 @@ export interface XspecFrontmatterOffsets {
   closingFenceStartOffset: number;
 }
 
-export interface XspecCommentEntry {
+export interface MdoCommentEntry {
   id: string;
   target: string;
   text: string;
@@ -115,7 +115,7 @@ export interface XspecCommentEntry {
   created_at?: string;
 }
 
-export interface XspecOptionSpec {
+export interface MdoOptionConfig {
   label: string;
   summary: string;
   details: string[];
@@ -124,22 +124,22 @@ export interface XspecOptionSpec {
   tokens: Record<string, string>;
 }
 
-export interface XspecDecisionSpec {
+export interface MdoDecisionConfig {
   label: string;
   category: string;
   status: "open" | "locked";
   selected: string | null;
   rationale: string;
   confidence?: Record<string, number>;
-  options: Record<string, XspecOptionSpec>;
+  options: Record<string, MdoOptionConfig>;
 }
 
-export interface ValidatedXspecMetadata {
+export interface ValidatedMdoMetadata {
   title: string;
   version: string;
-  decisions: Record<string, XspecDecisionSpec>;
+  decisions: Record<string, MdoDecisionConfig>;
   constraints: string[];
-  comments?: XspecCommentEntry[];
+  comments?: MdoCommentEntry[];
 }
 
 export interface ResolvedDecisionState {
@@ -178,7 +178,7 @@ export interface ConstraintGraphAstNodeEntry {
   parsedAst: Record<string, unknown>;
 }
 
-export interface XspecConstraintGraph {
+export interface MdoConstraintGraph {
   expressions: string[];
   astNodes: ConstraintGraphAstNodeEntry[];
   domainClauses: SatLiteral[][];
@@ -193,12 +193,12 @@ export interface OffsetEdit {
   newText: string;
 }
 
-export interface ParsedXspecAstResult {
+export interface ParsedMdoAstResult {
   tree: MdastRoot;
   file: VFile;
-  metadata: ValidatedXspecMetadata;
-  constraintGraph: XspecConstraintGraph;
-  frontmatterOffsets: XspecFrontmatterOffsets;
+  metadata: ValidatedMdoMetadata;
+  constraintGraph: MdoConstraintGraph;
+  frontmatterOffsets: MdoFrontmatterOffsets;
 }
 
 export interface MaterializeResult {
@@ -210,7 +210,7 @@ export interface MaterializeResult {
 }
 
 export interface HastRenderOptions {
-  metadata?: ValidatedXspecMetadata;
+  metadata?: ValidatedMdoMetadata;
   resolved?: ResolvedDecisionState;
   materializedSet?: Set<string>;
   highlightReactive?: boolean;
@@ -218,9 +218,9 @@ export interface HastRenderOptions {
   applyTheme?: boolean;
 }
 
-export type XspecMdastTree = MdastRoot;
-export type XspecHastTree = HastRoot;
-export type XspecContainerChild = BlockContent | DefinitionContent | RootContent | PhrasingContent;
+export type MdoMdastTree = MdastRoot;
+export type MdoHastTree = HastRoot;
+export type MdoContainerChild = BlockContent | DefinitionContent | RootContent | PhrasingContent;
 
 declare module "mdast" {
   interface RootContentMap {
@@ -245,8 +245,8 @@ declare module "mdast" {
 
 declare module "vfile" {
   interface DataMap {
-    xspecMetadata?: ValidatedXspecMetadata;
-    xspecConstraintGraph?: XspecConstraintGraph;
-    xspecFrontmatterOffsets?: XspecFrontmatterOffsets;
+    mdoMetadata?: ValidatedMdoMetadata;
+    mdoConstraintGraph?: MdoConstraintGraph;
+    mdoFrontmatterOffsets?: MdoFrontmatterOffsets;
   }
 }

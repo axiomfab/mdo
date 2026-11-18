@@ -6,12 +6,14 @@ import {
   buildBrowserRuntimeBundleCode,
   bundleSkillCliToDir,
   bundleSourcesToDir,
+  clearDirectoryEntries,
 } from "./build-extension.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = path.resolve(__dirname, "..");
 const PLUGIN_DIR = path.join(ROOT_DIR, "plugin");
-const DEFAULT_PLUGIN_TARGET_DIR = path.join(os.homedir(), ".gemini", "config", "plugins", "xspec");
+const DEFAULT_PLUGIN_TARGET_DIR = path.join(os.homedir(), ".gemini", "config", "plugins", "mdo");
+const LEGACY_PLUGIN_TARGET_DIR = path.join(os.homedir(), ".gemini", "config", "plugins", "xspec");
 
 /**
  * Checks whether a value is a non-null plain object.
@@ -67,8 +69,50 @@ function syncDirectoryInPlace(srcDir, destDir) {
 }
 
 /**
+ * Safely deletes a legacy plugin installation directory, tolerating Windows `EPERM` / `EBUSY`
+ * directory handle locks after removing all nested manifests and scripts.
+ * @param {string} legacyDir
+ * @returns {boolean} `true` if the legacy path existed and was cleaned, `false` if absent
+ */
+export function removeLegacyPluginDir(legacyDir) {
+  if (typeof legacyDir !== "string" || !legacyDir.trim()) {
+    throw new TypeError("CRITICAL: removeLegacyPluginDir requires a non-empty legacyDir string.");
+  }
+  const resolvedLegacyDir = path.resolve(legacyDir.trim());
+  const rootPath = path.parse(resolvedLegacyDir).root;
+  const homePath = path.resolve(os.homedir());
+
+  if (
+    resolvedLegacyDir === rootPath ||
+    resolvedLegacyDir === homePath ||
+    resolvedLegacyDir === PLUGIN_DIR
+  ) {
+    throw new Error(`CRITICAL: Unsafe legacy plugin directory: ${resolvedLegacyDir}`);
+  }
+
+  if (!fs.existsSync(resolvedLegacyDir)) {
+    return false;
+  }
+  if (!fs.statSync(resolvedLegacyDir).isDirectory()) {
+    fs.rmSync(resolvedLegacyDir, { force: true });
+    return true;
+  }
+
+  clearDirectoryEntries(resolvedLegacyDir);
+  try {
+    fs.rmdirSync(resolvedLegacyDir);
+  } catch (err) {
+    const code = err && typeof err === "object" && "code" in err ? err.code : "";
+    if (code !== "EPERM" && code !== "EBUSY" && code !== "ENOTEMPTY" && code !== "ENOENT") {
+      throw err;
+    }
+  }
+  return true;
+}
+
+/**
  * Validates that an Antigravity plugin source directory contains a valid `plugin.json`,
- * `skills/xspec/SKILL.md`, `skills/xspec/scripts/xspec-cli.mjs`, and `sidecars/panel/`
+ * `skills/mdo/SKILL.md`, `skills/mdo/scripts/mdo-cli.mjs`, and `sidecars/panel/`
  * (`sidecar.json` + `main.mjs`) UI bundle.
  * @param {string} pluginDir
  * @returns {{ pluginDir: string, manifest: Record<string, unknown>, sidecarConfig: Record<string, unknown> }}
@@ -119,12 +163,12 @@ export function validatePluginBundle(pluginDir) {
     }
   }
 
-  const skillPath = path.join(resolvedPluginDir, "skills", "xspec", "SKILL.md");
+  const skillPath = path.join(resolvedPluginDir, "skills", "mdo", "SKILL.md");
   if (!fs.existsSync(skillPath) || !fs.statSync(skillPath).isFile()) {
     throw new Error(`CRITICAL: Missing agent skill file at ${skillPath}`);
   }
 
-  const skillCliPath = path.join(resolvedPluginDir, "skills", "xspec", "scripts", "xspec-cli.mjs");
+  const skillCliPath = path.join(resolvedPluginDir, "skills", "mdo", "scripts", "mdo-cli.mjs");
   if (!fs.existsSync(skillCliPath) || !fs.statSync(skillCliPath).isFile()) {
     throw new Error(`CRITICAL: Missing skill validator CLI entrypoint at ${skillCliPath}`);
   }
@@ -169,12 +213,13 @@ export function validatePluginBundle(pluginDir) {
 
 /**
  * Installs/updates the Antigravity 2.0 UI sidecar + agent skill plugin into
- * `~/.gemini/config/plugins/xspec` (or a validated target directory) with self-contained runtime bundles.
- * @param {string | { pluginDir?: string, targetDir?: string }} [targetOrOptions={}]
+ * `~/.gemini/config/plugins/mdo` (or a validated target directory) with self-contained runtime bundles,
+ * cleaning up any legacy plugin directory when configured.
+ * @param {string | { pluginDir?: string, targetDir?: string, legacyPluginDir?: string | null }} [targetOrOptions={}]
  * @returns {string}
  */
 export function installAntigravityPlugin(targetOrOptions = {}) {
-  /** @type {{ pluginDir?: string, targetDir?: string }} */
+  /** @type {{ pluginDir?: string, targetDir?: string, legacyPluginDir?: string | null }} */
   let opts;
   if (typeof targetOrOptions === "string") {
     if (!targetOrOptions.trim()) {
@@ -186,7 +231,7 @@ export function installAntigravityPlugin(targetOrOptions = {}) {
       throw new TypeError("CRITICAL: installAntigravityPlugin options must be a plain object.");
     }
     for (const key of Object.keys(targetOrOptions)) {
-      if (key !== "pluginDir" && key !== "targetDir") {
+      if (key !== "pluginDir" && key !== "targetDir" && key !== "legacyPluginDir") {
         throw new TypeError(`CRITICAL: Unknown option '${key}' in installAntigravityPlugin.`);
       }
     }
@@ -209,6 +254,20 @@ export function installAntigravityPlugin(targetOrOptions = {}) {
     destDir = opts.targetDir;
   }
 
+  if (opts.legacyPluginDir !== undefined && opts.legacyPluginDir !== null) {
+    if (typeof opts.legacyPluginDir !== "string" || !opts.legacyPluginDir.trim()) {
+      throw new TypeError(
+        "CRITICAL: options.legacyPluginDir must be a non-empty string or null when provided."
+      );
+    }
+  }
+  const legacyDir =
+    opts.legacyPluginDir !== undefined
+      ? opts.legacyPluginDir
+      : opts.targetDir === undefined
+        ? LEGACY_PLUGIN_TARGET_DIR
+        : null;
+
   const { pluginDir: resolvedPluginDir } = validatePluginBundle(sourceDir);
   const resolvedTargetDir = path.resolve(destDir.trim());
   const rootPath = path.parse(resolvedTargetDir).root;
@@ -222,13 +281,23 @@ export function installAntigravityPlugin(targetOrOptions = {}) {
     throw new Error(`CRITICAL: Unsafe plugin target directory: ${resolvedTargetDir}`);
   }
 
+  if (legacyDir !== null) {
+    const resolvedLegacyDir = path.resolve(legacyDir.trim());
+    if (resolvedLegacyDir === resolvedTargetDir) {
+      throw new Error(
+        `CRITICAL: options.legacyPluginDir cannot equal targetDir: ${resolvedLegacyDir}`
+      );
+    }
+    removeLegacyPluginDir(resolvedLegacyDir);
+  }
+
   syncDirectoryInPlace(resolvedPluginDir, resolvedTargetDir);
 
   const runtimeBundleCode = buildBrowserRuntimeBundleCode();
   const targetSidecarSrc = path.join(resolvedTargetDir, "sidecars", "panel", "src");
   bundleSourcesToDir(targetSidecarSrc, { runtimeBundleCode });
 
-  const targetSkillScripts = path.join(resolvedTargetDir, "skills", "xspec", "scripts");
+  const targetSkillScripts = path.join(resolvedTargetDir, "skills", "mdo", "scripts");
   bundleSkillCliToDir(targetSkillScripts, { runtimeBundleCode });
 
   return resolvedTargetDir;

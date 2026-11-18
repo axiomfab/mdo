@@ -11,29 +11,33 @@ import {
   bundleSourcesToDir,
   clearDirectoryEntries,
 } from "../scripts/build-extension.mjs";
-import { validatePluginBundle, installAntigravityPlugin } from "../scripts/install-plugin.mjs";
-import { parseXspecAst } from "../src/compiler.mjs";
+import {
+  validatePluginBundle,
+  installAntigravityPlugin,
+  removeLegacyPluginDir,
+} from "../scripts/install-plugin.mjs";
+import { parseMdoAst } from "../src/compiler.mjs";
 import { spliceDecisionSelection } from "../src/persistence.mjs";
 
-test("plugin bundle includes both Antigravity 2.0 xspec Explorer sidecar UI and agent skill", () => {
+test("plugin bundle includes both Antigravity 2.0 MDO Explorer sidecar UI and agent skill", () => {
   const pluginDir = path.resolve("plugin");
   const { manifest, sidecarConfig } = validatePluginBundle(pluginDir);
 
-  assert.equal(manifest.name, "xspec");
-  assert.equal(manifest.displayName, "xspec Interactive Specs");
+  assert.equal(manifest.name, "mdo");
+  assert.equal(manifest.displayName, "MDO");
   assert.equal(manifest.logo, "assets/logo.svg");
   assert.ok(fs.existsSync(path.join(pluginDir, "assets", "logo.svg")));
-  assert.equal(sidecarConfig.display_name, "xspec Explorer");
+  assert.equal(sidecarConfig.display_name, "MDO Explorer");
   assert.equal(sidecarConfig.has_web_ui, true);
   assert.ok(fs.existsSync(path.join(pluginDir, "sidecars", "panel", "main.mjs")));
-  assert.ok(fs.existsSync(path.join(pluginDir, "skills", "xspec", "scripts", "xspec-cli.mjs")));
+  assert.ok(fs.existsSync(path.join(pluginDir, "skills", "mdo", "scripts", "mdo-cli.mjs")));
 
-  const skillText = fs.readFileSync(path.join(pluginDir, "skills", "xspec", "SKILL.md"), "utf8");
+  const skillText = fs.readFileSync(path.join(pluginDir, "skills", "mdo", "SKILL.md"), "utf8");
   assert.match(skillText, /\.mdo/);
   assert.match(skillText, /\.opt\.md/);
-  assert.match(skillText, /xspec\.mdoEditor/);
-  assert.match(skillText, /sidecar:\/\/xspec\/panel\//);
-  assert.match(skillText, /\.\/scripts\/xspec-cli\.mjs/);
+  assert.match(skillText, /mdo\.editor/);
+  assert.match(skillText, /sidecar:\/\/mdo\/panel\//);
+  assert.match(skillText, /\.\/scripts\/mdo-cli\.mjs/);
 });
 
 test("validatePluginBundle — failure paths reject invalid paths and broken sidecar manifests", () => {
@@ -47,7 +51,7 @@ test("validatePluginBundle — failure paths reject invalid paths and broken sid
   });
 
   // Failure path 2: missing plugin.json, missing skill CLI entrypoint, or invalid sidecar.json entrypoint
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "xspec-plugin-validate-"));
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "mdo-plugin-validate-"));
   try {
     const missingManifest = path.join(tmpDir, "no-manifest");
     fs.mkdirSync(missingManifest, { recursive: true });
@@ -57,7 +61,7 @@ test("validatePluginBundle — failure paths reject invalid paths and broken sid
 
     const missingSkillCli = path.join(tmpDir, "missing-skill-cli");
     fs.cpSync(path.resolve("plugin"), missingSkillCli, { recursive: true });
-    fs.rmSync(path.join(missingSkillCli, "skills", "xspec", "scripts", "xspec-cli.mjs"), {
+    fs.rmSync(path.join(missingSkillCli, "skills", "mdo", "scripts", "mdo-cli.mjs"), {
       force: true,
     });
     assert.throws(() => validatePluginBundle(missingSkillCli), {
@@ -79,15 +83,27 @@ test("validatePluginBundle — failure paths reject invalid paths and broken sid
   }
 });
 
-test("installAntigravityPlugin — happy path bundles sidecar runtime and failure paths reject bad options/targets", () => {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "xspec-plugin-install-"));
+test("installAntigravityPlugin & removeLegacyPluginDir — happy path bundles sidecar runtime/cleans legacy dir, failure paths reject bad options/targets", () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "mdo-plugin-install-"));
   try {
+    const legacyDir = path.join(tmpDir, "legacy-xspec");
+    fs.mkdirSync(path.join(legacyDir, "skills", "xspec"), { recursive: true });
+    fs.writeFileSync(path.join(legacyDir, "plugin.json"), '{"name":"xspec"}', "utf8");
+    assert.equal(removeLegacyPluginDir(legacyDir), true);
+    assert.equal(fs.existsSync(legacyDir), false);
+    assert.equal(removeLegacyPluginDir(legacyDir), false);
+
+    // Re-create legacyDir and let installAntigravityPlugin clean it up via options.legacyPluginDir
+    fs.mkdirSync(legacyDir, { recursive: true });
+    fs.writeFileSync(path.join(legacyDir, "plugin.json"), '{"name":"xspec"}', "utf8");
+
     const targetDir = path.join(tmpDir, "installed-plugin");
-    const resultPath = installAntigravityPlugin({ targetDir });
+    const resultPath = installAntigravityPlugin({ targetDir, legacyPluginDir: legacyDir });
+    assert.equal(fs.existsSync(legacyDir), false);
     assert.equal(resultPath, path.resolve(targetDir));
     assert.equal(fs.existsSync(path.join(resultPath, "plugin.json")), true);
     assert.equal(fs.existsSync(path.join(resultPath, "assets", "logo.svg")), true);
-    assert.equal(fs.existsSync(path.join(resultPath, "skills", "xspec", "SKILL.md")), true);
+    assert.equal(fs.existsSync(path.join(resultPath, "skills", "mdo", "SKILL.md")), true);
     assert.equal(fs.existsSync(path.join(resultPath, "sidecars", "panel", "sidecar.json")), true);
     assert.equal(fs.existsSync(path.join(resultPath, "sidecars", "panel", "main.mjs")), true);
     assert.equal(
@@ -95,12 +111,12 @@ test("installAntigravityPlugin — happy path bundles sidecar runtime and failur
       true
     );
     assert.equal(
-      fs.existsSync(path.join(resultPath, "skills", "xspec", "scripts", "xspec-cli.mjs")),
+      fs.existsSync(path.join(resultPath, "skills", "mdo", "scripts", "mdo-cli.mjs")),
       true
     );
     assert.equal(
       fs.existsSync(
-        path.join(resultPath, "skills", "xspec", "scripts", "browser-runtime.bundle.js")
+        path.join(resultPath, "skills", "mdo", "scripts", "browser-runtime.bundle.js")
       ),
       true
     );
@@ -121,7 +137,7 @@ test("installAntigravityPlugin — happy path bundles sidecar runtime and failur
       message: /clearDirectoryEntries requires a non-empty dirPath/,
     });
 
-    // Failure path 1: invalid option types or unknown option keys
+    // Failure path 1: invalid option types, unknown option keys, or unsafe removeLegacyPluginDir args
     // @ts-expect-error testing runtime check
     assert.throws(() => installAntigravityPlugin(null), {
       name: "TypeError",
@@ -132,8 +148,18 @@ test("installAntigravityPlugin — happy path bundles sidecar runtime and failur
       name: "TypeError",
       message: /Unknown option 'bogusFlag'/,
     });
+    assert.throws(() => removeLegacyPluginDir(""), {
+      name: "TypeError",
+      message: /removeLegacyPluginDir requires a non-empty legacyDir string/,
+    });
+    assert.throws(() => removeLegacyPluginDir(os.homedir()), {
+      message: /Unsafe legacy plugin directory/,
+    });
+    assert.throws(() => removeLegacyPluginDir(path.resolve("plugin")), {
+      message: /Unsafe legacy plugin directory/,
+    });
 
-    // Failure path 2: empty targetDir or unsafe home/source targets
+    // Failure path 2: empty targetDir, unsafe home/source targets, or invalid legacyPluginDir
     assert.throws(() => installAntigravityPlugin(""), {
       name: "TypeError",
       message: /targetDir must be a non-empty string/,
@@ -144,13 +170,20 @@ test("installAntigravityPlugin — happy path bundles sidecar runtime and failur
     assert.throws(() => installAntigravityPlugin({ targetDir: path.resolve("plugin") }), {
       message: /Unsafe plugin target directory/,
     });
+    assert.throws(() => installAntigravityPlugin({ targetDir, legacyPluginDir: "   " }), {
+      name: "TypeError",
+      message: /options\.legacyPluginDir must be a non-empty string or null/,
+    });
+    assert.throws(() => installAntigravityPlugin({ targetDir, legacyPluginDir: targetDir }), {
+      message: /legacyPluginDir cannot equal targetDir/,
+    });
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
 
 test("sidecar main.mjs helpers — happy path discovers/reads/saves .mdo & .opt.md and failure paths reject invalid inputs", async () => {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "xspec-sidecar-isolated-"));
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "mdo-sidecar-isolated-"));
   const installedPlugin = installAntigravityPlugin({ targetDir: path.join(tmpDir, "plugin") });
   const sidecarMainUrl = pathToFileURL(path.join(installedPlugin, "sidecars", "panel", "main.mjs")).href;
   const sidecarMod = await import(sidecarMainUrl);
@@ -169,16 +202,16 @@ test("sidecar main.mjs helpers — happy path discovers/reads/saves .mdo & .opt.
     // Happy path: workspace URI resolution, listing, reading, and validated save
     const wsUri = pathToFileURL(tmpWs).href;
     assert.equal(sidecarMod.resolveSidecarWorkspace({ workspaceUri: wsUri }), path.resolve(tmpWs));
-    const listed = sidecarMod.listWorkspaceSpecs(tmpWs);
+    const listed = sidecarMod.listWorkspaceDocuments(tmpWs);
     assert.equal(listed.files.length, 2);
 
-    const payload = sidecarMod.readWorkspaceSpecPayload(tmpWs, "examples/telemetry-engine.mdo");
+    const payload = sidecarMod.readWorkspaceDocumentPayload(tmpWs, "examples/telemetry-engine.mdo");
     assert.ok(payload);
     assert.equal(payload.file, "examples/telemetry-engine.mdo");
     assert.equal(payload.extension, ".mdo");
     assert.equal(payload.files.length, 2);
 
-    const parsedMdo = parseXspecAst(sampleMdo);
+    const parsedMdo = parseMdoAst(sampleMdo);
     const currentStore = parsedMdo.metadata.decisions.state_store.selected;
     const nextStore = currentStore === "rocksdb" ? "sqlite_wal" : "rocksdb";
     const updatedMdo = spliceDecisionSelection(
@@ -187,7 +220,7 @@ test("sidecar main.mjs helpers — happy path discovers/reads/saves .mdo & .opt.
       nextStore,
       parsedMdo
     ).output;
-    const saved = sidecarMod.saveWorkspaceSpecPayload(
+    const saved = sidecarMod.saveWorkspaceDocumentPayload(
       tmpWs,
       "examples/telemetry-engine.mdo",
       updatedMdo
@@ -201,29 +234,29 @@ test("sidecar main.mjs helpers — happy path discovers/reads/saves .mdo & .opt.
 
     // Failure path 1: path traversal, plain .md target, or missing file rejected
     assert.throws(
-      () => sidecarMod.saveWorkspaceSpecPayload(tmpWs, "../escape.mdo", updatedMdo),
-      { message: /Refusing to write specification outside workspace root/ }
+      () => sidecarMod.saveWorkspaceDocumentPayload(tmpWs, "../escape.mdo", updatedMdo),
+      { message: /Refusing to write document outside workspace root/ }
     );
     assert.throws(
-      () => sidecarMod.saveWorkspaceSpecPayload(tmpWs, "README.md", updatedMdo),
-      { message: /Unsupported specification file extension/ }
+      () => sidecarMod.saveWorkspaceDocumentPayload(tmpWs, "README.md", updatedMdo),
+      { message: /Unsupported document file extension/ }
     );
     assert.throws(
-      () => sidecarMod.saveWorkspaceSpecPayload(tmpWs, "examples/missing.mdo", updatedMdo),
-      { message: /Target specification file does not exist/ }
+      () => sidecarMod.saveWorkspaceDocumentPayload(tmpWs, "examples/missing.mdo", updatedMdo),
+      { message: /Target document file does not exist/ }
     );
 
-    // Failure path 2: malformed xspec AST content, empty args, or invalid fallback directory
+    // Failure path 2: malformed MDO AST content, empty args, or invalid fallback directory
     assert.throws(
       () =>
-        sidecarMod.saveWorkspaceSpecPayload(
+        sidecarMod.saveWorkspaceDocumentPayload(
           tmpWs,
           "examples/telemetry-engine.mdo",
           "not valid frontmatter"
         ),
       { message: /YAML frontmatter fence/ }
     );
-    assert.throws(() => sidecarMod.saveWorkspaceSpecPayload("", "examples/a.mdo", updatedMdo), {
+    assert.throws(() => sidecarMod.saveWorkspaceDocumentPayload("", "examples/a.mdo", updatedMdo), {
       name: "TypeError",
       message: /workspaceRoot must be a non-empty string/,
     });
@@ -237,12 +270,12 @@ test("sidecar main.mjs helpers — happy path discovers/reads/saves .mdo & .opt.
 });
 
 test("bundleSkillCliToDir & bundleSourcesToDir options — happy path and failure paths", () => {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "xspec-skill-cli-bundle-"));
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "mdo-skill-cli-bundle-"));
   try {
     const runtimeBundleCode = buildBrowserRuntimeBundleCode();
     const cliDir = path.join(tmpDir, "cli-bundle");
     const outCliPath = bundleSkillCliToDir(cliDir, { runtimeBundleCode });
-    assert.equal(outCliPath, path.join(path.resolve(cliDir), "xspec-cli.mjs"));
+    assert.equal(outCliPath, path.join(path.resolve(cliDir), "mdo-cli.mjs"));
     assert.equal(fs.existsSync(outCliPath), true);
     assert.equal(fs.existsSync(path.join(cliDir, "browser-runtime.bundle.js")), true);
     const bundledCode = fs.readFileSync(outCliPath, "utf8");
@@ -299,7 +332,7 @@ test("bundleSkillCliToDir & bundleSourcesToDir options — happy path and failur
 });
 
 test("SKILL.md self-containment, embedded .mdo example, and standalone installed CLI in an arbitrary workspace", () => {
-  const skillText = fs.readFileSync(path.resolve("plugin/skills/xspec/SKILL.md"), "utf8");
+  const skillText = fs.readFileSync(path.resolve("plugin/skills/mdo/SKILL.md"), "utf8");
   assert.match(skillText, /\^\[a-z\]\[a-z0-9_\]\*\$/)
   assert.match(skillText, /at least 2 options/i);
   assert.match(skillText, /status: "locked"` with `selected: null`.*fails validation/i);
@@ -307,14 +340,14 @@ test("SKILL.md self-containment, embedded .mdo example, and standalone installed
   assert.match(skillText, /<Choice\b/);
   assert.match(skillText, /<Constraint\b/);
   assert.match(skillText, /<When\b/);
-  assert.match(skillText, /\.\/scripts\/xspec-cli\.mjs/);
-  assert.doesNotMatch(skillText, /(?:^|[^/])node\s+scripts\/xspec-cli\.mjs/);
+  assert.match(skillText, /\.\/scripts\/mdo-cli\.mjs/);
+  assert.doesNotMatch(skillText, /(?:^|[^/])node\s+scripts\/mdo-cli\.mjs/);
 
   const mdoExampleMatch = /```mdo\r?\n([\s\S]*?)\r?\n```/.exec(skillText);
   assert.ok(mdoExampleMatch, "SKILL.md must embed a fenced ```mdo copy-pasteable example");
   const embeddedExample = `${mdoExampleMatch[1]}\n`;
 
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "xspec-arbitrary-ws-"));
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "mdo-arbitrary-ws-"));
   try {
     const pluginTarget = path.join(tmpDir, "installed-plugin");
     installAntigravityPlugin({ targetDir: pluginTarget });
@@ -322,11 +355,11 @@ test("SKILL.md self-containment, embedded .mdo example, and standalone installed
     installAntigravityPlugin({ targetDir: pluginTarget });
     validatePluginBundle(pluginTarget);
 
-    const installedCli = path.join(pluginTarget, "skills", "xspec", "scripts", "xspec-cli.mjs");
+    const installedCli = path.join(pluginTarget, "skills", "mdo", "scripts", "mdo-cli.mjs");
     const installedBrowserRuntime = path.join(
       pluginTarget,
       "skills",
-      "xspec",
+      "mdo",
       "scripts",
       "browser-runtime.bundle.js"
     );
@@ -335,28 +368,28 @@ test("SKILL.md self-containment, embedded .mdo example, and standalone installed
 
     const arbitraryWs = path.join(tmpDir, "arbitrary-workspace");
     fs.mkdirSync(arbitraryWs, { recursive: true });
-    const specPath = path.join(arbitraryWs, "service-spec.mdo");
-    fs.writeFileSync(specPath, embeddedExample, "utf8");
+    const docPath = path.join(arbitraryWs, "service-auth.mdo");
+    fs.writeFileSync(docPath, embeddedExample, "utf8");
 
     // Happy path 1: validate single file & directory inside an empty workspace with zero node_modules
     const validateSingleOut = execFileSync(
       process.execPath,
-      [installedCli, "validate", "service-spec.mdo"],
+      [installedCli, "validate", "service-auth.mdo"],
       { cwd: arbitraryWs, encoding: "utf8" }
     );
     assert.match(
       validateSingleOut,
-      /VALID: 'Service Cache & Auth Spec' \(2 decisions, 1 locked, 0 conflicts\)/
+      /VALID: 'Service Cache & Auth Decisions' \(2 decisions, 1 locked, 0 conflicts\)/
     );
 
     const validateDirOut = execFileSync(process.execPath, [installedCli, "validate", "."], {
       cwd: arbitraryWs,
       encoding: "utf8",
     });
-    assert.match(validateDirOut, /VALID: 'Service Cache & Auth Spec' \[service-spec\.mdo\]/);
+    assert.match(validateDirOut, /VALID: 'Service Cache & Auth Decisions' \[service-auth\.mdo\]/);
 
     // Happy path 2: materialize, compile, and render-html work standalone without node_modules
-    execFileSync(process.execPath, [installedCli, "materialize", "service-spec.mdo", "partial.mdo"], {
+    execFileSync(process.execPath, [installedCli, "materialize", "service-auth.mdo", "partial.mdo"], {
       cwd: arbitraryWs,
       encoding: "utf8",
     });
@@ -367,35 +400,35 @@ test("SKILL.md self-containment, embedded .mdo example, and standalone installed
 
     execFileSync(
       process.execPath,
-      [installedCli, "compile", "service-spec.mdo", "compiled.md", "--allow-open"],
+      [installedCli, "compile", "service-auth.mdo", "compiled.md", "--allow-open"],
       { cwd: arbitraryWs, encoding: "utf8" }
     );
     assert.equal(fs.existsSync(path.join(arbitraryWs, "compiled.md")), true);
 
     execFileSync(
       process.execPath,
-      [installedCli, "render-html", "service-spec.mdo", "preview.html"],
+      [installedCli, "render-html", "service-auth.mdo", "preview.html"],
       { cwd: arbitraryWs, encoding: "utf8" }
     );
     const previewHtml = fs.readFileSync(path.join(arbitraryWs, "preview.html"), "utf8");
     assert.match(previewHtml, /<!DOCTYPE html>/);
-    assert.match(previewHtml, /Service Cache &amp; Auth Spec|Service Cache & Auth Spec/);
+    assert.match(previewHtml, /Service Cache &amp; Auth Decisions|Service Cache & Auth Decisions/);
 
     // Happy path 3: validate counts conflicts from inline <Constraint /> tags via unified AST
-    const conflictSpec = embeddedExample
+    const conflictDoc = embeddedExample
       .replace("selected: jwt_oidc", "selected: mtls_spiffe")
       .replace("selected: null", "selected: redis_cluster");
-    fs.writeFileSync(path.join(arbitraryWs, "inline-conflict.mdo"), conflictSpec, "utf8");
+    fs.writeFileSync(path.join(arbitraryWs, "inline-conflict.mdo"), conflictDoc, "utf8");
     const conflictOut = execFileSync(
       process.execPath,
       [installedCli, "validate", "inline-conflict.mdo"],
       { cwd: arbitraryWs, encoding: "utf8" }
     );
-    assert.match(conflictOut, /VALID: 'Service Cache & Auth Spec' \(2 decisions, 1 locked, 1 conflicts\)/);
+    assert.match(conflictOut, /VALID: 'Service Cache & Auth Decisions' \(2 decisions, 1 locked, 1 conflicts\)/);
 
     // Failure path 1: hyphenated decision ID and < 2 options fail fast via standalone CLI
-    const badIdSpec = embeddedExample.replace("auth_mode:", "bad-id:");
-    fs.writeFileSync(path.join(arbitraryWs, "bad-id.mdo"), badIdSpec, "utf8");
+    const badIdDoc = embeddedExample.replace("auth_mode:", "bad-id:");
+    fs.writeFileSync(path.join(arbitraryWs, "bad-id.mdo"), badIdDoc, "utf8");
     assert.throws(
       () =>
         execFileSync(process.execPath, [installedCli, "validate", "bad-id.mdo"], {
@@ -412,7 +445,7 @@ test("SKILL.md self-containment, embedded .mdo example, and standalone installed
         )
     );
 
-    const singleOptionSpec = `---
+    const singleOptionDoc = `---
 title: "Single Option Invalid"
 decisions:
   mode:
@@ -426,7 +459,7 @@ decisions:
 
 Choose <Decision id="mode" />.
 `;
-    fs.writeFileSync(path.join(arbitraryWs, "single-option.mdo"), singleOptionSpec, "utf8");
+    fs.writeFileSync(path.join(arbitraryWs, "single-option.mdo"), singleOptionDoc, "utf8");
     assert.throws(
       () =>
         execFileSync(process.execPath, [installedCli, "validate", "single-option.mdo"], {
@@ -457,7 +490,7 @@ Choose <Decision id="mode" />.
           err &&
             typeof err === "object" &&
             "stderr" in err &&
-            /CRITICAL: Unsupported specification file extension/.test(String(err.stderr))
+            /CRITICAL: Unsupported document file extension/.test(String(err.stderr))
         )
     );
     assert.throws(
@@ -472,7 +505,7 @@ Choose <Decision id="mode" />.
           err &&
             typeof err === "object" &&
             "stderr" in err &&
-            /CRITICAL: Usage: xspec-cli/.test(String(err.stderr))
+            /CRITICAL: Usage: mdo-cli/.test(String(err.stderr))
         )
     );
   } finally {
@@ -480,8 +513,8 @@ Choose <Decision id="mode" />.
   }
 });
 
-test("source plugin/skills/xspec/scripts/xspec-cli.mjs wrapper — happy path and failure paths", async () => {
-  const wrapperPath = path.resolve("plugin/skills/xspec/scripts/xspec-cli.mjs");
+test("source plugin/skills/mdo/scripts/mdo-cli.mjs wrapper — happy path and failure paths", async () => {
+  const wrapperPath = path.resolve("plugin/skills/mdo/scripts/mdo-cli.mjs");
   const wrapperUrl = pathToFileURL(wrapperPath).href;
   const wrapperMod = await import(wrapperUrl);
 
@@ -503,9 +536,9 @@ test("source plugin/skills/xspec/scripts/xspec-cli.mjs wrapper — happy path an
   assert.equal(wrapperMod.isDirectExecution(wrapperPath), false);
 
   // Failure path 1 & 2: missing args, unsupported extension, and invalid isDirectExecution inputs
-  assert.throws(() => wrapperMod.runCli([]), { message: /Usage: xspec-cli/ });
+  assert.throws(() => wrapperMod.runCli([]), { message: /Usage: mdo-cli/ });
   assert.throws(() => wrapperMod.runCli(["validate", "README.md"]), {
-    message: /Unsupported specification file extension/,
+    message: /Unsupported document file extension/,
   });
   assert.throws(() => wrapperMod.isDirectExecution(""), {
     name: "TypeError",
@@ -516,4 +549,78 @@ test("source plugin/skills/xspec/scripts/xspec-cli.mjs wrapper — happy path an
     name: "TypeError",
     message: /currentFilePath must be a non-empty string/,
   });
+});
+
+test("repository identifier hygiene — zero legacy product or outdated terminology remains", () => {
+  const LEGACY_TERM_RE = new RegExp("x" + "spec", "i");
+  const SPEC_TERM_RE = new RegExp("spec" + "ification", "i");
+  const EXCLUDED_NAMES = new Set([
+    ".git",
+    ".solony",
+    "node_modules",
+    "dist",
+    "tmp",
+    "logs",
+  ]);
+  const LEGACY_ALLOWED_TESTS = new Set([
+    "tests/plugin.test.mjs",
+    "tests/extension.test.mjs",
+    "tests/install-all.test.mjs",
+  ]);
+  const LEGACY_ALLOWED_SCRIPTS = new Set([
+    "scripts/install-plugin.mjs",
+    "scripts/build-extension.mjs",
+  ]);
+
+  /** @type {string[]} */
+  const filesToCheck = [];
+  /**
+   * @param {string} relDir
+   */
+  function collectFiles(relDir) {
+    const absDir = relDir ? path.resolve(relDir) : path.resolve(".");
+    for (const entry of fs.readdirSync(absDir, { withFileTypes: true })) {
+      if (EXCLUDED_NAMES.has(entry.name)) {
+        continue;
+      }
+      const rel = relDir ? `${relDir}/${entry.name}` : entry.name;
+      if (entry.isDirectory()) {
+        if (rel === "extension/src" || rel === "plugin/sidecars/panel/src") {
+          continue;
+        }
+        collectFiles(rel);
+      } else if (entry.isFile()) {
+        filesToCheck.push(rel);
+      }
+    }
+  }
+  collectFiles("");
+
+  /** @type {string[]} */
+  const violations = [];
+  for (const relPath of filesToCheck) {
+    const content = fs.readFileSync(path.resolve(relPath), "utf8");
+    const lines = content.split(/\r?\n/);
+
+    for (let i = 0; i < lines.length; i += 1) {
+      const line = lines[i];
+      if (SPEC_TERM_RE.test(line)) {
+        violations.push(`${relPath}:${i + 1} contains outdated terminology`);
+      }
+      if (LEGACY_TERM_RE.test(line)) {
+        if (LEGACY_ALLOWED_TESTS.has(relPath)) {
+          continue;
+        }
+        if (LEGACY_ALLOWED_SCRIPTS.has(relPath)) {
+          const trimmed = line.trim();
+          if (trimmed.startsWith("const LEGACY_") || trimmed.startsWith("export const LEGACY_")) {
+            continue;
+          }
+        }
+        violations.push(`${relPath}:${i + 1} contains legacy identifier`);
+      }
+    }
+  }
+
+  assert.deepEqual(violations, []);
 });
