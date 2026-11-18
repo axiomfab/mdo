@@ -1245,6 +1245,8 @@ Use <Decision id="auth" /> and <Decision id="limiter" />.
   ctx.showOptionHoverCard("auth", "mtls", fakeTrigger);
   const hoverHtml = getEl("option-hover-card").innerHTML;
   assert.match(hoverHtml, /class="font-medium">Constraints<\/div>/);
+  assert.match(hoverHtml, /class="mdo-constraint-conflict-row rounded px-2 py-1\.5"/);
+  assert.equal((hoverHtml.match(/title="Rate Limiting Strategy = Token Bucket"/g) || []).length, 1);
   assert.match(hoverHtml, /title="Authentication Mode = Mutual TLS \(SPIFFE\)"/);
   assert.match(hoverHtml, /title="Rate Limiting Strategy = Token Bucket"/);
 });

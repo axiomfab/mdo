@@ -471,11 +471,26 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
         return;
       }
       state.hoveredOptionId = optId;
-      const bannerHtml = conflictReasons.length > 0
-        ? '<div class="rounded border border-[var(--error)] bg-[var(--background)] px-2.5 py-2 space-y-1.5">' +
+      const conflictingExprSet = new Set();
+      const nonExprConflicts = [];
+      for (const reason of conflictReasons) {
+        const matchedExpr = allExprs.find(
+          (expr) => formatConstraintExpr(expr, parsedAst.metadata.decisions) === reason
+        );
+        if (matchedExpr) {
+          conflictingExprSet.add(matchedExpr);
+          if (!effectExprs.includes(matchedExpr)) {
+            effectExprs.push(matchedExpr);
+          }
+        } else {
+          nonExprConflicts.push(reason);
+        }
+      }
+      const bannerHtml = nonExprConflicts.length > 0
+        ? '<div class="mdo-constraint-conflict-row rounded px-2.5 py-2 space-y-1">' +
             '<div class="font-semibold text-[var(--error)]">Conflict</div>' +
             '<div class="space-y-1 text-[var(--error)]">' +
-            conflictReasons.map((r) => "<div>" + renderConstraintMessageHtml(r) + "</div>").join("") +
+            nonExprConflicts.map((r) => "<div>" + escapeHtml(r) + "</div>").join("") +
             "</div></div>"
         : "";
       const headerDividerClass = hasBodySections ? " pb-2 border-b border-[var(--card-border)]" : "";
@@ -501,7 +516,11 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
       const constraintsHtml = effectExprs.length > 0
         ? '<div class="pt-1.5 border-t border-[var(--card-border)] text-[var(--muted-foreground)] space-y-1">' +
           '<div class="font-medium">Constraints</div><div class="space-y-1">' +
-          effectExprs.map((expr) => "<div>" + renderFormulaHtml(expr, parsedAst.metadata.decisions) + "</div>").join("") +
+          effectExprs.map((expr) => {
+            const isConflicting = conflictingExprSet.has(expr);
+            return '<div class="' + (isConflicting ? "mdo-constraint-conflict-row rounded px-2 py-1.5" : "py-0.5") + '">' +
+              renderFormulaHtml(expr, parsedAst.metadata.decisions) + "</div>";
+          }).join("") +
           "</div></div>"
         : "";
       const hoverCard = document.getElementById("option-hover-card");

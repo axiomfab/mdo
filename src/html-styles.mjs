@@ -781,6 +781,11 @@ export function renderViewerStylesheet(options) {
     .mdo-option-row:hover { background: color-mix(in srgb, var(--foreground) 15%, var(--card)); }
     .mdo-option-selected { background: color-mix(in srgb, var(--success) 16%, var(--card)); }
     .mdo-option-conflict { background: color-mix(in srgb, var(--error) 18%, var(--card)); }
+    .mdo-constraint-conflict-row {
+      background: color-mix(in srgb, var(--error) 14%, var(--background));
+      border: 1px solid color-mix(in srgb, var(--error) 55%, var(--border));
+      color: color-mix(in srgb, var(--error) 55%, var(--foreground));
+    }
     .mdo-opt-sym-hover { display: none; }
     .mdo-option-toggleable:hover .mdo-opt-sym-default { display: none; }
     .mdo-option-toggleable:hover .mdo-opt-sym-hover { display: inline; }
