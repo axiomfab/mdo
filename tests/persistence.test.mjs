@@ -517,4 +517,18 @@ Total BOM cost: $<Value>sum(cost_usd)</Value>
       }),
     { message: /Cannot materialize decision 'storage' because no option is selected or implied/ }
   );
+
+  // Formatted <Value format="..."> materializes with exact formatted decimal output
+  const formattedDoc = valueDoc
+    .replace("$<Value>mcu.cost_usd</Value>", "<Value expr=\"mcu.cost_usd\" format=\"$0.00\" />")
+    .replace("$<Value>sum(cost_usd)</Value>", "$<Value format=\"0.00\">sum(cost_usd)</Value>");
+  const formattedAst = parseMdoAst(formattedDoc, { overrides: { storage: "flash" } });
+  const formattedMat = spliceMaterializeDecisions(formattedDoc, {
+    parsedAst: formattedAst,
+    onlyLocked: false,
+  });
+  assert.equal(formattedMat.isFullyMaterialized, true);
+  assert.match(formattedMat.output, /MCU: \*\*STM32\*\* \(Cost: \$4\.50\)/);
+  assert.match(formattedMat.output, /Total BOM cost: \$6\.00/);
+  assert.doesNotMatch(formattedMat.output, /<Value/);
 });

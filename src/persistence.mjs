@@ -591,7 +591,12 @@ function collectBodyMaterializationEdits(
     }
 
     if (child.type === "value") {
-      const ev = evaluateValueExpression(child.expression, metadata, resolved.effectiveSelections);
+      const ev = evaluateValueExpression(
+        child.expression,
+        metadata,
+        resolved.effectiveSelections,
+        child.format !== undefined ? { format: child.format } : undefined
+      );
       const allRefsMaterialized =
         isFullyMaterialized ||
         (ev.referencedDecisions.length > 0 &&

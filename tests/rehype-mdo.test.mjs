@@ -298,6 +298,27 @@ Total BOM cost: $<Value>sum(cost_usd)</Value>
   });
   assert.match(selectedHtml, /<mdo-value[^>]*data-status="resolved"[^>]*data-value="6"/);
   assert.match(selectedHtml, /mdo-value-chip mdo-value-resolved[^>]*>6<\/span>/);
+
+  const formattedDoc = valueDoc.replace(
+    "Total BOM cost: $<Value>sum(cost_usd)</Value>",
+    "Total BOM cost: $<Value format=\"0.00\">sum(cost_usd)</Value> (MCU: <Value expr=\"mcu.cost_usd\" format=\"$0.00\" />)"
+  );
+  const formattedOpenParsed = parseMdoAst(formattedDoc);
+  const formattedOpenHtml = renderMdastToHtml(formattedOpenParsed.tree, {
+    metadata: formattedOpenParsed.metadata,
+    resolved: formattedOpenParsed.constraintGraph.resolved,
+  });
+  assert.match(formattedOpenHtml, /<mdo-value[^>]*data-format="0\.00"[^>]*>.*>3\.50 – 6\.00<\/span>/);
+  assert.match(formattedOpenHtml, /<mdo-value[^>]*data-format="\$0\.00"[^>]*>.*>\$2\.00 – \$4\.50<\/span>/);
+
+  const formattedResolvedParsed = parseMdoAst(formattedDoc, { overrides: { mcu: "stm32" } });
+  const formattedResolvedHtml = renderMdastToHtml(formattedResolvedParsed.tree, {
+    metadata: formattedResolvedParsed.metadata,
+    resolved: formattedResolvedParsed.constraintGraph.resolved,
+    materializedSet: new Set(["mcu", "storage"]),
+  });
+  assert.match(formattedResolvedHtml, /<mdo-value[^>]*data-format="0\.00"[^>]*data-materialized="true"[^>]*>6\.00<\/mdo-value>/);
+  assert.match(formattedResolvedHtml, /<mdo-value[^>]*data-format="\$0\.00"[^>]*data-materialized="true"[^>]*>\$4\.50<\/mdo-value>/);
 });
 
 test("rehype-mdo exports — failure paths reject invalid trees, handlers contexts, and options", () => {

@@ -940,7 +940,12 @@ export function createMdoToHastHandlers(context) {
    */
   function handleValue(state, rawNode) {
     const node = /** @type {ValueNode} */ (rawNode);
-    const ev = evaluateValueExpression(node.expression, metadata, effectiveSelections);
+    const ev = evaluateValueExpression(
+      node.expression,
+      metadata,
+      effectiveSelections,
+      node.format !== undefined ? { format: node.format } : undefined
+    );
     const isResolved = ev.status === "resolved";
     const isMaterialized =
       isResolved &&
@@ -955,6 +960,7 @@ export function createMdoToHastHandlers(context) {
         properties: {
           className: ["mdo-value", "mdo-value-materialized"],
           dataExpression: node.expression,
+          ...(node.format !== undefined ? { dataFormat: node.format } : {}),
           dataMaterialized: "true",
           dataValue: String(ev.value),
         },
@@ -980,6 +986,7 @@ export function createMdoToHastHandlers(context) {
       properties: {
         className: ["mdo-value"],
         dataExpression: node.expression,
+        ...(node.format !== undefined ? { dataFormat: node.format } : {}),
         dataStatus: ev.status,
         dataValue: isResolved ? String(ev.value) : "",
         dataMin: String(ev.min),

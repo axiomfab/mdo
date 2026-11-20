@@ -9,6 +9,8 @@ import {
   analyzeWhenBranchGroup,
   simplifyWhenExpression,
   evaluateValueExpression,
+  parseValueFormat,
+  formatValueNumber,
 } from "../src/when-evaluator.mjs";
 
 const BASE_META = validateMdoMetadata({
@@ -503,5 +505,53 @@ test("evaluateValueExpression — computes exact ranges for open decisions, reso
   });
   assert.throws(() => evaluateValueExpression("sum(missing_attr)", bomMeta), {
     message: /no decision defines attribute 'missing_attr'/,
+  });
+});
+
+test("parseValueFormat, formatValueNumber, and evaluateValueExpression({ format }) — formats scalars and ranges and rejects invalid specifiers", () => {
+  assert.deepEqual(parseValueFormat("0.00"), { prefix: "", decimals: 2 });
+  assert.deepEqual(parseValueFormat("$0.00"), { prefix: "$", decimals: 2 });
+  assert.deepEqual(parseValueFormat(".2f"), { prefix: "", decimals: 2 });
+  assert.deepEqual(parseValueFormat("$.1f"), { prefix: "$", decimals: 1 });
+  assert.deepEqual(parseValueFormat("fixed:3"), { prefix: "", decimals: 3 });
+  assert.deepEqual(parseValueFormat("0"), { prefix: "", decimals: 0 });
+
+  assert.equal(formatValueNumber(4.8, "0.00"), "4.80");
+  assert.equal(formatValueNumber(4.8, "$0.00"), "$4.80");
+  assert.equal(formatValueNumber(4.8, ".2f"), "4.80");
+  assert.equal(formatValueNumber(4.8, "fixed:3"), "4.800");
+  assert.equal(formatValueNumber(-0.001, "0.00"), "0.00");
+
+  const meta = validateMdoMetadata({
+    title: "Format Value Test",
+    version: "1.0",
+    decisions: {
+      mcu: {
+        label: "MCU",
+        status: "open",
+        options: {
+          esp32: { label: "ESP32", summary: "Wi-Fi", attributes: { cost_usd: 2.3 } },
+          stm32: { label: "STM32", summary: "ARM", attributes: { cost_usd: 4.8 } },
+        },
+      },
+    },
+  });
+
+  const openRange = evaluateValueExpression("mcu.cost_usd", meta, { mcu: null }, { format: "0.00" });
+  assert.equal(openRange.status, "range");
+  assert.equal(openRange.formatted, "2.30 – 4.80");
+
+  const openCurrency = evaluateValueExpression("mcu.cost_usd", meta, { mcu: null }, { format: "$0.00" });
+  assert.equal(openCurrency.formatted, "$2.30 – $4.80");
+
+  const resolvedFixed = evaluateValueExpression("mcu.cost_usd", meta, { mcu: "stm32" }, { format: ".2f" });
+  assert.equal(resolvedFixed.status, "resolved");
+  assert.equal(resolvedFixed.formatted, "4.80");
+
+  assert.throws(() => parseValueFormat(""), { message: /non-empty string/ });
+  assert.throws(() => parseValueFormat("bogus"), { message: /Unsupported <Value> format/ });
+  assert.throws(() => parseValueFormat("fixed:25"), { message: /Unsupported <Value> format/ });
+  assert.throws(() => evaluateValueExpression("mcu.cost_usd", meta, { mcu: "stm32" }, { format: "invalid" }), {
+    message: /Unsupported <Value> format/,
   });
 });

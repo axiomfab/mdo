@@ -78,6 +78,7 @@ export interface ConstraintNode extends UnistNode {
 export interface ValueNode extends UnistNode {
   type: "value";
   expression: string;
+  format?: string;
   raw: string;
   position?: Position;
   data?: MdoHastData;
