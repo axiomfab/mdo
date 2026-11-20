@@ -85,29 +85,89 @@ export function resolveGitHooksDir(repoDir, options = {}) {
 }
 
 /**
- * Generates the POSIX `post-commit` hook script that updates both the Antigravity plugin
- * and the VS Code / Antigravity IDE Custom Editor on commits/merges to `main`.
- * @returns {string}
+ * Builds the shared shell snippet that ensures `node_modules` exists and runs
+ * `scripts/install-all.mjs --from-hook`.
+ * @param {string} reasonMessage
+ * @returns {string[]}
  */
-export function buildPostCommitHookScript() {
+function buildHookInstallBody(reasonMessage) {
   return [
-    "#!/bin/sh",
-    "BRANCH=$(git rev-parse --abbrev-ref HEAD)",
-    'if [ "$BRANCH" = "main" ]; then',
-    '  echo "[mdo] Updating Antigravity plugin and VS Code Custom Editor after commit to main..."',
+    `  echo "${reasonMessage}"`,
     '  if [ ! -d "node_modules" ]; then',
     "    npm ci --no-audit --no-fund",
     "  fi",
     "  node scripts/install-all.mjs --from-hook",
+  ];
+}
+
+/**
+ * Generates a POSIX branch-guarded hook script (`post-commit` or `post-merge`)
+ * that updates the Antigravity plugin and IDE Custom Editor when `HEAD` is `main`.
+ * @param {string} reasonMessage
+ * @returns {string}
+ */
+function buildMainBranchHookScript(reasonMessage) {
+  return [
+    "#!/bin/sh",
+    "BRANCH=$(git rev-parse --abbrev-ref HEAD)",
+    'if [ "$BRANCH" = "main" ]; then',
+    ...buildHookInstallBody(reasonMessage),
     "fi",
     "",
   ].join("\n");
 }
 
 /**
- * Writes the executable `post-commit` hook into the resolved Git hooks directory.
+ * Generates the POSIX `post-commit` hook script that updates both the Antigravity plugin
+ * and the VS Code / Antigravity IDE Custom Editor on commits to `main`.
+ * @returns {string}
+ */
+export function buildPostCommitHookScript() {
+  return buildMainBranchHookScript(
+    "[mdo] Updating Antigravity plugin and VS Code Custom Editor after commit to main..."
+  );
+}
+
+/**
+ * Generates the POSIX `post-merge` hook script that updates both the Antigravity plugin
+ * and the VS Code / Antigravity IDE Custom Editor after merges/pulls onto `main`.
+ * @returns {string}
+ */
+export function buildPostMergeHookScript() {
+  return buildMainBranchHookScript(
+    "[mdo] Updating Antigravity plugin and VS Code Custom Editor after merge to main..."
+  );
+}
+
+/**
+ * Generates the POSIX `pre-push` hook script that updates both the Antigravity plugin
+ * and the VS Code / Antigravity IDE Custom Editor when pushing `refs/heads/main`.
+ * @returns {string}
+ */
+export function buildPrePushHookScript() {
+  return [
+    "#!/bin/sh",
+    'ZERO_SHA="0000000000000000000000000000000000000000"',
+    "PUSHING_MAIN=0",
+    "while read -r local_ref local_sha remote_ref remote_sha; do",
+    '  if [ "$remote_ref" = "refs/heads/main" ] && [ "$local_sha" != "$ZERO_SHA" ]; then',
+    "    PUSHING_MAIN=1",
+    "  fi",
+    "done",
+    'if [ "$PUSHING_MAIN" -eq 1 ]; then',
+    ...buildHookInstallBody(
+      "[mdo] Updating Antigravity plugin and VS Code Custom Editor before pushing to main..."
+    ),
+    "fi",
+    "",
+  ].join("\n");
+}
+
+/**
+ * Writes the executable `post-commit`, `post-merge`, and `pre-push` hooks into the
+ * resolved Git hooks directory.
  * @param {{ repoDir?: string, hooksDir?: string }} [options={}]
- * @returns {{ hookPath: string, hooksDir: string }}
+ * @returns {{ hookPath: string, hookPaths: string[], hooksDir: string }}
  */
 export function installGitHooks(options = {}) {
   if (!isPlainObject(options)) {
@@ -124,14 +184,24 @@ export function installGitHooks(options = {}) {
     repoDir,
     options.hooksDir !== undefined ? { hooksDir: options.hooksDir } : {}
   );
-  const hookPath = path.join(hooksDir, "post-commit");
+
+  const hooks = [
+    ["post-commit", buildPostCommitHookScript()],
+    ["post-merge", buildPostMergeHookScript()],
+    ["pre-push", buildPrePushHookScript()],
+  ];
 
   fs.mkdirSync(hooksDir, { recursive: true });
-  fs.writeFileSync(hookPath, buildPostCommitHookScript(), { encoding: "utf8", mode: 0o755 });
-  return { hookPath, hooksDir };
+  const hookPaths = hooks.map(([name, script]) => {
+    const targetPath = path.join(hooksDir, name);
+    fs.writeFileSync(targetPath, script, { encoding: "utf8", mode: 0o755 });
+    return targetPath;
+  });
+
+  return { hookPath: hookPaths[0], hookPaths, hooksDir };
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const { hookPath } = installGitHooks();
-  console.log(`Installed post-commit hook at ${hookPath}`);
+  const { hookPaths } = installGitHooks();
+  console.log(`Installed git hooks:\n${hookPaths.map((p) => `- ${p}`).join("\n")}`);
 }

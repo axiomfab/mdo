@@ -1,0 +1,170 @@
+---
+title: "Customizable Omelette Recipe"
+version: "0.1.0"
+decisions:
+  style:
+    label: "Omelette Style"
+    category: "Technique"
+    status: open
+    selected: french_rolled
+    confidence:
+      french_rolled: 55
+      country_folded: 45
+    rationale: "French rolled gives a custardy, pale exterior; country folded gives a heartier, lightly browned finish."
+    options:
+      french_rolled:
+        label: "Classic French Rolled"
+        summary: "Continuously agitated over medium-low heat and rolled into a smooth, custardy cylinder."
+        attributes:
+          calories: 0
+          prep_min: 5
+          cost_usd: 0
+        details:
+          - "Texture: silky, soft-curd interior with zero browning"
+        pros:
+          - "Refined, creamy mouthfeel"
+        cons:
+          - "Requires constant pan movement and smooth fillings"
+      country_folded:
+        label: "Country Half-Folded"
+        summary: "Set undisturbed over medium heat with gently lifted edges and a golden half-moon fold."
+        attributes:
+          calories: 0
+          prep_min: 7
+          cost_usd: 0
+        details:
+          - "Texture: tender set curds with lightly crisp golden edges"
+        pros:
+          - "Forgiving technique that holds chunky sautéed fillings well"
+  eggs:
+    label: "Egg Count"
+    category: "Base"
+    status: open
+    selected: three_eggs
+    confidence:
+      three_eggs: 65
+      two_eggs: 35
+    rationale: "Three eggs give the ideal 8-inch skillet thickness for folding."
+    options:
+      two_eggs:
+        label: "2 Large Eggs"
+        summary: "Lighter single-serving portion suited to a 6–7 inch skillet."
+        attributes:
+          calories: 145
+          prep_min: 1
+          cost_usd: 0.7
+      three_eggs:
+        label: "3 Large Eggs"
+        summary: "Standard café portion with enough volume for a plush center in an 8-inch skillet."
+        attributes:
+          calories: 215
+          prep_min: 1
+          cost_usd: 1.05
+  fat:
+    label: "Cooking Fat"
+    category: "Base"
+    status: open
+    selected: butter
+    confidence:
+      butter: 75
+      olive_oil: 25
+    rationale: "Unsalted butter provides classic flavor and visual foam cues for pan temperature."
+    options:
+      butter:
+        label: "Unsalted Butter (1 tbsp)"
+        summary: "Rich dairy flavor with foaming cue when the pan reaches ideal egg temperature."
+        attributes:
+          calories: 100
+          prep_min: 0
+          cost_usd: 0.25
+        details:
+          - "Smoke point: ~175 °C (keep heat at medium-low)"
+      olive_oil:
+        label: "Extra-Virgin Olive Oil (1 tbsp)"
+        summary: "Dairy-free Mediterranean fat with higher thermal tolerance."
+        attributes:
+          calories: 120
+          prep_min: 0
+          cost_usd: 0.3
+        details:
+          - "Dairy-free and slightly higher smoke point (~190 °C)"
+  filling:
+    label: "Filling"
+    category: "Additions"
+    status: open
+    selected: mushroom_spinach
+    confidence:
+      gruyere_herbs: 50
+      mushroom_spinach: 30
+      plain: 20
+    rationale: "Fine herbs and grated Gruyère melt cleanly into either style."
+    options:
+      plain:
+        label: "Plain (Salt & White Pepper)"
+        summary: "Pure egg-forward omelette seasoned simply with kosher salt and white pepper."
+        attributes:
+          calories: 0
+          prep_min: 0
+          cost_usd: 0.05
+      gruyere_herbs:
+        label: "Gruyère & Fine Herbs (30 g)"
+        summary: "Finely grated aged Gruyère with chopped chives, tarragon, and parsley."
+        attributes:
+          calories: 125
+          prep_min: 2
+          cost_usd: 1.35
+      mushroom_spinach:
+        label: "Sautéed Mushroom & Spinach"
+        summary: "Pre-sautéed cremini mushrooms and wilted baby spinach."
+        attributes:
+          calories: 85
+          prep_min: 5
+          cost_usd: 1.6
+        details:
+          - "Pre-cook mushrooms to drive off excess moisture before adding eggs"
+constraints:
+  - "style == french_rolled => filling != mushroom_spinach"
+  - "sum(calories) <= 550"
+---
+
+# Customizable Omelette Recipe
+
+Configure technique, portion size, fat, and filling while keeping the dish under 550 kcal.
+
+## Nutrition, Cost & Timing
+
+- **Estimated Calories:** <Value>sum(calories)</Value> kcal *(cap: 550 kcal)*
+- **Ingredient Cost:** <Value format="$0.00">sum(cost_usd)</Value>
+- **Active Prep & Cook Time:** <Value>sum(prep_min)</Value> min
+
+## 1. Prep
+
+Crack <Decision id="eggs" /> (<Value>eggs.calories</Value> kcal, <Value format="$0.00">eggs.cost_usd</Value>) into a bowl with a pinch of kosher salt and beat with a fork until uniform with no trailing whites.
+
+<When expr="filling == gruyere_herbs">
+- **Herbs & Cheese:** Finely grate 30 g Gruyère and mince 1 tbsp chives/parsley (<Value format="$0.00">filling.cost_usd</Value>).
+</When>
+
+<When expr="filling == mushroom_spinach">
+- **Pre-Sauté:** Cook sliced cremini mushrooms until dry and browned, wilt a handful of spinach, and set aside warm (<Value>filling.prep_min</Value> min).
+</When>
+
+## 2. Pan & Cooking (<Decision id="style" />)
+
+Warm an 8-inch nonstick skillet over medium-low heat and add <Decision id="fat" /> (<Value>fat.calories</Value> kcal).
+
+<When expr="fat == butter">
+- **Butter Cue:** Pour in the eggs as soon as the butter finishes foaming, before it browns.
+</When>
+
+<When expr="fat == olive_oil">
+- **Oil Cue:** Swirl the olive oil until it shimmers lightly, then pour in the eggs.
+</When>
+
+<When expr="style == french_rolled">
+- **French Roll:** Stir briskly with a silicone spatula while shaking the pan until small, creamy curds form (~90 s). Smooth the surface, let set 15 seconds, add <Decision id="filling" />, and roll tightly onto a warm plate.
+</When>
+
+<When expr="style == country_folded">
+- **Country Fold:** Let the base set gently, lifting the edges with a spatula to let uncooked egg flow underneath. Scatter <Decision id="filling" /> across one half, fold into a half-moon, and slide onto a warm plate.
+</When>

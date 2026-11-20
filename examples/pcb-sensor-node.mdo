@@ -1,0 +1,284 @@
+---
+title: "Low-Power IoT Sensor Node PCB"
+version: "0.1.0"
+decisions:
+  mcu:
+    label: "Microcontroller (MCU)"
+    category: "Compute"
+    status: open
+    selected: stm32u5
+    confidence:
+      stm32u5: 45
+      nrf52840: 35
+      esp32s3: 20
+    rationale: "Balancing BOM cost against ultra-low sleep current and wireless connectivity requirements."
+    options:
+      stm32u5:
+        label: "STM32U585 (Cortex-M33)"
+        summary: "Ultra-low-power 160 MHz MCU with 2 MB internal flash and rich analog/SPI peripherals."
+        attributes:
+          cost_usd: 4.8
+          energy_ua: 2
+        details:
+          - "Unit BOM cost: ~$4.80 @ 1k qty"
+          - "Energy: 19 µA/MHz active, 1.7 µA Stop2 sleep"
+        pros:
+          - "Best-in-class active efficiency and Octal-SPI support for external PSRAM"
+          - "Hardware crypto + TrustZone isolation"
+        cons:
+          - "Highest unit cost and requires external radio if wireless is needed"
+      nrf52840:
+        label: "nRF52840 (Cortex-M4F + BLE 5.3)"
+        summary: "Integrated BLE/Thread SoC tuned for multi-year coin-cell or small-LiPo sensor nodes."
+        attributes:
+          cost_usd: 3.9
+          energy_ua: 1.5
+        details:
+          - "Unit BOM cost: ~$3.90 @ 1k qty"
+          - "Energy: 48 µA/MHz active, 4.8 mA BLE TX @ 0 dBm, 1.5 µA sleep"
+        pros:
+          - "Integrated BLE 5.3 / Zigbee / Thread radio reduces PCB area and BOM"
+          - "Ultra-low 1.5 µA System ON sleep current"
+        cons:
+          - "No native Octal-SPI PSRAM interface for large sensor ring buffers"
+      esp32s3:
+        label: "ESP32-S3 (Dual LX7 + Wi-Fi/BLE)"
+        summary: "Cost-effective dual-core Wi-Fi + BLE SoC with vector instructions for edge inference."
+        attributes:
+          cost_usd: 2.6
+          energy_ua: 240
+        details:
+          - "Unit BOM cost: ~$2.60 @ 1k qty"
+          - "Energy: ~95 mA Wi-Fi TX peak, 240 µA light sleep"
+        pros:
+          - "Lowest MCU BOM cost with built-in Wi-Fi + BLE"
+          - "Strong DMA and PSRAM support for high-rate sensor streaming"
+        cons:
+          - "High Wi-Fi TX current spikes rule out coin-cell batteries"
+  ram:
+    label: "External Memory / RAM"
+    category: "Memory"
+    status: open
+    selected: fram_2mb
+    confidence:
+      none_internal: 40
+      psram_8mb: 40
+      fram_2mb: 20
+    rationale: "Use internal SRAM unless continuous buffering or non-volatile logging demands external memory."
+    options:
+      none_internal:
+        label: "Internal SRAM Only"
+        summary: "Rely solely on MCU on-die SRAM with zero external memory components."
+        attributes:
+          cost_usd: 0
+          energy_ua: 0
+        details:
+          - "Unit BOM cost: $0.00"
+          - "Energy: 0 µA additional draw"
+        pros:
+          - "Zero extra BOM cost, zero standby leakage, and smaller PCB footprint"
+        cons:
+          - "Insufficient buffer capacity for high-rate ToF/IMU burst logging"
+      psram_8mb:
+        label: "8 MB QSPI/Octal PSRAM"
+        summary: "High-density volatile SRAM expansion for sensor ring buffers and ML feature windows."
+        attributes:
+          cost_usd: 1.45
+          energy_ua: 150
+        details:
+          - "Unit BOM cost: ~$1.45 @ 1k qty"
+          - "Energy: +2.5 mA active read/write, +150 µA standby"
+        pros:
+          - "Cheap megabyte-scale volatile buffer for bursty sensor workloads"
+        cons:
+          - "Standby refresh current measurably impacts multi-year battery life"
+      fram_2mb:
+        label: "2 Mbit SPI FRAM"
+        summary: "Non-volatile, byte-addressable memory with instant writes and near-zero standby draw."
+        attributes:
+          cost_usd: 4.2
+          energy_ua: 10
+        details:
+          - "Unit BOM cost: ~$4.20 @ 1k qty"
+          - "Energy: +1.8 mA write, <10 µA standby"
+        pros:
+          - "Survives brownouts/resets without flash wear-leveling overhead"
+          - "Very low standby current compared to PSRAM"
+        cons:
+          - "Highest cost per megabyte"
+  sensors:
+    label: "Sensor Suite"
+    category: "Sensing"
+    status: open
+    selected: env_basic
+    confidence:
+      env_basic: 45
+      env_imu: 35
+      env_imu_lidar: 20
+    rationale: "Match sensing fidelity to the power envelope and target unit BOM ceiling."
+    options:
+      env_basic:
+        label: "Environmental Only (BME280)"
+        summary: "Temperature, humidity, and barometric pressure sensing at ultra-low duty cycle."
+        attributes:
+          cost_usd: 2.4
+          energy_ua: 3.6
+        details:
+          - "Unit BOM cost: ~$2.40 @ 1k qty"
+          - "Energy: 3.6 µA @ 1 Hz forced mode"
+        pros:
+          - "Negligible energy draw; ideal for multi-year coin-cell deployments"
+        cons:
+          - "No motion, vibration, or proximity telemetry"
+      env_imu:
+        label: "Env + 6-Axis IMU (BME688 + BMI270)"
+        summary: "Adds VOC gas sensing and low-power accelerometer/gyroscope motion detection."
+        attributes:
+          cost_usd: 6.8
+          energy_ua: 45
+        details:
+          - "Unit BOM cost: ~$6.80 @ 1k qty"
+          - "Energy: ~950 µA active IMU + periodic gas heater pulses"
+        pros:
+          - "Supports wake-on-motion and air-quality anomaly detection"
+        cons:
+          - "Gas sensor heater pulses increase average current draw"
+      env_imu_lidar:
+        label: "Env + IMU + ToF Ranging (VL53L4CD)"
+        summary: "Full environmental, motion, and millimeter-accurate Time-of-Flight distance sensing."
+        attributes:
+          cost_usd: 11.5
+          energy_ua: 180
+        details:
+          - "Unit BOM cost: ~$11.50 @ 1k qty"
+          - "Energy: ~18 mA active ranging peaks"
+        pros:
+          - "Enables occupancy, fill-level, and gesture/proximity measurement"
+        cons:
+          - "High BOM cost and 18 mA ranging peaks require external RAM and rechargeable cells"
+  battery:
+    label: "Battery & Power Rail"
+    category: "Power"
+    status: open
+    selected: cr2032
+    confidence:
+      cr2032: 25
+      lipo_1000: 50
+      lifepo4_18650: 25
+    rationale: "Must sustain peak sensor/radio currents without brownout while meeting enclosure size and cost targets."
+    options:
+      cr2032:
+        label: "CR2032 Coin Cell (3V, 225 mAh)"
+        summary: "Ultra-compact primary cell for micro-amp average loads with low peak current."
+        attributes:
+          cost_usd: 0.85
+          capacity_mah: 225
+        details:
+          - "Unit BOM cost: ~$0.85 (cell + holder)"
+          - "Energy budget: 225 mAh, max continuous ~3 mA (peak <15 mA)"
+        pros:
+          - "Tiny PCB footprint and lowest power-subsystem BOM cost"
+        cons:
+          - "Cannot support Wi-Fi TX or ToF ranging current spikes"
+      lipo_1000:
+        label: "3.7V LiPo Pouch (1000 mAh) + Buck/Charger"
+        summary: "Rechargeable high-discharge pouch cell with USB-C LiPo charger and 3.3V buck."
+        attributes:
+          cost_usd: 5.6
+          capacity_mah: 1000
+        details:
+          - "Unit BOM cost: ~$5.60 (cell + PMIC/charger)"
+          - "Energy budget: 1000 mAh, >500 mA peak discharge"
+        pros:
+          - "Handles Wi-Fi TX and ToF ranging peaks effortlessly"
+          - "Rechargeable via USB-C or solar harvester"
+        cons:
+          - "Requires charger/protection IC and adds enclosure thickness"
+      lifepo4_18650:
+        label: "3.2V LiFePO4 18650 (1500 mAh)"
+        summary: "Long-cycle cylindrical cell with a flat 3.2V discharge curve compatible with direct 3.3V logic."
+        attributes:
+          cost_usd: 6.9
+          capacity_mah: 1500
+        details:
+          - "Unit BOM cost: ~$6.90 (cell + holder)"
+          - "Energy budget: 1500 mAh, high pulse current, wide thermal range"
+        pros:
+          - "Flat 3.2V rail eliminates buck/boost regulator quiescent losses"
+          - "Superior cycle life and thermal safety"
+        cons:
+          - "Bulky cylindrical form factor and highest power BOM cost"
+constraints:
+  - "mcu == esp32s3 => battery != cr2032"
+  - "sensors == env_imu_lidar => battery != cr2032"
+  - "ram == psram_8mb => mcu != nrf52840"
+  - "sensors == env_imu_lidar => ram != none_internal"
+  - "sum(cost_usd) <= 20"
+  - "sum(energy_ua) <= 450"
+---
+
+# Low-Power IoT Sensor Node PCB
+
+Interactive hardware architecture and BOM/power trade-off document for a battery-powered sensor node.
+
+## Live BOM & Energy Budget
+
+- **Total Core BOM Cost:** <Value format="$0.00">sum(cost_usd)</Value> *(budget cap: $20)*
+- **Total Standby / Quiescent Draw:** <Value>sum(energy_ua)</Value> µA *(budget cap: 450 µA)*
+- **Battery Capacity:** <Value>battery.capacity_mah</Value> mAh
+
+## 1. Compute & Memory Subsystem
+
+The board is centered around <Decision id="mcu" /> (<Value format="$0.00">mcu.cost_usd</Value>, <Value>mcu.energy_ua</Value> µA sleep) paired with <Decision id="ram" /> (<Value format="$0.00">ram.cost_usd</Value>, <Value>ram.energy_ua</Value> µA standby).
+
+<When expr="mcu == stm32u5">
+- **Compute Power Profile:** STM32U585 runs at 19 µA/MHz active and 1.7 µA in Stop2 sleep, optimizing battery life for periodic sensing.
+</When>
+
+<When expr="mcu == nrf52840">
+- **Wireless Compute Profile:** nRF52840 integrates BLE 5.3 on-die (4.8 mA TX @ 0 dBm, 1.5 µA sleep), minimizing RF BOM and board area.
+</When>
+
+<When expr="mcu == esp32s3">
+- **High-Throughput Wi-Fi Profile:** ESP32-S3 lowers MCU BOM to ~$2.60 and adds Wi-Fi, requiring bulk decoupling (220 µF) for ~95 mA TX bursts.
+</When>
+
+<When expr="ram == psram_8mb">
+- **Volatile Buffer:** 8 MB QSPI/Octal PSRAM adds ~$1.45 BOM and ~150 µA standby draw for large ring buffers.
+</When>
+
+<When expr="ram == fram_2mb">
+- **Non-Volatile Logging:** 2 Mbit SPI FRAM adds ~$4.20 BOM with <10 µA standby draw and instant brownout-safe writes.
+</When>
+
+## 2. Sensing Payload
+
+Telemetry is captured by <Decision id="sensors" /> (<Value format="$0.00">sensors.cost_usd</Value>, <Value>sensors.energy_ua</Value> µA average).
+
+<When expr="sensors == env_basic">
+- **Ultra-Low-Power Sensing:** BME280 draws 3.6 µA @ 1 Hz (~$2.40 BOM), compatible with coin-cell operation.
+</When>
+
+<When expr="sensors == env_imu">
+- **Motion + Air Quality:** BME688 + BMI270 (~$6.80 BOM) introduces ~950 µA active IMU draw and periodic gas-heater duty cycles.
+</When>
+
+<When expr="sensors == env_imu_lidar">
+- **Full Multimodal + ToF:** Adding VL53L4CD ToF ranging (~$11.50 total sensor BOM) creates ~18 mA active peaks and requires external RAM buffering.
+</When>
+
+## 3. Power Architecture & Battery Budget
+
+The PCB is powered by <Decision id="battery" /> (<Value format="$0.00">battery.cost_usd</Value>, <Value>battery.capacity_mah</Value> mAh).
+
+<When expr="battery == cr2032">
+- **Coin-Cell Envelope:** CR2032 (~$0.85 BOM, 225 mAh) restricts peak load to <15 mA; Wi-Fi MCUs and ToF ranging are automatically excluded.
+</When>
+
+<When expr="battery == lipo_1000">
+- **Rechargeable LiPo Envelope:** 1000 mAh LiPo + USB-C charger/buck (~$5.60 BOM) supports >500 mA peaks for Wi-Fi and ToF bursts.
+</When>
+
+<When expr="battery == lifepo4_18650">
+- **Direct 3.2V LiFePO4 Rail:** 1500 mAh 18650 (~$6.90 BOM) feeds the 3.3V logic rail directly with zero regulator quiescent loss.
+</When>
