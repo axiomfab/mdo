@@ -9,7 +9,11 @@ import { unified } from "unified";
 import remarkRehype from "remark-rehype";
 import rehypeStringify from "rehype-stringify";
 import { parseConstraintExpr } from "./sat-solver.mjs";
-import { evaluateWhenExpression, analyzeWhenBranchGroup } from "./when-evaluator.mjs";
+import {
+  evaluateWhenExpression,
+  analyzeWhenBranchGroup,
+  evaluateValueExpression,
+} from "./when-evaluator.mjs";
 
 /**
  * @typedef {import("mdast").Root} MdastRoot
@@ -25,6 +29,7 @@ import { evaluateWhenExpression, analyzeWhenBranchGroup } from "./when-evaluator
  * @typedef {import("./ast-types.d.ts").ChoiceNode} ChoiceNode
  * @typedef {import("./ast-types.d.ts").WhenNode} WhenNode
  * @typedef {import("./ast-types.d.ts").ConstraintNode} ConstraintNode
+ * @typedef {import("./ast-types.d.ts").ValueNode} ValueNode
  * @typedef {import("./ast-types.d.ts").ValidatedMdoMetadata} ValidatedMdoMetadata
  * @typedef {import("./ast-types.d.ts").ResolvedDecisionState} ResolvedDecisionState
  * @typedef {import("./ast-types.d.ts").HastRenderOptions} HastRenderOptions
@@ -927,11 +932,82 @@ export function createMdoToHastHandlers(context) {
     return el;
   }
 
+  /**
+   * Maps a `ValueNode` into `<mdo-value>` displaying the live evaluated scalar or range.
+   * @param {MdastToHastState} state
+   * @param {unknown} rawNode
+   * @returns {HastElement}
+   */
+  function handleValue(state, rawNode) {
+    const node = /** @type {ValueNode} */ (rawNode);
+    const ev = evaluateValueExpression(node.expression, metadata, effectiveSelections);
+    const isResolved = ev.status === "resolved";
+    const isMaterialized =
+      isResolved &&
+      materializedSet.size > 0 &&
+      ev.referencedDecisions.every((id) => materializedSet.has(id));
+
+    if (isMaterialized) {
+      /** @type {HastElement} */
+      const el = {
+        type: "element",
+        tagName: "mdo-value",
+        properties: {
+          className: ["mdo-value", "mdo-value-materialized"],
+          dataExpression: node.expression,
+          dataMaterialized: "true",
+          dataValue: String(ev.value),
+        },
+        children: [{ type: "text", value: ev.formatted }],
+      };
+      state.patch(node, el);
+      return el;
+    }
+
+    /** @type {string[]} */
+    const badgeClasses = [
+      "mdo-value-chip",
+      isResolved ? "mdo-value-resolved" : "mdo-value-range",
+    ];
+    if (highlightReactive) {
+      badgeClasses.push("mdo-reactive-highlight");
+    }
+
+    /** @type {HastElement} */
+    const el = {
+      type: "element",
+      tagName: "mdo-value",
+      properties: {
+        className: ["mdo-value"],
+        dataExpression: node.expression,
+        dataStatus: ev.status,
+        dataValue: isResolved ? String(ev.value) : "",
+        dataMin: String(ev.min),
+        dataMax: String(ev.max),
+      },
+      children: [
+        {
+          type: "element",
+          tagName: "span",
+          properties: {
+            className: badgeClasses,
+            title: `${node.expression}: ${ev.formatted}`,
+            dataExpression: node.expression,
+          },
+          children: [{ type: "text", value: ev.formatted }],
+        },
+      ],
+    };
+    state.patch(node, el);
+    return el;
+  }
+
   return {
     decision: handleDecision,
     choice: handleChoice,
     when: handleWhen,
     constraint: handleConstraint,
+    value: handleValue,
   };
 }
 

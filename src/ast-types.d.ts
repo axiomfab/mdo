@@ -75,7 +75,25 @@ export interface ConstraintNode extends UnistNode {
   data?: MdoHastData;
 }
 
-export type MdoMdastNode = DecisionNode | ChoiceNode | WhenNode | ConstraintNode;
+export interface ValueNode extends UnistNode {
+  type: "value";
+  expression: string;
+  raw: string;
+  position?: Position;
+  data?: MdoHastData;
+}
+
+export interface ValueEvaluationResult {
+  status: "resolved" | "range";
+  value: number | null;
+  min: number;
+  max: number;
+  formatted: string;
+  referencedDecisions: string[];
+  pendingDecisions: string[];
+}
+
+export type MdoMdastNode = DecisionNode | ChoiceNode | WhenNode | ConstraintNode | ValueNode;
 
 export interface OffsetSpan {
   startOffset: number;
@@ -246,6 +264,7 @@ declare module "mdast" {
     choice: ChoiceNode;
     when: WhenNode;
     constraint: ConstraintNode;
+    value: ValueNode;
   }
 
   interface PhrasingContentMap {
@@ -253,6 +272,7 @@ declare module "mdast" {
     choice: ChoiceNode;
     when: WhenNode;
     constraint: ConstraintNode;
+    value: ValueNode;
   }
 
   interface BlockContentMap {

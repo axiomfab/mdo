@@ -40,6 +40,7 @@ export {
   evaluateWhenExpression,
   analyzeWhenBranchGroup,
   simplifyWhenExpression,
+  evaluateValueExpression,
 } from "./when-evaluator.mjs";
 
 export {

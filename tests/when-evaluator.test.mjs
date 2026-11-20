@@ -8,6 +8,7 @@ import {
   evaluateWhenExpression,
   analyzeWhenBranchGroup,
   simplifyWhenExpression,
+  evaluateValueExpression,
 } from "../src/when-evaluator.mjs";
 
 const BASE_META = validateMdoMetadata({
@@ -429,4 +430,78 @@ test("evaluateWhenExpression, analyzeWhenBranchGroup, and simplifyWhenExpression
   const untouchedSum = simplifyWhenExpression("sum(cost) <= 150", attrMeta, { protocol: "grpc" });
   assert.equal(untouchedSum.result, "unchanged");
   assert.equal(untouchedSum.expression, "sum(cost) <= 150");
+});
+
+test("evaluateValueExpression — computes exact ranges for open decisions, resolved scalars, and rejects invalid expressions", () => {
+  const bomMeta = {
+    title: "BOM Test",
+    version: "1.0",
+    decisions: {
+      mcu: {
+        label: "MCU",
+        category: "HW",
+        status: "open",
+        selected: null,
+        rationale: "",
+        options: {
+          stm32: { label: "STM32", summary: "", details: [], pros: [], cons: [], attributes: { cost_usd: 4.5 } },
+          esp32: { label: "ESP32", summary: "", details: [], pros: [], cons: [], attributes: { cost_usd: 2.0 } },
+        },
+      },
+      storage: {
+        label: "Storage",
+        category: "HW",
+        status: "open",
+        selected: null,
+        rationale: "",
+        options: {
+          flash: { label: "Flash", summary: "", details: [], pros: [], cons: [], attributes: { cost_usd: 1.5 } },
+          sd: { label: "SD", summary: "", details: [], pros: [], cons: [], attributes: { cost_usd: 3.0 } },
+        },
+      },
+    },
+    constraints: [],
+  };
+
+  // Both open: min = 2.0 + 1.5 = 3.5, max = 4.5 + 3.0 = 7.5
+  const bothOpen = evaluateValueExpression("sum(cost_usd)", bomMeta, { mcu: null, storage: null });
+  assert.equal(bothOpen.status, "range");
+  assert.equal(bothOpen.value, null);
+  assert.equal(bothOpen.min, 3.5);
+  assert.equal(bothOpen.max, 7.5);
+  assert.equal(bothOpen.formatted, "3.5 – 7.5");
+  assert.deepEqual(bothOpen.referencedDecisions, ["mcu", "storage"]);
+  assert.deepEqual(bothOpen.pendingDecisions, ["mcu", "storage"]);
+
+  // Partial: mcu=esp32 (2.0), storage open -> [3.5, 5]
+  const partial = evaluateValueExpression("sum(cost_usd)", bomMeta, { mcu: "esp32", storage: null });
+  assert.equal(partial.status, "range");
+  assert.equal(partial.min, 3.5);
+  assert.equal(partial.max, 5);
+  assert.equal(partial.formatted, "3.5 – 5");
+  assert.deepEqual(partial.pendingDecisions, ["storage"]);
+
+  // Fully resolved: mcu=stm32 (4.5), storage=flash (1.5) -> 6
+  const resolved = evaluateValueExpression("sum(cost_usd)", bomMeta, { mcu: "stm32", storage: "flash" });
+  assert.equal(resolved.status, "resolved");
+  assert.equal(resolved.value, 6);
+  assert.equal(resolved.formatted, "6");
+  assert.deepEqual(resolved.pendingDecisions, []);
+
+  // Weighted expression + IEEE-754 cleanup
+  const weighted = evaluateValueExpression("0.1 + 0.2 + 2 * (mcu == stm32)", bomMeta, { mcu: "stm32", storage: null });
+  assert.equal(weighted.status, "resolved");
+  assert.equal(weighted.value, 2.3);
+  assert.equal(weighted.formatted, "2.3");
+
+  // Failure paths
+  assert.throws(() => evaluateValueExpression("sum(cost_usd) <= 10", bomMeta), {
+    message: /must be a weighted linear sum/,
+  });
+  assert.throws(() => evaluateValueExpression("mcu == stm32 && storage == flash", bomMeta), {
+    message: /must be a weighted linear sum/,
+  });
+  assert.throws(() => evaluateValueExpression("sum(missing_attr)", bomMeta), {
+    message: /no decision defines attribute 'missing_attr'/,
+  });
 });
