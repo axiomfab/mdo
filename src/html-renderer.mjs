@@ -449,11 +449,25 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
       const optConfidencePct = confidencePctMap ? confidencePctMap[optId] : null;
       const resolved = parsedAst.constraintGraph.resolved;
       const candidateCheck = evaluateOptionCandidate(parsedAst.metadata, resolved.effectiveSelections, decisionId, optId);
+      const optAttrs = opt.attributes && typeof opt.attributes === "object" ? opt.attributes : null;
+      const attrEntries = optAttrs ? Object.entries(optAttrs) : [];
+      const hasAttributes = attrEntries.length > 0;
       const atomRe = new RegExp("\\\\b" + decisionId + "\\\\s*[!=]=\\\\s*" + optId + "\\\\b");
+      const decAttrRe = new RegExp("\\\\b" + decisionId + "\\\\s*\\\\.\\\\s*[a-z][a-z0-9_]*\\\\b");
+      const exprAffectsOption = (expr) => {
+        if (atomRe.test(expr) || decAttrRe.test(expr)) return true;
+        if (!optAttrs) return false;
+        const sumRe = new RegExp("\\\\bsum\\\\s*\\\\(\\\\s*([a-z][a-z0-9_]*)\\\\s*\\\\)", "g");
+        let m;
+        while ((m = sumRe.exec(expr)) !== null) {
+          if (Object.prototype.hasOwnProperty.call(optAttrs, m[1])) return true;
+        }
+        return false;
+      };
       const allExprs = (parsedAst.constraintGraph && Array.isArray(parsedAst.constraintGraph.expressions))
         ? parsedAst.constraintGraph.expressions
         : (parsedAst.metadata.constraints || []);
-      const effectExprs = Array.from(new Set(allExprs.filter((expr) => atomRe.test(expr))));
+      const effectExprs = Array.from(new Set(allExprs.filter(exprAffectsOption)));
       const conflictReasons = candidateCheck.reasons || [];
       const detailsList = Array.isArray(opt.details) ? opt.details : [];
       const prosList = Array.isArray(opt.pros) ? opt.pros : [];
@@ -466,7 +480,7 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
         prosList.length > 0 ||
         consList.length > 0 ||
         effectExprs.length > 0;
-      if (!hasSummary && !hasConfidence && !hasBodySections) {
+      if (!hasSummary && !hasConfidence && !hasAttributes && !hasBodySections) {
         hideHoverCard();
         return;
       }
@@ -501,6 +515,16 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
           renderConfidenceStarsHtml(optConfidencePct) +
           "</span></div>"
         : "";
+      const attributesPillsHtml = hasAttributes
+        ? '<div class="mdo-option-attributes pt-0.5 flex flex-wrap gap-1.5">' +
+          attrEntries.map(([attrKey, attrVal]) =>
+            '<span class="mdo-attr-pill inline-flex items-center gap-1 text-[11px] px-1.5 py-0.5 rounded bg-[var(--background)] border border-[var(--border)] text-[var(--muted-foreground)]">' +
+            '<span class="uppercase tracking-wider text-[10px]">' + escapeHtml(attrKey) + ":</span>" +
+            '<span class="font-mono font-semibold text-[var(--foreground)]">' + escapeHtml(String(attrVal)) + "</span>" +
+            "</span>"
+          ).join("") +
+          "</div>"
+        : "";
       const detailsHtml = detailsList.length > 0
         ? '<div><div class="font-semibold text-[var(--foreground)]">Details</div><ul class="space-y-1">' +
           detailsList.map((item) => "<li>• " + escapeHtml(item) + "</li>").join("") + "</ul></div>"
@@ -528,6 +552,7 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
         '<div class="space-y-0.5' + headerDividerClass + '">' +
         '<div class="font-semibold">' + escapeHtml(opt.label) + "</div>" +
         confidenceBadgeHtml +
+        attributesPillsHtml +
         (hasSummary ? '<div class="text-[var(--muted-foreground)]">' + escapeHtml(opt.summary) + "</div>" : "") + "</div>" +
         bannerHtml + detailsHtml + prosHtml + consHtml + constraintsHtml;
       hoverCard.classList.remove("hidden");

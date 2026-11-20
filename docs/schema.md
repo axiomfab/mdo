@@ -37,6 +37,7 @@ Documents must begin on line 1 with `---`, use 2-space indentation (tabs are for
   - `details` *(string[], optional)* — Neutral factual bullets (parameters, quotas, pricing, fit conditions).
   - `pros` *(string[], optional)* — Positive trade-off bullets (`[]` or omitted when not applicable).
   - `cons` *(string[], optional)* — Negative trade-off bullets (`[]` or omitted when not applicable).
+  - `attributes` *(Record<string, number | string | boolean>, optional)* — Arbitrary per-option metadata keys (matching `/^[a-z][a-z0-9_]*$/`) with finite numeric, non-empty string, or boolean values (e.g., `cost: 120`, `weight: 0.4`, `tier: "native"`, `fips_ready: true`). Rendered as compact pills in option hover cards, emitted in compiled Decision Records, and referenceable in PB constraints/objectives when numeric.
 
 ### Boolean & Pseudo-Boolean Constraints (`constraints`)
 
@@ -49,10 +50,12 @@ Supported boolean operators over `<decisionId> == <optionId>` and `<decisionId> 
 - `<=>` (equivalence)
 - `(...)` (grouping)
 
-Supported Pseudo-Boolean (weighted linear) operators over numeric weights and `0`/`1` boolean terms:
+Supported Pseudo-Boolean (weighted linear) operators over numeric weights, `0`/`1` boolean terms, and numeric option attributes:
 
 - `+`, `-` (linear sum / difference / unary negation)
-- `*` (scalar weight multiplication, e.g., `10 * (lang == cpp)`)
+- `*` (scalar weight multiplication, e.g., `10 * (lang == cpp)` or `2 * lang.cost`)
+- `<decisionId>.<attr>` (expands to the weighted sum over `<decisionId>`'s options; every option on `<decisionId>` must define `attributes.<attr>` as a finite number)
+- `sum(<attr>)` (sums `<decisionId>.<attr>` across all decisions that define `attributes.<attr>`)
 - `<=`, `<`, `>=`, `>`, `==`, `!=` (linear comparisons, composable inside `&&`, `||`, `=>`, `<=>`, `!`)
 
 Example:
@@ -61,9 +64,10 @@ Example:
 constraints:
   - "lang == cpp => state_store == rocksdb"
   - "(lang == python || lang == java) => packaging != single_static_binary"
-  - "10 * (lang == cpp) + 30 * (lang == python) + 15 * (state_store == rocksdb) <= 35"
+  - "lang.cost + state_store.cost <= 35"
+  - "sum(cost) <= 50"
 objective:
-  minimize: "10 * (lang == cpp) + 30 * (lang == python) + 15 * (state_store == rocksdb)"
+  minimize: "sum(cost)"
 ```
 
 ### Review Comments (`comments`)

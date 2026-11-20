@@ -1562,3 +1562,122 @@ test("PB constraints & CLI solve/strict-validate end-to-end with .mdo frontmatte
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test("renderInteractiveHtml VM — renders option attribute pills in hover cards and links sum(attr)/decision.attr constraints", () => {
+  const attrMdo = `---
+title: "Hover Card Attribute Pills"
+version: "0.1.0"
+decisions:
+  lang:
+    label: "Runtime Language"
+    status: "open"
+    selected: "python"
+    options:
+      cpp:
+        label: "C++20"
+        attributes:
+          cost: 120
+          weight: 0.4
+          fips_ready: true
+      python:
+        label: "Python 3.12"
+        attributes:
+          cost: 40
+          weight: 1.1
+          tier: "managed"
+  store:
+    label: "Store"
+    status: "open"
+    selected: "rocksdb"
+    options:
+      rocksdb:
+        label: "RocksDB"
+        attributes:
+          cost: 50
+      sqlite:
+        label: "SQLite"
+        attributes:
+          cost: 15
+constraints:
+  - "sum(cost) <= 150"
+  - "lang.weight <= 1.5"
+objective:
+  minimize: "sum(cost)"
+---
+
+Stack: <Decision id="lang" /> + <Decision id="store" />.
+`;
+
+  const html = renderInteractiveHtml(attrMdo);
+  const scriptMatch = html.match(/<script>([\s\S]*?)<\/script>/);
+  assert.ok(scriptMatch);
+
+  const elements = new Map();
+  const makeClassList = () => {
+    const set = new Set();
+    return {
+      add: (...n) => n.forEach((x) => set.add(x)),
+      remove: (...n) => n.forEach((x) => set.delete(x)),
+      toggle: (n, f) =>
+        f === undefined
+          ? set.has(n)
+            ? (set.delete(n), false)
+            : (set.add(n), true)
+          : (f ? set.add(n) : set.delete(n), Boolean(f)),
+      contains: (n) => set.has(n),
+    };
+  };
+  const getEl = (id) => {
+    if (!elements.has(id)) {
+      elements.set(id, {
+        id,
+        textContent: "",
+        innerHTML: "",
+        value: "",
+        checked: false,
+        style: {},
+        classList: makeClassList(),
+        addEventListener() {},
+        querySelectorAll: () => [],
+        getBoundingClientRect: () => ({ left: 10, right: 200, top: 10, bottom: 34 }),
+      });
+    }
+    return elements.get(id);
+  };
+
+  const ctx = vm.createContext({
+    URLSearchParams,
+    navigator: { clipboard: { writeText: async () => {} } },
+    setTimeout,
+    console,
+    document: {
+      title: "",
+      getElementById: getEl,
+      querySelector: () => null,
+      querySelectorAll: () => [],
+      addEventListener() {},
+    },
+    window: { innerWidth: 1024, innerHeight: 768, location: { search: "" }, addEventListener() {} },
+  });
+
+  vm.runInContext(scriptMatch[1], ctx);
+
+  const trigger = {
+    classList: makeClassList(),
+    getBoundingClientRect: () => ({ left: 10, right: 120, top: 10, bottom: 32 }),
+  };
+
+  // Even with no summary/pros/cons/confidence, `cpp` shows hover card with attribute pills + conflicting `sum(cost) <= 150`
+  ctx.showOptionHoverCard("lang", "cpp", trigger);
+  const hoverCard = getEl("option-hover-card");
+  assert.equal(hoverCard.classList.contains("hidden"), false);
+  assert.match(hoverCard.innerHTML, /class="mdo-option-attributes/);
+  assert.equal((hoverCard.innerHTML.match(/class="mdo-attr-pill /g) || []).length, 3);
+  assert.match(hoverCard.innerHTML, />cost:<\/span><span [^>]*>120<\/span>/);
+  assert.match(hoverCard.innerHTML, />weight:<\/span><span [^>]*>0\.4<\/span>/);
+  assert.match(hoverCard.innerHTML, />fips_ready:<\/span><span [^>]*>true<\/span>/);
+  // Both `sum(cost) <= 150` (conflicting since 120 + 50 = 170 > 150) and `lang.weight <= 1.5` appear under Constraints
+  assert.match(hoverCard.innerHTML, /sum\(cost\)/);
+  assert.match(hoverCard.innerHTML, /Runtime Language\.weight/);
+  assert.match(hoverCard.innerHTML, /mdo-constraint-conflict-row/);
+});

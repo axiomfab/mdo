@@ -444,3 +444,98 @@ test("resolveMdoSatState, evaluateOptionCandidate, and canLockDecision enforce P
   assert.equal(conflictLocked.decisionConflicts.lang.length, 0);
   assert.ok(conflictLocked.decisionConflicts.packaging.length > 0);
 });
+
+test("decision.attr and sum(attr) — PB constraints, optimization, human-readable formatting, and strict error validation", () => {
+  const meta = makeBaseMetadata();
+  meta.decisions.lang.selected = null;
+  meta.decisions.state_store.selected = null;
+  meta.decisions.packaging.selected = null;
+
+  meta.decisions.lang.options.cpp.attributes = { cost: 120, weight: 0.5, tier: "native" };
+  meta.decisions.lang.options.python.attributes = { cost: 40, weight: 1.5, tier: "script" };
+  meta.decisions.lang.options.java = {
+    label: "Java 21",
+    pros: ["Loom"],
+    cons: ["Heap"],
+    attributes: { cost: 80, weight: 1.0, tier: "jvm" },
+  };
+
+  meta.decisions.state_store.options.rocksdb.attributes = { cost: 50 };
+  meta.decisions.state_store.options.sqlite.attributes = { cost: 10 };
+  meta.decisions.state_store.options.duckdb.attributes = { cost: 25 };
+
+  // `packaging` omits `cost` completely — `sum(cost)` skips decisions without `cost`
+  meta.constraints = [
+    "lang == cpp => state_store == rocksdb",
+    "sum(cost) <= 100",
+    "2 * lang.weight <= 3",
+  ];
+
+  assert.equal(
+    formatConstraintExpr("lang.cost + state_store.cost <= 100", meta.decisions),
+    "Language.cost + Local Store.cost ≤ 100"
+  );
+  assert.equal(
+    formatConstraintExpr("2 * sum(cost) - lang.cost <= 150", meta.decisions),
+    "2 × sum(cost) - Language.cost ≤ 150"
+  );
+
+  // Under sum(cost) <= 100, lang=cpp (120 + 50 = 170) is pruned; min sum(cost) is python (40) + sqlite (10) = 50
+  const minRes = optimizePbAssignment(meta, "min: sum(cost)");
+  assert.equal(minRes.satisfiable, true);
+  assert.equal(minRes.objectiveValue, 50);
+  assert.equal(minRes.assignment?.lang, "python");
+  assert.equal(minRes.assignment?.state_store, "sqlite");
+
+  // Max sum(cost) <= 100 is java (80) + sqlite (10) = 90 (java + duckdb = 105 > 100)
+  const maxRes = optimizePbAssignment(meta, "max: sum(cost)");
+  assert.equal(maxRes.satisfiable, true);
+  assert.equal(maxRes.objectiveValue, 90);
+  assert.equal(maxRes.assignment?.lang, "java");
+  assert.equal(maxRes.assignment?.state_store, "sqlite");
+
+  // Strict failure paths
+  assert.throws(
+    () => parseConstraintExpr("packaging.cost <= 10", meta.decisions),
+    /missing on option 'packaging\.oci'/
+  );
+  assert.throws(
+    () => parseConstraintExpr("lang.tier <= 10", meta.decisions),
+    /requires numeric attribute 'lang\.tier'/
+  );
+  assert.throws(
+    () => parseConstraintExpr("sum(tier) <= 10", meta.decisions),
+    /requires numeric attribute 'lang\.tier'/
+  );
+  assert.throws(
+    () => parseConstraintExpr("sum(nonexistent) <= 10", meta.decisions),
+    /no decision defines attribute 'nonexistent'/
+  );
+  assert.throws(
+    () => parseConstraintExpr("lang.cost", meta.decisions),
+    /must be compared/
+  );
+  assert.throws(
+    () => parseConstraintExpr("lang. <= 10", meta.decisions),
+    /Expected attribute identifier/
+  );
+  assert.throws(
+    () => parseConstraintExpr("lang.cost.sub <= 10", meta.decisions),
+    /Unexpected chained '\.'/
+  );
+  assert.throws(
+    () => parseConstraintExpr("sum() <= 10", meta.decisions),
+    /Expected attribute identifier inside 'sum\(\.\.\.\)'/
+  );
+  assert.throws(
+    () => parseConstraintExpr("sum(cost <= 10", meta.decisions),
+    /Expected closing '\)'/
+  );
+
+  // Partial attribute definition on one option of a decision fails both `decision.attr` and `sum(attr)`
+  delete meta.decisions.state_store.options.duckdb.attributes;
+  assert.throws(
+    () => parseConstraintExpr("sum(cost) <= 100", meta.decisions),
+    /missing on option 'state_store\.duckdb'/
+  );
+});

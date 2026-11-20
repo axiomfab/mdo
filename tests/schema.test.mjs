@@ -355,3 +355,76 @@ test("validateMdoMetadata & resolveDecisionState — supports PB constraints and
   badObjExpr.objective = { minimize: "lang == cpp <= 1" };
   assert.throws(() => validateMdoMetadata(badObjExpr), /must be a weighted linear sum/);
 });
+
+test("validateMdoMetadata & resolveDecisionState — supports arbitrary option attributes (number, string, boolean) and rejects invalid attribute maps", () => {
+  const meta = makeValidMetadata();
+  meta.decisions.lang.selected = null;
+  meta.decisions.store.selected = null;
+  meta.decisions.lang.options.cpp.attributes = {
+    cost: 120,
+    weight: 0.4,
+    tier: "  native  ",
+    fips_ready: true,
+  };
+  meta.decisions.lang.options.python.attributes = {
+    cost: 40,
+    weight: -0.25,
+    tier: "managed",
+    fips_ready: false,
+  };
+  meta.decisions.store.options.sqlite.attributes = { cost: 15 };
+  meta.decisions.store.options.rocksdb.attributes = { cost: 50 };
+  meta.decisions.packaging.options.oci.attributes = {};
+
+  meta.constraints = [
+    "lang == cpp => store == rocksdb",
+    "sum(cost) <= 180",
+  ];
+  meta.objective = { minimize: "sum(cost)" };
+
+  const validated = validateMdoMetadata(meta);
+  assert.deepEqual(validated.decisions.lang.options.cpp.attributes, {
+    cost: 120,
+    weight: 0.4,
+    tier: "native",
+    fips_ready: true,
+  });
+  assert.deepEqual(validated.decisions.lang.options.python.attributes, {
+    cost: 40,
+    weight: -0.25,
+    tier: "managed",
+    fips_ready: false,
+  });
+  assert.equal(validated.decisions.packaging.options.oci.attributes, undefined);
+
+  const resolved = resolveDecisionState(validated);
+  assert.equal(resolved.isSatisfiable, true);
+  // python (40) + sqlite (15) = 55 is minimal under sum(cost)
+  assert.equal(resolved.objectiveResult?.objectiveValue, 55);
+  assert.equal(resolved.validCompletion?.lang, "python");
+  assert.equal(resolved.validCompletion?.store, "sqlite");
+
+  // Rejects non-object attributes
+  const nonObj = makeValidMetadata();
+  // @ts-expect-error testing runtime check
+  nonObj.decisions.lang.options.cpp.attributes = ["cost"];
+  assert.throws(() => validateMdoMetadata(nonObj), {
+    name: "TypeError",
+    message: /attributes must be a plain object/,
+  });
+
+  // Rejects invalid attribute key identifier
+  const badKey = makeValidMetadata();
+  badKey.decisions.lang.options.cpp.attributes = { "max-cost": 10 };
+  assert.throws(() => validateMdoMetadata(badKey), {
+    message: /Invalid attribute ID 'max-cost'/,
+  });
+
+  // Rejects null, NaN/Infinity, empty string, and nested object attribute values
+  for (const invalidVal of [null, Number.NaN, Number.POSITIVE_INFINITY, "   ", { nested: 1 }, [1]]) {
+    const badVal = makeValidMetadata();
+    // @ts-expect-error testing runtime check
+    badVal.decisions.lang.options.cpp.attributes = { cost: invalidVal };
+    assert.throws(() => validateMdoMetadata(badVal), TypeError);
+  }
+});

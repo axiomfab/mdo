@@ -438,6 +438,27 @@ test("renderFormulaHast — happy path renders boxed atoms, operators, parenthes
   assert.match(pbHtml, /<span class="mdo-formula-op">\+<\/span>/);
   assert.match(pbHtml, /<span class="mdo-formula-op">≤<\/span>/);
   assert.match(pbHtml, /data-decision-id="lang" data-option-id="ts"/);
+
+  // Attribute expressions `decision.attr` and `sum(attr)` render compact `.mdo-formula-attr` pills
+  const attrDecisions = structuredClone(metadata.decisions);
+  attrDecisions.lang.options.ts.attributes = { cost: 20 };
+  attrDecisions.lang.options.rust.attributes = { cost: 50 };
+  attrDecisions.cache.options.redis.attributes = { cost: 30 };
+  attrDecisions.cache.options.mem.attributes = { cost: 5 };
+
+  const attrFormulaHtml = renderFormulaHtml(
+    "2 * lang.cost + sum(cost) - cache.cost <= 100",
+    attrDecisions
+  );
+  assert.match(
+    attrFormulaHtml,
+    /<span class="mdo-formula-atom mdo-formula-attr" title="Programming Language\.cost" data-decision-id="lang"><span class="mdo-formula-val">Programming Language\.cost<\/span><\/span>/
+  );
+  assert.match(
+    attrFormulaHtml,
+    /<span class="mdo-formula-atom mdo-formula-attr" title="sum\(cost\)"><span class="mdo-formula-val">sum\(cost\)<\/span><\/span>/
+  );
+  assert.doesNotMatch(attrFormulaHtml, /\(sum\(cost\)\)/);
 });
 
 test("starter-template.opt.md strips settled 0/1 clauses and narrows Section 3 when exposure is selected", () => {

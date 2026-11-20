@@ -393,4 +393,40 @@ test("evaluateWhenExpression, analyzeWhenBranchGroup, and simplifyWhenExpression
     { lang: "cpp" }
   );
   assert.equal(collapsed.result, "true");
+
+  // Option attributes `decision.attr` and `sum(attr)` in <When> evaluation and partial cofactoring
+  const attrMeta = structuredClone(BASE_META);
+  attrMeta.decisions.lang.options.cpp.attributes = { cost: 120 };
+  attrMeta.decisions.lang.options.python.attributes = { cost: 40 };
+  attrMeta.decisions.lang.options.java.attributes = { cost: 80 };
+  attrMeta.decisions.state_store.options.rocksdb.attributes = { cost: 50 };
+  attrMeta.decisions.state_store.options.sqlite_wal.attributes = { cost: 0 };
+  attrMeta.decisions.state_store.options.duckdb.attributes = { cost: 1 };
+
+  // Global constraint `lang == cpp => state_store == rocksdb` forces 120 + 50 = 170 > 150 -> entailed "false"
+  const evEntailedFalse = evaluateWhenExpression("sum(cost) <= 150", attrMeta, {
+    lang: "cpp",
+    state_store: null,
+  });
+  assert.equal(evEntailedFalse.status, "false");
+  assert.equal(evEntailedFalse.readable, "sum(cost) ≤ 150");
+
+  // Under `lang == java` (cost 80), `sum(cost) <= 100` is contingent (sqlite_wal=0 -> 80 <= 100, rocksdb=50 -> 130 > 100)
+  const evContingent = evaluateWhenExpression("sum(cost) <= 100", attrMeta, {
+    lang: "java",
+    state_store: null,
+  });
+  assert.equal(evContingent.status, "unknown");
+  assert.equal(evContingent.readable, "sum(cost) ≤ 100");
+  assert.equal(evContingent.residualExpression, "80 + state_store.cost <= 100");
+
+  // Partial cofactoring preserves `state_store.cost` cleanly even when options have 0 or 1 weights
+  const partialAttr = simplifyWhenExpression("sum(cost) <= 150", attrMeta, { lang: "cpp" });
+  assert.equal(partialAttr.result, "expr");
+  assert.equal(partialAttr.expression, "120 + state_store.cost <= 150");
+
+  // Untouched `sum(cost)` stays unchanged when an unrelated decision is materialized
+  const untouchedSum = simplifyWhenExpression("sum(cost) <= 150", attrMeta, { protocol: "grpc" });
+  assert.equal(untouchedSum.result, "unchanged");
+  assert.equal(untouchedSum.expression, "sum(cost) <= 150");
 });
