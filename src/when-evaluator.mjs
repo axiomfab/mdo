@@ -6,6 +6,7 @@
 
 import {
   parseConstraintExpr,
+  parseLinearExpr,
   formatConstraintExpr,
   collectConstraintDecisionIds,
   normalizeLinearAst,
@@ -19,6 +20,7 @@ import {
  * @typedef {import("./ast-types.d.ts").WhenEvaluationResult} WhenEvaluationResult
  * @typedef {import("./ast-types.d.ts").WhenBranchGroupAnalysis} WhenBranchGroupAnalysis
  * @typedef {import("./ast-types.d.ts").WhenSimplificationResult} WhenSimplificationResult
+ * @typedef {import("./ast-types.d.ts").ValueEvaluationResult} ValueEvaluationResult
  * @typedef {import("./ast-types.d.ts").SatLiteral} SatLiteral
  */
 
@@ -1127,4 +1129,124 @@ export function simplifyWhenExpression(expr, metadata, fixedSelections) {
     return { result: "unchanged", expression: expr.trim() };
   }
   return { result: "expr", expression: serialized };
+}
+
+/**
+ * Rounds tiny IEEE-754 floating-point noise and normalizes `-0` to `0`.
+ * @param {number} num
+ * @returns {number}
+ */
+function cleanComputedNumber(num) {
+  const rounded = Math.round(num * 1e10) / 1e10;
+  return Object.is(rounded, -0) ? 0 : rounded;
+}
+
+/**
+ * Evaluates a `<Value>` linear/attribute expression against `metadata` and current `selections`.
+ * Returns an exact scalar when all participating decisions are resolved (or all remaining options
+ * yield the same value), or a `[min, max]` range when participating decisions remain open.
+ * @param {string} expr
+ * @param {ValidatedMdoMetadata} metadata
+ * @param {Record<string, string | null>} [selections]
+ * @returns {ValueEvaluationResult}
+ */
+export function evaluateValueExpression(expr, metadata, selections) {
+  const validMeta = assertDecisionsMetadata(metadata, "evaluateValueExpression");
+  const { ast, linear } = parseLinearExpr(expr, validMeta.decisions);
+  const referencedDecisions = collectExpressionDecisionIds(ast);
+  const effective = normalizeSelectionMap(validMeta, selections, "evaluateValueExpression");
+  const pendingDecisions = referencedDecisions.filter((id) => effective[id] === null);
+
+  /** @type {Map<string, Array<{ coeff: number, expr: Record<string, unknown> }>>} */
+  const singleDecTerms = new Map();
+  /** @type {Array<{ coeff: number, expr: Record<string, unknown> }>} */
+  const multiDecTerms = [];
+
+  for (const term of linear.terms) {
+    const decIds = collectConstraintDecisionIds(term.expr);
+    if (decIds.length === 1) {
+      const decId = decIds[0];
+      let list = singleDecTerms.get(decId);
+      if (!list) {
+        list = [];
+        singleDecTerms.set(decId, list);
+      }
+      list.push(term);
+    } else {
+      multiDecTerms.push(term);
+    }
+  }
+
+  let minVal = linear.constant;
+  let maxVal = linear.constant;
+
+  for (const [decId, terms] of singleDecTerms.entries()) {
+    const selectedOpt = effective[decId];
+    if (selectedOpt !== null) {
+      for (const term of terms) {
+        if (evaluateFormulaKleene(term.expr, effective) === true) {
+          minVal += term.coeff;
+          maxVal += term.coeff;
+        }
+      }
+      continue;
+    }
+
+    const optionIds = Object.keys(validMeta.decisions[decId].options);
+    let decMin = Infinity;
+    let decMax = -Infinity;
+    for (const optId of optionIds) {
+      const candidateSelections = { ...effective, [decId]: optId };
+      let optSum = 0;
+      for (const term of terms) {
+        if (evaluateFormulaKleene(term.expr, candidateSelections) === true) {
+          optSum += term.coeff;
+        }
+      }
+      if (optSum < decMin) decMin = optSum;
+      if (optSum > decMax) decMax = optSum;
+    }
+    if (Number.isFinite(decMin)) {
+      minVal += decMin;
+    }
+    if (Number.isFinite(decMax)) {
+      maxVal += decMax;
+    }
+  }
+
+  for (const term of multiDecTerms) {
+    const val = evaluateFormulaKleene(term.expr, effective);
+    if (val === true) {
+      minVal += term.coeff;
+      maxVal += term.coeff;
+    } else if (val === null) {
+      minVal += Math.min(0, term.coeff);
+      maxVal += Math.max(0, term.coeff);
+    }
+  }
+
+  const cleanMin = cleanComputedNumber(minVal);
+  const cleanMax = cleanComputedNumber(maxVal);
+
+  if (Math.abs(cleanMax - cleanMin) <= 1e-10) {
+    return {
+      status: "resolved",
+      value: cleanMin,
+      min: cleanMin,
+      max: cleanMin,
+      formatted: String(cleanMin),
+      referencedDecisions,
+      pendingDecisions,
+    };
+  }
+
+  return {
+    status: "range",
+    value: null,
+    min: cleanMin,
+    max: cleanMax,
+    formatted: `${String(cleanMin)} – ${String(cleanMax)}`,
+    referencedDecisions,
+    pendingDecisions,
+  };
 }

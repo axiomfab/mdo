@@ -444,3 +444,77 @@ Low-budget tier enabled.
   assert.match(fullMat.output, /  - \*\*RocksDB\*\*: Attributes: cost: 50/);
   assert.match(fullMat.output, /Low-budget tier enabled\./);
 });
+
+test("spliceMaterializeDecisions — keeps <Value> until all referenced decisions are finalized, then replaces with scalar", () => {
+  const valueDoc = `---
+title: "BOM Materialization"
+version: "1.0"
+decisions:
+  mcu:
+    label: "MCU"
+    status: locked
+    selected: stm32
+    rationale: "Pinout"
+    options:
+      stm32:
+        label: "STM32"
+        summary: "ARM"
+        attributes:
+          cost_usd: 4.5
+      esp32:
+        label: "ESP32"
+        summary: "WiFi"
+        attributes:
+          cost_usd: 2.0
+  storage:
+    label: "Storage"
+    status: open
+    selected: null
+    rationale: ""
+    options:
+      flash:
+        label: "Flash"
+        summary: "NOR"
+        attributes:
+          cost_usd: 1.5
+      sd:
+        label: "SD"
+        summary: "Card"
+        attributes:
+          cost_usd: 3.0
+---
+MCU: <Decision id="mcu" /> (Cost: $<Value>mcu.cost_usd</Value>)
+Storage: <Decision id="storage" />
+Total BOM cost: $<Value>sum(cost_usd)</Value>
+`;
+
+  // Partial materialization (onlyLocked: mcu): mcu.cost_usd is finalized -> 4.5; sum(cost_usd) still references open storage -> kept
+  const partialAst = parseMdoAst(valueDoc);
+  const partialMat = spliceMaterializeDecisions(valueDoc, {
+    parsedAst: partialAst,
+    onlyLocked: true,
+  });
+  assert.equal(partialMat.isFullyMaterialized, false);
+  assert.match(partialMat.output, /MCU: \*\*STM32\*\* \(Cost: \$4\.5\)/);
+  assert.match(partialMat.output, /Total BOM cost: \$<Value>sum\(cost_usd\)<\/Value>/);
+
+  // Full materialization with storage=flash: sum(cost_usd) -> 6
+  const fullAst = parseMdoAst(valueDoc, { overrides: { storage: "flash" } });
+  const fullMat = spliceMaterializeDecisions(valueDoc, {
+    parsedAst: fullAst,
+    onlyLocked: false,
+  });
+  assert.equal(fullMat.isFullyMaterialized, true);
+  assert.match(fullMat.output, /Total BOM cost: \$6/);
+  assert.doesNotMatch(fullMat.output, /<Value>/);
+
+  // Failure path: cannot materialize in strict mode when referenced decision is undecided
+  assert.throws(
+    () =>
+      spliceMaterializeDecisions(valueDoc, {
+        parsedAst: partialAst,
+        decisionIds: ["mcu", "storage"],
+      }),
+    { message: /Cannot materialize decision 'storage' because no option is selected or implied/ }
+  );
+});

@@ -13,7 +13,11 @@ import {
   collectConstraintDecisionIds,
 } from "./sat-solver.mjs";
 import { resolveChoiceValue } from "./rehype-mdo.mjs";
-import { evaluateWhenExpression, simplifyWhenExpression } from "./when-evaluator.mjs";
+import {
+  evaluateWhenExpression,
+  simplifyWhenExpression,
+  evaluateValueExpression,
+} from "./when-evaluator.mjs";
 
 /**
  * @typedef {import("mdast").Root} MdastRoot
@@ -22,6 +26,7 @@ import { evaluateWhenExpression, simplifyWhenExpression } from "./when-evaluator
  * @typedef {import("./ast-types.d.ts").ChoiceNode} ChoiceNode
  * @typedef {import("./ast-types.d.ts").WhenNode} WhenNode
  * @typedef {import("./ast-types.d.ts").ConstraintNode} ConstraintNode
+ * @typedef {import("./ast-types.d.ts").ValueNode} ValueNode
  * @typedef {import("./ast-types.d.ts").OffsetEdit} OffsetEdit
  * @typedef {import("./ast-types.d.ts").ParsedMdoAstResult} ParsedMdoAstResult
  * @typedef {import("./ast-types.d.ts").ValidatedMdoMetadata} ValidatedMdoMetadata
@@ -585,6 +590,29 @@ function collectBodyMaterializationEdits(
       continue;
     }
 
+    if (child.type === "value") {
+      const ev = evaluateValueExpression(child.expression, metadata, resolved.effectiveSelections);
+      const allRefsMaterialized =
+        isFullyMaterialized ||
+        (ev.referencedDecisions.length > 0 &&
+          ev.referencedDecisions.every((id) => targetSet.has(id)));
+      if (allRefsMaterialized) {
+        const startOffset = child.position?.start?.offset;
+        const endOffset = child.position?.end?.offset;
+        if (typeof startOffset !== "number" || typeof endOffset !== "number") {
+          throw new Error(`CRITICAL: ValueNode '${child.expression}' is missing exact source offsets.`);
+        }
+        if (ev.status !== "resolved" && !allowUndecided) {
+          throw new Error(
+            `CRITICAL: Cannot materialize <Value>${child.expression}</Value> while referenced decisions [${ev.pendingDecisions.join(", ")}] remain undecided.`
+          );
+        }
+        bodyEdits.push({ startOffset, endOffset, newText: ev.formatted });
+        cursorFloor = Math.max(cursorFloor, endOffset);
+      }
+      continue;
+    }
+
     if (child.type === "constraint") {
       if (child.source === "body" && constraintReferencesMaterializedDecision(child.expression, metadata, targetSet)) {
         const startOffset = child.position?.start?.offset;
@@ -950,7 +978,7 @@ export function spliceMaterializeDecisions(rawSource, options = {}) {
   }
 
   visit(tree, (node) => {
-    if (node.type === "decision" || node.type === "choice") {
+    if (node.type === "decision" || node.type === "choice" || node.type === "value") {
       if (typeof node.position?.start?.offset !== "number") {
         throw new Error(`CRITICAL: AST node '${node.type}' is missing source position offsets.`);
       }

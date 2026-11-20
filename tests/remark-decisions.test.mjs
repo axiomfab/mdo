@@ -233,3 +233,49 @@ ${body}
     message: /Unsupported attribute 'field' on <Choice \/> \(allowed: id\)/,
   });
 });
+
+test("remarkDecisions — parses <Value>...</Value> and <Value expr=... /> and rejects malformed <Value> tags", () => {
+  const doc = [
+    "# Cost",
+    "",
+    "Total: $<Value>sum(cost_usd)</Value> and weighted: <Value>2 * mcu.cost_usd + 1.5</Value>",
+    "",
+    "Self-closing: <Value expr=\"mcu.cost_usd\" />",
+    "",
+    "<When expr=\"mcu == stm32\">",
+    "Branch cost: $<Value>sum(cost_usd)</Value>",
+    "</When>",
+    "",
+    "`<Value>ignored_in_backticks</Value>`",
+  ].join("\n");
+
+  const { tree } = parseWithRemarkDecisions(doc);
+  /** @type {Array<{ type: string, expression?: string }>} */
+  const valueNodes = [];
+  visit(tree, "value", (node) => {
+    valueNodes.push(/** @type {{ type: string, expression: string }} */ (node));
+  });
+
+  assert.equal(valueNodes.length, 4);
+  assert.equal(valueNodes[0].expression, "sum(cost_usd)");
+  assert.equal(valueNodes[1].expression, "2 * mcu.cost_usd + 1.5");
+  assert.equal(valueNodes[2].expression, "mcu.cost_usd");
+  assert.equal(valueNodes[3].expression, "sum(cost_usd)");
+
+  const wrapBody = (body) => `---\ntitle: "T"\nversion: "1.0"\ndecisions: {}\n---\n${body}\n`;
+  assert.throws(() => parseWithRemarkDecisions(wrapBody("Open <Value>sum(cost_usd)")), {
+    message: /Unclosed <Value> tag/,
+  });
+  assert.throws(() => parseWithRemarkDecisions(wrapBody("Orphan </Value>")), {
+    message: /Unexpected closing <\/Value>/,
+  });
+  assert.throws(() => parseWithRemarkDecisions(wrapBody("Empty <Value>   </Value>")), {
+    message: /must contain a non-empty expression/,
+  });
+  assert.throws(() => parseWithRemarkDecisions(wrapBody("<Value expr=\"sum(cost_usd)\">extra</Value>")), {
+    message: /Opening <Value> tag must not contain attributes/,
+  });
+  assert.throws(() => parseWithRemarkDecisions(wrapBody("<Value />")), {
+    message: /Self-closing <Value \/> requires exactly one non-empty attribute/,
+  });
+});

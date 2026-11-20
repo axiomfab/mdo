@@ -10,6 +10,7 @@ import { parseMdoDocumentWithOffsets } from "./frontmatter.mjs";
 import { validateMdoMetadata, resolveDecisionState } from "./schema.mjs";
 import {
   parseConstraintExpr,
+  parseLinearExpr,
   compileMdoClauses,
   collectConstraintDecisionIds,
 } from "./sat-solver.mjs";
@@ -21,6 +22,7 @@ import {
  * @typedef {import("./ast-types.d.ts").ChoiceNode} ChoiceNode
  * @typedef {import("./ast-types.d.ts").WhenNode} WhenNode
  * @typedef {import("./ast-types.d.ts").ConstraintNode} ConstraintNode
+ * @typedef {import("./ast-types.d.ts").ValueNode} ValueNode
  * @typedef {import("./ast-types.d.ts").ValidatedMdoMetadata} ValidatedMdoMetadata
  * @typedef {import("./ast-types.d.ts").MdoConstraintGraph} MdoConstraintGraph
  * @typedef {import("./ast-types.d.ts").ConstraintGraphAstNodeEntry} ConstraintGraphAstNodeEntry
@@ -128,6 +130,21 @@ export function remarkConstraintGraph(options = {}) {
           );
         }
         addConstraintDecisionIds(parsedWhenAst, referencedSet);
+        return;
+      }
+
+      if (node.type === "value") {
+        const valNode = /** @type {ValueNode} */ (node);
+        let parsedValue;
+        try {
+          parsedValue = parseLinearExpr(valNode.expression, validatedMeta.decisions);
+        } catch (err) {
+          const msg = err instanceof Error ? err.message.replace(/^CRITICAL:\s*/, "") : String(err);
+          throw new Error(
+            `CRITICAL: Body line ${line}: <Value>${valNode.expression}</Value> ${msg}`
+          );
+        }
+        addConstraintDecisionIds(parsedValue.ast, referencedSet);
         return;
       }
 

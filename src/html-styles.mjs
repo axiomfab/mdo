@@ -562,6 +562,19 @@ export function renderViewerStylesheet(options) {
       cursor: pointer;
     }
     .mdo-choice-pending { border-style: dashed; color: var(--warning); }
+    .mdo-value-chip {
+      font-family: var(--monaco-monospace-font, var(--vscode-editor-font-family, ui-monospace, monospace));
+      font-size: 0.95em;
+      font-variant-numeric: tabular-nums;
+      line-height: 1.35;
+      padding: 1px 5px;
+      border-radius: 4px;
+      background: var(--vscode-textPreformat-background, rgba(127, 127, 127, 0.16));
+      color: var(--foreground);
+      border: 1px solid rgba(127, 127, 127, 0.35);
+    }
+    .mdo-value-range { border-style: dashed; color: var(--warning); }
+    .mdo-value-resolved { border-style: solid; font-weight: 600; }
     .mdo-reactive-highlight { border-color: var(--accent); }
     mdo-when { display: inline; }
     mdo-when[data-layout="block"] { display: block; margin: 0.5rem 0; }

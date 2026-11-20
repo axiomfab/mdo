@@ -242,6 +242,64 @@ test("createMdoToHastHandlers, applyMdoHastTheme, mdastToMdoHast, and renderMdas
   assert.equal(themedHast.type, "root");
 });
 
+test("renderMdastToHtml — renders <Value> as live range when open and resolved scalar when selected", () => {
+  const valueDoc = `---
+title: "BOM Live Value"
+version: "1.0"
+decisions:
+  mcu:
+    label: "MCU"
+    status: open
+    selected: null
+    rationale: ""
+    options:
+      stm32:
+        label: "STM32"
+        summary: "ARM"
+        attributes:
+          cost_usd: 4.5
+      esp32:
+        label: "ESP32"
+        summary: "WiFi"
+        attributes:
+          cost_usd: 2.0
+  storage:
+    label: "Storage"
+    status: locked
+    selected: flash
+    rationale: "Fixed"
+    options:
+      flash:
+        label: "Flash"
+        summary: "NOR"
+        attributes:
+          cost_usd: 1.5
+      sd:
+        label: "SD"
+        summary: "Card"
+        attributes:
+          cost_usd: 3.0
+---
+Total BOM cost: $<Value>sum(cost_usd)</Value>
+`;
+
+  const openParsed = parseMdoAst(valueDoc);
+  const openHtml = renderMdastToHtml(openParsed.tree, {
+    metadata: openParsed.metadata,
+    resolved: openParsed.constraintGraph.resolved,
+  });
+  assert.match(openHtml, /<mdo-value[^>]*data-status="range"[^>]*data-min="3\.5"[^>]*data-max="6"/);
+  assert.match(openHtml, /mdo-value-chip mdo-value-range[^>]*>3\.5 – 6<\/span>/);
+
+  const selectedParsed = parseMdoAst(valueDoc, { overrides: { mcu: "stm32" } });
+  const selectedHtml = renderMdastToHtml(selectedParsed.tree, {
+    metadata: selectedParsed.metadata,
+    resolved: selectedParsed.constraintGraph.resolved,
+  });
+  assert.match(selectedHtml, /<mdo-value[^>]*data-status="resolved"[^>]*data-value="6"/);
+  assert.match(selectedHtml, /mdo-value-chip mdo-value-resolved[^>]*>6<\/span>/);
+});
+
 test("rehype-mdo exports — failure paths reject invalid trees, handlers contexts, and options", () => {
   const parsed = parseMdoAst(REHYPE_DOC);
 

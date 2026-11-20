@@ -1,7 +1,7 @@
 // @ts-check
 /**
  * Unified/remark plugin (`remark-decisions`) converting JSX-style MDO tags
- * (`<Decision />`, `<Choice />`, `<When>...</When>`, `<Constraint />`) and frontmatter
+ * (`<Decision />`, `<Choice />`, `<When>...</When>`, `<Constraint />`, `<Value>...</Value>`) and frontmatter
  * constraints into typed `mdast` nodes while preserving exact `node.position` offsets.
  */
 
@@ -21,11 +21,12 @@ import { parseMdoDocumentWithOffsets } from "./frontmatter.mjs";
  * @typedef {import("./ast-types.d.ts").ChoiceNode} ChoiceNode
  * @typedef {import("./ast-types.d.ts").WhenNode} WhenNode
  * @typedef {import("./ast-types.d.ts").ConstraintNode} ConstraintNode
+ * @typedef {import("./ast-types.d.ts").ValueNode} ValueNode
  * @typedef {import("./ast-types.d.ts").OffsetSpan} OffsetSpan
  */
 
 /**
- * @typedef {{ kind: "tag", tagName: "Decision" | "Choice" | "When" | "Constraint", isClosing: boolean, isSelfClosing: boolean, attrText: string, raw: string, position: UnistPosition }} TagSegment
+ * @typedef {{ kind: "tag", tagName: "Decision" | "Choice" | "When" | "Constraint" | "Value", isClosing: boolean, isSelfClosing: boolean, attrText: string, raw: string, position: UnistPosition }} TagSegment
  * @typedef {{ kind: "slice", value: string, startPoint: UnistPoint, position: UnistPosition }} SliceSegment
  * @typedef {TagSegment | SliceSegment} NodeSegment
  * @typedef {MdastRootContent | TagSegment} ExpandedChild
@@ -43,7 +44,7 @@ const PHRASING_CONTAINERS = new Set([
   "tableCell",
 ]);
 const SKIP_NODE_TYPES = new Set(["code", "inlineCode", "yaml"]);
-const MDO_TAG_HINT_RE = /<\/?(?:Decision|Choice|When|Constraint)\b/;
+const MDO_TAG_HINT_RE = /<\/?(?:Decision|Choice|When|Constraint|Value)\b/;
 
 const subMarkdownProcessor = unified().use(remarkParse).use(remarkGfm);
 
@@ -246,10 +247,10 @@ function scanSegments(value, basePoint, mode) {
 
     if (value[cursor] === "<") {
       const candidate = value.slice(cursor);
-      const tagStartMatch = /^<(\/?)(Decision|Choice|When|Constraint)\b/.exec(candidate);
+      const tagStartMatch = /^<(\/?)(Decision|Choice|When|Constraint|Value)\b/.exec(candidate);
       if (tagStartMatch) {
         const isClosing = tagStartMatch[1] === "/";
-        const tagName = /** @type {"Decision" | "Choice" | "When" | "Constraint"} */ (
+        const tagName = /** @type {"Decision" | "Choice" | "When" | "Constraint" | "Value"} */ (
           tagStartMatch[2]
         );
         const startPoint = pointAtRelativeIndex(value, cursor, basePoint);
@@ -276,9 +277,9 @@ function scanSegments(value, basePoint, mode) {
         }
 
         const endRel = cursor + foundEnd + 1;
-        // In block HTML mode, only split out When tags OR standalone tags occupying their own line
+        // In block HTML mode, only split out When/Value tags OR standalone tags occupying their own line
         let shouldSplitHere = true;
-        if (mode.blockHtmlMode && tagName !== "When") {
+        if (mode.blockHtmlMode && tagName !== "When" && tagName !== "Value") {
           const prevChar = cursor > 0 ? value[cursor - 1] : "\n";
           const lineStartOk =
             prevChar === "\n" ||
@@ -324,7 +325,7 @@ function scanSegments(value, basePoint, mode) {
 /**
  * Converts a validated `TagSegment` (non-When) into an MDO `mdast` node.
  * @param {TagSegment} tag
- * @returns {DecisionNode | ChoiceNode | ConstraintNode}
+ * @returns {DecisionNode | ChoiceNode | ConstraintNode | ValueNode}
  */
 function buildSelfClosingTagNode(tag) {
   const lineNumber = tag.position.start.line;
@@ -372,6 +373,27 @@ function buildSelfClosingTagNode(tag) {
     return {
       type: "choice",
       id: attrs.id.trim(),
+      raw: tag.raw,
+      position: tag.position,
+    };
+  }
+
+  if (tag.tagName === "Value") {
+    if (tag.isClosing || !tag.isSelfClosing) {
+      throw new Error(
+        `CRITICAL: Body line ${lineNumber}: <Value /> must be self-closing (e.g., <Value expr="sum(cost_usd)" />) or paired (<Value>sum(cost_usd)</Value>).`
+      );
+    }
+    const attrs = parseTagAttributes(tag.attrText, lineNumber, "Value");
+    const keys = Object.keys(attrs);
+    if (keys.length !== 1 || typeof attrs.expr !== "string" || !attrs.expr.trim()) {
+      throw new Error(
+        `CRITICAL: Body line ${lineNumber}: Self-closing <Value /> requires exactly one non-empty attribute: expr="<linearExpr>".`
+      );
+    }
+    return {
+      type: "value",
+      expression: attrs.expr.trim(),
       raw: tag.raw,
       position: tag.position,
     };
@@ -433,9 +455,10 @@ function buildOpeningWhenNode(tag) {
  * Expands a single `html` or `text` child node into typed segments and sub-parsed Markdown nodes.
  * @param {MdastRootContent} child
  * @param {boolean} isBlockContainer
+ * @param {string} rawSource
  * @returns {ExpandedChild[]}
  */
-function expandChildNode(child, isBlockContainer) {
+function expandChildNode(child, isBlockContainer, rawSource) {
   if (child.type !== "html" && child.type !== "text") {
     return [child];
   }
@@ -463,7 +486,7 @@ function expandChildNode(child, isBlockContainer) {
       const subTree = /** @type {MdastRoot} */ (subMarkdownProcessor.parse(seg.value));
       for (const subChild of subTree.children) {
         shiftNodePositions(subChild, seg.startPoint);
-        transformContainer(subChild, isChildBlockContainer(subChild.type));
+        transformContainer(subChild, isChildBlockContainer(subChild.type), rawSource);
         expanded.push(subChild);
       }
     } else {
@@ -569,7 +592,8 @@ function toParagraphPhrasingChildren(nodes) {
       node.type === "decision" ||
       node.type === "choice" ||
       node.type === "when" ||
-      node.type === "constraint"
+      node.type === "constraint" ||
+      node.type === "value"
     ) {
       phrasing.push(node);
       continue;
@@ -587,9 +611,10 @@ function toParagraphPhrasingChildren(nodes) {
  * @param {ExpandedChild[]} slice
  * @param {boolean} trimLeading
  * @param {boolean} trimTrailing
+ * @param {string} rawSource
  * @returns {MdastRootContent | null}
  */
-function buildParagraphSlice(originalParagraph, slice, trimLeading, trimTrailing) {
+function buildParagraphSlice(originalParagraph, slice, trimLeading, trimTrailing, rawSource) {
   if (originalParagraph.type !== "paragraph") {
     return null;
   }
@@ -619,7 +644,7 @@ function buildParagraphSlice(originalParagraph, slice, trimLeading, trimTrailing
     return null;
   }
 
-  const resolvedChildren = toParagraphPhrasingChildren(resolveExpandedItems(trimmed));
+  const resolvedChildren = toParagraphPhrasingChildren(resolveExpandedItems(trimmed, rawSource));
   if (resolvedChildren.length === 0) {
     return null;
   }
@@ -639,9 +664,10 @@ function buildParagraphSlice(originalParagraph, slice, trimLeading, trimTrailing
  * Expands a `paragraph` inside a block container, lifting any unbalanced `<When>` / `</When>`
  * tags (CommonMark absorbs `</When>` into a preceding paragraph when no blank line precedes it).
  * @param {MdastRootContent} paragraph
+ * @param {string} rawSource
  * @returns {ExpandedChild[]}
  */
-function expandParagraphForBlockContainer(paragraph) {
+function expandParagraphForBlockContainer(paragraph, rawSource) {
   if (paragraph.type !== "paragraph" || !Array.isArray(paragraph.children)) {
     return [paragraph];
   }
@@ -651,9 +677,9 @@ function expandParagraphForBlockContainer(paragraph) {
   for (const rawChild of paragraph.children) {
     const child = /** @type {MdastRootContent} */ (rawChild);
     if (!SKIP_NODE_TYPES.has(child.type)) {
-      transformContainer(child, false);
+      transformContainer(child, false, rawSource);
     }
-    items.push(...expandChildNode(child, false));
+    items.push(...expandChildNode(child, false, rawSource));
   }
 
   /** @type {number[]} */
@@ -681,7 +707,7 @@ function expandParagraphForBlockContainer(paragraph) {
   }
 
   if (liftIndices.size === 0) {
-    paragraph.children = toParagraphPhrasingChildren(resolveExpandedItems(items));
+    paragraph.children = toParagraphPhrasingChildren(resolveExpandedItems(items, rawSource));
     return [paragraph];
   }
 
@@ -693,7 +719,7 @@ function expandParagraphForBlockContainer(paragraph) {
 
   for (let idx = 0; idx < items.length; idx += 1) {
     if (liftIndices.has(idx)) {
-      const sliceNode = buildParagraphSlice(paragraph, currentSlice, sawLeadingLift, true);
+      const sliceNode = buildParagraphSlice(paragraph, currentSlice, sawLeadingLift, true, rawSource);
       if (sliceNode) {
         result.push(sliceNode);
       }
@@ -705,7 +731,7 @@ function expandParagraphForBlockContainer(paragraph) {
     }
   }
 
-  const tailNode = buildParagraphSlice(paragraph, currentSlice, sawLeadingLift, false);
+  const tailNode = buildParagraphSlice(paragraph, currentSlice, sawLeadingLift, false, rawSource);
   if (tailNode) {
     result.push(tailNode);
   }
@@ -714,22 +740,109 @@ function expandParagraphForBlockContainer(paragraph) {
 }
 
 /**
- * Resolves balanced `<When>...</When>` blocks and self-closing tags from an expanded item sequence.
+ * Extracts fallback plain text from an mdast node inside `<Value>...</Value>` when offsets are unavailable.
+ * @param {MdastRootContent} node
+ * @returns {string}
+ */
+function extractFallbackValueText(node) {
+  if ("value" in node && typeof node.value === "string") {
+    return node.value;
+  }
+  if ("children" in node && Array.isArray(node.children)) {
+    return node.children.map((c) => extractFallbackValueText(/** @type {MdastRootContent} */ (c))).join("");
+  }
+  return "";
+}
+
+/**
+ * Resolves balanced `<When>...</When>`, `<Value>...</Value>`, and self-closing tags from an expanded item sequence.
  * @param {ExpandedChild[]} flat
+ * @param {string} rawSource
  * @returns {MdastRootContent[]}
  */
-function resolveExpandedItems(flat) {
+function resolveExpandedItems(flat, rawSource) {
   /** @type {MdastRootContent[]} */
   const output = [];
   /** @type {Array<{ node: WhenNode, lineNumber: number }>} */
   const whenStack = [];
+  /** @type {{ tag: TagSegment, lineNumber: number, contentParts: string[] } | null} */
+  let valueOpen = null;
 
   const targetList = () =>
     whenStack.length > 0 ? whenStack[whenStack.length - 1].node.children : output;
 
   for (const item of flat) {
+    if (valueOpen !== null) {
+      if ("kind" in item && item.kind === "tag") {
+        const lineNumber = item.position.start.line;
+        if (item.tagName === "Value" && item.isClosing) {
+          if (item.attrText.length > 0) {
+            throw new Error(
+              `CRITICAL: Body line ${lineNumber}: Closing </Value> tag must not contain attributes.`
+            );
+          }
+          const openStart = valueOpen.tag.position.start.offset;
+          const openEnd = valueOpen.tag.position.end.offset;
+          const closeStart = item.position.start.offset;
+          const closeEnd = item.position.end.offset;
+          const hasOffsets =
+            typeof openStart === "number" &&
+            typeof openEnd === "number" &&
+            typeof closeStart === "number" &&
+            typeof closeEnd === "number" &&
+            rawSource.length >= closeEnd;
+          const expr = hasOffsets
+            ? rawSource.slice(openEnd, closeStart).trim()
+            : valueOpen.contentParts.join("").trim();
+          const raw = hasOffsets
+            ? rawSource.slice(openStart, closeEnd)
+            : `${valueOpen.tag.raw}${valueOpen.contentParts.join("")}${item.raw}`;
+          if (!expr) {
+            throw new Error(
+              `CRITICAL: Body line ${valueOpen.lineNumber}: <Value>...</Value> must contain a non-empty expression.`
+            );
+          }
+          targetList().push({
+            type: "value",
+            expression: expr,
+            raw,
+            position: {
+              start: valueOpen.tag.position.start,
+              end: item.position.end,
+            },
+          });
+          valueOpen = null;
+          continue;
+        }
+        throw new Error(
+          `CRITICAL: Body line ${lineNumber}: Unexpected <${item.isClosing ? "/" : ""}${item.tagName}> inside <Value>...</Value> expression.`
+        );
+      }
+      valueOpen.contentParts.push(extractFallbackValueText(/** @type {MdastRootContent} */ (item)));
+      continue;
+    }
+
     if ("kind" in item && item.kind === "tag") {
       const lineNumber = item.position.start.line;
+      if (item.tagName === "Value") {
+        if (item.isClosing) {
+          throw new Error(
+            `CRITICAL: Body line ${lineNumber}: Unexpected closing </Value> with no matching opening <Value>.`
+          );
+        }
+        if (item.isSelfClosing) {
+          targetList().push(buildSelfClosingTagNode(item));
+          continue;
+        }
+        if (item.attrText.length > 0) {
+          throw new Error(
+            `CRITICAL: Body line ${lineNumber}: Opening <Value> tag must not contain attributes (use <Value>expr</Value> or <Value expr="..." />).`
+          );
+        }
+        valueOpen = { tag: item, lineNumber, contentParts: [] };
+        continue;
+      }
+
       if (item.tagName !== "When") {
         targetList().push(buildSelfClosingTagNode(item));
         continue;
@@ -773,6 +886,12 @@ function resolveExpandedItems(flat) {
     targetList().push(/** @type {MdastRootContent} */ (item));
   }
 
+  if (valueOpen !== null) {
+    throw new Error(
+      `CRITICAL: Body line ${valueOpen.lineNumber}: Unclosed <Value> tag (missing </Value>).`
+    );
+  }
+
   if (whenStack.length > 0) {
     const unclosed = whenStack[whenStack.length - 1];
     throw new Error(
@@ -787,9 +906,10 @@ function resolveExpandedItems(flat) {
  * Recursively parses MDO JSX tags inside container nodes while preserving skip zones.
  * @param {MdastRoot | MdastRootContent} container
  * @param {boolean} isBlockContainer
+ * @param {string} rawSource
  * @returns {void}
  */
-function transformContainer(container, isBlockContainer) {
+function transformContainer(container, isBlockContainer, rawSource) {
   if (SKIP_NODE_TYPES.has(container.type)) {
     return;
   }
@@ -802,17 +922,17 @@ function transformContainer(container, isBlockContainer) {
   for (const rawChild of container.children) {
     const child = /** @type {MdastRootContent} */ (rawChild);
     if (isBlockContainer && child.type === "paragraph") {
-      flat.push(...expandParagraphForBlockContainer(child));
+      flat.push(...expandParagraphForBlockContainer(child, rawSource));
       continue;
     }
     if (!SKIP_NODE_TYPES.has(child.type)) {
-      transformContainer(child, isChildBlockContainer(child.type));
+      transformContainer(child, isChildBlockContainer(child.type), rawSource);
     }
-    const expanded = expandChildNode(child, isBlockContainer);
+    const expanded = expandChildNode(child, isBlockContainer, rawSource);
     flat.push(...expanded);
   }
 
-  container.children = /** @type {never} */ (resolveExpandedItems(flat));
+  container.children = /** @type {never} */ (resolveExpandedItems(flat, rawSource));
 }
 
 /**
@@ -870,7 +990,7 @@ export function remarkDecisions(options = {}) {
       }
     }
 
-    transformContainer(tree, true);
+    transformContainer(tree, true, rawSource);
   };
 }
 
