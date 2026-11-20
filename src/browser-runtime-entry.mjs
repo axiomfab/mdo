@@ -28,7 +28,6 @@ export {
   compileAstConstraints,
   compileMdoClauses,
   solveSatAssignment,
-  optimizePbAssignment,
   resolveMdoSatState,
   evaluateOptionCandidate,
   canLockDecision,

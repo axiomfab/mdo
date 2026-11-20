@@ -1449,10 +1449,10 @@ Tier: <Decision id="tier" /> / TZ: <Decision id="tz" />.
   assert.equal(standardHover.innerHTML, "");
 });
 
-test("PB constraints & CLI solve/strict-validate end-to-end with .mdo frontmatter objective", () => {
+test("PB constraints & CLI solve/strict-validate end-to-end", () => {
   const pbMdo = [
     "---",
-    'title: "PB Cost Optimization Spec"',
+    'title: "PB Cost Constraint Spec"',
     'version: "0.1.0"',
     "decisions:",
     "  lang:",
@@ -1476,8 +1476,6 @@ test("PB constraints & CLI solve/strict-validate end-to-end with .mdo frontmatte
     "constraints:",
     '  - "lang == cpp => store == rocksdb"',
     '  - "10 * (lang == cpp) + 30 * (lang == python) + 20 * (store == rocksdb) + 5 * (store == sqlite) <= 35"',
-    "objective:",
-    '  minimize: "10 * (lang == cpp) + 30 * (lang == python) + 20 * (store == rocksdb) + 5 * (store == sqlite)"',
     "---",
     "",
     "# Spec",
@@ -1495,24 +1493,16 @@ test("PB constraints & CLI solve/strict-validate end-to-end with .mdo frontmatte
   const parsed = parseMdoAst(pbMdo);
   assert.equal(parsed.constraintGraph.pbRules?.length, 1);
   assert.equal(parsed.constraintGraph.resolved.isSatisfiable, true);
-  assert.deepEqual(parsed.constraintGraph.resolved.validCompletion, {
-    lang: "cpp",
-    store: "rocksdb",
-  });
-  assert.deepEqual(parsed.constraintGraph.resolved.objectiveResult, {
-    sense: "min",
-    objectiveValue: 30,
-    optimal: true,
-  });
+  assert.ok(parsed.constraintGraph.resolved.validCompletion);
 
-  // Materializing lang=cpp strips PB constraints referencing lang and cofactors objective cleanly
+  // Materializing lang=cpp strips PB constraints referencing lang cleanly
   const mat = materializeDecisions(pbMdo, {
     decisionIds: ["lang"],
     overrides: { lang: "cpp" },
   });
   assert.doesNotMatch(mat.output, /10 \* \(lang == cpp\)/);
   const reparsedPartial = parseMdoAst(mat.output);
-  assert.equal(reparsedPartial.constraintGraph.resolved.objectiveResult?.objectiveValue, 30);
+  assert.equal(reparsedPartial.constraintGraph.resolved.isSatisfiable, true);
 
   // CLI validate + solve + strict mode
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "mdo-pb-cli-"));
@@ -1526,7 +1516,7 @@ test("PB constraints & CLI solve/strict-validate end-to-end with .mdo frontmatte
       stdout: (m) => valLogs.push(m),
     });
     assert.equal(valRes.command, "validate");
-    assert.match(valLogs[0], /optimal min=30/);
+    assert.match(valLogs[0], /VALID:/);
 
     /** @type {string[]} */
     const solveLogs = [];
@@ -1535,20 +1525,8 @@ test("PB constraints & CLI solve/strict-validate end-to-end with .mdo frontmatte
     });
     assert.equal(solveRes.command, "solve");
     const parsedOut = JSON.parse(solveLogs[0]);
-    assert.equal(parsedOut.optimal, true);
-    assert.equal(parsedOut.objectiveValue, 30);
-    assert.deepEqual(parsedOut.assignment, { lang: "cpp", store: "rocksdb" });
-
-    // Override objective via CLI --max=
-    /** @type {string[]} */
-    const maxLogs = [];
-    runCli(["solve", docPath, "--max=10 * (lang == cpp) + 30 * (lang == python) + 20 * (store == rocksdb) + 5 * (store == sqlite)", "--json"], {
-      stdout: (m) => maxLogs.push(m),
-    });
-    const maxParsed = JSON.parse(maxLogs[0]);
-    assert.equal(maxParsed.sense, "max");
-    assert.equal(maxParsed.objectiveValue, 35);
-    assert.deepEqual(maxParsed.assignment, { lang: "python", store: "sqlite" });
+    assert.equal(parsedOut.satisfiable, true);
+    assert.ok(parsedOut.assignment);
 
     // Strict validation fails on conflicting selections
     const conflictMdo = pbMdo.replace("selected: null", "selected: python").replace("selected: null", "selected: rocksdb");
@@ -1601,8 +1579,6 @@ decisions:
 constraints:
   - "sum(cost) <= 150"
   - "lang.weight <= 1.5"
-objective:
-  minimize: "sum(cost)"
 ---
 
 Stack: <Decision id="lang" /> + <Decision id="store" />.

@@ -3,7 +3,7 @@
  * CLI entrypoint for validating, materializing, compiling, and rendering `.mdo` and `.opt.md` documents.
  * Commands:
  *   validate <input.mdo|input.opt.md|dir> [--strict]
- *   solve <input.mdo|input.opt.md> [--min=<expr>|--max=<expr>] [--keep-selected] [--json]
+ *   solve <input.mdo|input.opt.md> [--keep-selected] [--json]
  *   compile <input.mdo|input.opt.md> [output.md] [--allow-open]
  *   materialize <input.mdo|input.opt.md> [output.mdo|output.opt.md|output.md] [--ids=id1,id2]
  *   render-html <input.mdo|input.opt.md> <output.html>
@@ -21,7 +21,6 @@ import { renderInteractiveHtml } from "../src/html-renderer.mjs";
 import {
   compileMdoClauses,
   solveSatAssignment,
-  optimizePbAssignment,
 } from "../src/sat-solver.mjs";
 import {
   assertSupportedMdoPath,
@@ -51,12 +50,7 @@ function formatValidationSummary(rawSource, label, opts = {}) {
   const total = Object.keys(metadata.decisions).length;
   const locked = Object.values(metadata.decisions).filter((d) => d.status === "locked").length;
   const prefix = label ? `VALID: '${metadata.title}' [${label}]` : `VALID: '${metadata.title}'`;
-  const objSuffix = resolved.objectiveResult
-    ? resolved.objectiveResult.optimal
-      ? `, optimal ${resolved.objectiveResult.sense}=${resolved.objectiveResult.objectiveValue}`
-      : `, objective ${resolved.objectiveResult.sense}=unsatisfiable`
-    : "";
-  return `${prefix} (${total} decisions, ${locked} locked, ${resolved.conflicts.length} conflicts${objSuffix})`;
+  return `${prefix} (${total} decisions, ${locked} locked, ${resolved.conflicts.length} conflicts)`;
 }
 
 /**
@@ -122,17 +116,6 @@ export function runCli(argv, io = {}) {
 
   if (command === "solve") {
     const { metadata } = parseMdoAst(rawSource);
-    const minFlag = flags.find((f) => f.startsWith("--min="));
-    const maxFlag = flags.find((f) => f.startsWith("--max="));
-    if (minFlag && maxFlag) {
-      throw new Error("CRITICAL: Cannot specify both '--min=' and '--max=' in 'solve'.");
-    }
-    const objectiveSpec = minFlag
-      ? { sense: /** @type {"min"} */ ("min"), expr: minFlag.slice("--min=".length).trim() }
-      : maxFlag
-        ? { sense: /** @type {"max"} */ ("max"), expr: maxFlag.slice("--max=".length).trim() }
-        : metadata.objective || null;
-
     const keepSelected = flags.includes("--keep-selected");
     /** @type {Record<string, string | null>} */
     const fixed = {};
@@ -147,18 +130,6 @@ export function runCli(argv, io = {}) {
     }
 
     const asJson = flags.includes("--json");
-    if (objectiveSpec) {
-      const opt = optimizePbAssignment(metadata, objectiveSpec, fixed);
-      if (!opt.satisfiable || !opt.assignment) {
-        throw new Error("CRITICAL: No valid assignment satisfies all constraints.");
-      }
-      const summary = asJson
-        ? JSON.stringify(opt)
-        : `OPTIMAL (${opt.sense}=${opt.objectiveValue}): ${Object.entries(opt.assignment).map(([k, v]) => `${k}=${v}`).join(", ")}`;
-      writeOut(summary);
-      return { command, summary };
-    }
-
     const { domainClauses, constraintRules, pbRules } = compileMdoClauses(metadata);
     const sat = solveSatAssignment(
       metadata.decisions,

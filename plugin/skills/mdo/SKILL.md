@@ -31,7 +31,6 @@ Authoring errors fail fast during validation. Follow every rule below literally:
 - `version` *(optional, default `"0.1.0"`)*: non-empty string when provided.
 - `decisions` *(required)*: mapping of `<decisionId>` -> decision definition.
 - `constraints` *(optional)*: `string[]` of non-empty boolean or Pseudo-Boolean (weighted linear) constraint formulas.
-- `objective` *(optional)*: linear optimization objective (`"min: <expr>"`, `"max: <expr>"`, `{ minimize: "<expr>" }`, `{ maximize: "<expr>" }`, or `{ sense: "min"|"max", expr: "<expr>" }`).
 - `comments` *(optional)*: array of `{ id, target, text, resolved?, quote?, author?, created_at? }` where `id`, `target` (`"general"` or `<decisionId>`), and `text` are non-empty strings and `resolved` is a boolean (default `false`).
 
 ### 4. Decision Object (`decisions.<decisionId>`)
@@ -60,7 +59,7 @@ Authoring errors fail fast during validation. Follow every rule below literally:
 - **Boolean & Pseudo-Boolean formula grammar** (`constraints:`, `<Constraint expr="..." />`, `<When expr="...">`):
   - Atoms: `<decisionId> == <optionId>` and `<decisionId> != <optionId>` using **bare unquoted identifiers** (write `auth_mode == jwt_oidc`, never `auth_mode == 'jwt_oidc'`).
   - Boolean operators: `!`, `&&`, `||`, `=>`, `<=>`, parentheses `(...)`.
-  - Pseudo-Boolean (weighted linear) operators: numeric weights, `+`, `-`, `*`, per-decision numeric attributes `<decisionId>.<attr>`, global numeric attribute aggregates `sum(<attr>)`, and comparisons `<=`, `<`, `>=`, `>`, `==`, `!=` (e.g., `auth_mode.cost + cache_tier.cost <= 15`, `sum(cost) <= 25`, or `objective: { minimize: "sum(cost)" }`). When referencing `<decisionId>.<attr>` or `sum(<attr>)`, every option on a participating decision must define `attributes.<attr>` as a finite number.
+  - Pseudo-Boolean (weighted linear) operators: numeric weights, `+`, `-`, `*`, per-decision numeric attributes `<decisionId>.<attr>`, global numeric attribute aggregates `sum(<attr>)`, and comparisons `<=`, `<`, `>=`, `>`, `==`, `!=` (e.g., `auth_mode.cost + cache_tier.cost <= 15` or `sum(cost) <= 25`). When referencing `<decisionId>.<attr>` or `sum(<attr>)`, every option on a participating decision must define `attributes.<attr>` as a finite number.
 
 ## Minimal Copy-Pasteable `.mdo` Example
 

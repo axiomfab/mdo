@@ -100,7 +100,6 @@ export interface MdoFrontmatterOffsets {
   decisions: Record<string, DecisionFieldOffsets>;
   constraintsBlock?: OffsetSpan;
   constraintItems: OffsetSpan[];
-  objectiveBlock?: OffsetSpan;
   commentsBlock?: OffsetSpan;
   closingFenceStartOffset: number;
 }
@@ -136,23 +135,11 @@ export interface MdoDecisionConfig {
   options: Record<string, MdoOptionConfig>;
 }
 
-export interface PbObjectiveConfig {
-  sense: "min" | "max";
-  expr: string;
-}
-
-export interface PbOptimizationResult {
-  sense: "min" | "max";
-  objectiveValue: number | null;
-  optimal: boolean;
-}
-
 export interface ValidatedMdoMetadata {
   title: string;
   version: string;
   decisions: Record<string, MdoDecisionConfig>;
   constraints: string[];
-  objective?: PbObjectiveConfig;
   comments?: MdoCommentEntry[];
 }
 
@@ -170,7 +157,6 @@ export interface ResolvedDecisionState {
   decisionConflicts: Record<string, string[]>;
   isSatisfiable: boolean;
   validCompletion: Record<string, string> | null;
-  objectiveResult?: PbOptimizationResult;
 }
 
 export interface SatLiteral {

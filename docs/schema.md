@@ -20,7 +20,6 @@ Documents must begin on line 1 with `---`, use 2-space indentation (tabs are for
 - `version` *(string, optional, default `"0.1.0"`)* — Document version string.
 - `decisions` *(object, required)* — Map of `<decisionId>` keys (matching `/^[a-z][a-z0-9_]*$/`) to decision definitions.
 - `constraints` *(string[], optional)* — Boolean and Pseudo-Boolean (weighted linear) constraint expressions checked by the built-in DPLL+PB solver.
-- `objective` *(string | object, optional)* — Linear optimization objective (`"min: <linearExpr>"`, `"max: <linearExpr>"`, `{ minimize: "<linearExpr>" }`, `{ maximize: "<linearExpr>" }`, or `{ sense: "min" | "max", expr: "<linearExpr>" }`) solved via Branch-and-Bound.
 - `comments` *(object[], optional)* — Inline review threads persisted directly in frontmatter.
 
 ### Decision Object (`decisions.<id>`)
@@ -37,7 +36,7 @@ Documents must begin on line 1 with `---`, use 2-space indentation (tabs are for
   - `details` *(string[], optional)* — Neutral factual bullets (parameters, quotas, pricing, fit conditions).
   - `pros` *(string[], optional)* — Positive trade-off bullets (`[]` or omitted when not applicable).
   - `cons` *(string[], optional)* — Negative trade-off bullets (`[]` or omitted when not applicable).
-  - `attributes` *(Record<string, number | string | boolean>, optional)* — Arbitrary per-option metadata keys (matching `/^[a-z][a-z0-9_]*$/`) with finite numeric, non-empty string, or boolean values (e.g., `cost: 120`, `weight: 0.4`, `tier: "native"`, `fips_ready: true`). Rendered as compact pills in option hover cards, emitted in compiled Decision Records, and referenceable in PB constraints/objectives when numeric.
+  - `attributes` *(Record<string, number | string | boolean>, optional)* — Arbitrary per-option metadata keys (matching `/^[a-z][a-z0-9_]*$/`) with finite numeric, non-empty string, or boolean values (e.g., `cost: 120`, `weight: 0.4`, `tier: "native"`, `fips_ready: true`). Rendered as compact pills in option hover cards, emitted in compiled Decision Records, and referenceable in PB constraints when numeric.
 
 ### Boolean & Pseudo-Boolean Constraints (`constraints`)
 
@@ -66,8 +65,6 @@ constraints:
   - "(lang == python || lang == java) => packaging != single_static_binary"
   - "lang.cost + state_store.cost <= 35"
   - "sum(cost) <= 50"
-objective:
-  minimize: "sum(cost)"
 ```
 
 ### Review Comments (`comments`)
