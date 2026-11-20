@@ -234,6 +234,19 @@ export function renderFormulaHast(expr, decisions) {
     };
   }
 
+  /**
+   * @param {string} text
+   * @returns {HastElement}
+   */
+  function buildNumElement(text) {
+    return {
+      type: "element",
+      tagName: "span",
+      properties: { className: ["mdo-formula-num"] },
+      children: [{ type: "text", value: text }],
+    };
+  }
+
   /** @type {Record<string, string>} */
   const binaryOpSymbols = {
     and: "and",
@@ -242,11 +255,24 @@ export function renderFormulaHast(expr, decisions) {
     iff: "⇔",
   };
 
+  /** @type {Record<string, string>} */
+  const pbOpSymbols = {
+    "<=": "≤",
+    "<": "<",
+    ">=": "≥",
+    ">": ">",
+    "==": "=",
+    "!=": "≠",
+  };
+
   /**
    * @param {Record<string, unknown>} node
    * @returns {HastElementContent[]}
    */
   function renderAstTokens(node) {
+    if (node.type === "number") {
+      return [buildNumElement(String(node.value))];
+    }
     if (node.type === "atom") {
       return [buildAtomElement(String(node.decisionId), String(node.optionId), false)];
     }
@@ -266,6 +292,66 @@ export function renderFormulaHast(expr, decisions) {
         buildParenElement(")"),
       ];
     }
+    if (node.type === "linear_neg") {
+      const child = isPlainObject(node.child) ? node.child : null;
+      if (!child) {
+        throw new Error("CRITICAL: Invalid 'linear_neg' AST node in renderFormulaHast.");
+      }
+      const needsParens = child.type !== "number" && child.type !== "linear_mul";
+      return needsParens
+        ? [buildOpElement("-"), buildParenElement("("), ...renderAstTokens(child), buildParenElement(")")]
+        : [buildOpElement("-"), ...renderAstTokens(child)];
+    }
+    if (node.type === "linear_mul") {
+      if (!isPlainObject(node.left) || !isPlainObject(node.right)) {
+        throw new Error("CRITICAL: Invalid 'linear_mul' AST node in renderFormulaHast.");
+      }
+      const left = node.left.type === "number"
+        ? renderAstTokens(node.left)
+        : [buildParenElement("("), ...renderAstTokens(node.left), buildParenElement(")")];
+      const right = node.right.type === "number"
+        ? renderAstTokens(node.right)
+        : [buildParenElement("("), ...renderAstTokens(node.right), buildParenElement(")")];
+      return [
+        ...left,
+        { type: "text", value: " " },
+        buildOpElement("×"),
+        { type: "text", value: " " },
+        ...right,
+      ];
+    }
+    if (node.type === "linear_add" || node.type === "linear_sub") {
+      if (!isPlainObject(node.left) || !isPlainObject(node.right)) {
+        throw new Error(`CRITICAL: Invalid '${node.type}' AST node in renderFormulaHast.`);
+      }
+      const opSym = node.type === "linear_add" ? "+" : "-";
+      const needRParens =
+        node.type === "linear_sub" &&
+        (node.right.type === "linear_add" || node.right.type === "linear_sub");
+      const rightTokens = needRParens
+        ? [buildParenElement("("), ...renderAstTokens(node.right), buildParenElement(")")]
+        : renderAstTokens(node.right);
+      return [
+        ...renderAstTokens(node.left),
+        { type: "text", value: " " },
+        buildOpElement(opSym),
+        { type: "text", value: " " },
+        ...rightTokens,
+      ];
+    }
+    if (node.type === "pb") {
+      if (!isPlainObject(node.left) || !isPlainObject(node.right)) {
+        throw new Error("CRITICAL: Invalid 'pb' AST node in renderFormulaHast.");
+      }
+      const pbSym = pbOpSymbols[String(node.operator)] || String(node.operator);
+      return [
+        ...renderAstTokens(node.left),
+        { type: "text", value: " " },
+        buildOpElement(pbSym),
+        { type: "text", value: " " },
+        ...renderAstTokens(node.right),
+      ];
+    }
 
     const nodeType = String(node.type);
     const opWord = binaryOpSymbols[nodeType];
@@ -279,7 +365,11 @@ export function renderFormulaHast(expr, decisions) {
      */
     function formatSide(sideNode) {
       const sideType = String(sideNode.type);
-      const isBinary = sideType !== "atom" && sideType !== "not";
+      const isBinary =
+        sideType !== "atom" &&
+        sideType !== "not" &&
+        sideType !== "pb" &&
+        sideType !== "number";
       const needsParens =
         isBinary && (sideType !== nodeType || nodeType === "implies" || nodeType === "iff");
       const tokens = renderAstTokens(sideNode);

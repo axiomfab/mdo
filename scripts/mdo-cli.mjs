@@ -2,7 +2,8 @@
 /**
  * CLI entrypoint for validating, materializing, compiling, and rendering `.mdo` and `.opt.md` documents.
  * Commands:
- *   validate <input.mdo|input.opt.md|dir>
+ *   validate <input.mdo|input.opt.md|dir> [--strict]
+ *   solve <input.mdo|input.opt.md> [--min=<expr>|--max=<expr>] [--keep-selected] [--json]
  *   compile <input.mdo|input.opt.md> [output.md] [--allow-open]
  *   materialize <input.mdo|input.opt.md> [output.mdo|output.opt.md|output.md] [--ids=id1,id2]
  *   render-html <input.mdo|input.opt.md> <output.html>
@@ -18,27 +19,44 @@ import {
 } from "../src/compiler.mjs";
 import { renderInteractiveHtml } from "../src/html-renderer.mjs";
 import {
+  compileMdoClauses,
+  solveSatAssignment,
+  optimizePbAssignment,
+} from "../src/sat-solver.mjs";
+import {
   assertSupportedMdoPath,
   discoverMdoFiles,
   isSupportedMdoPath,
   loadMdoFile,
 } from "../src/file-loader.mjs";
 
-const VALID_COMMANDS = new Set(["validate", "compile", "materialize", "render-html"]);
+const VALID_COMMANDS = new Set(["validate", "compile", "materialize", "render-html", "solve"]);
 
 /**
  * Validates a single parsed MDO document string via the unified AST pipeline and returns a human-readable summary.
  * @param {string} rawSource
  * @param {string} [label]
+ * @param {{ strict?: boolean }} [opts={}]
  * @returns {string}
  */
-function formatValidationSummary(rawSource, label) {
+function formatValidationSummary(rawSource, label, opts = {}) {
   const { metadata, constraintGraph } = parseMdoAst(rawSource);
   const resolved = constraintGraph.resolved;
+  if (opts.strict && (!resolved.isSatisfiable || resolved.conflicts.length > 0)) {
+    const detail = resolved.conflicts.length > 0
+      ? resolved.conflicts.join("; ")
+      : "No valid completion exists for current selections.";
+    throw new Error(`CRITICAL: Strict validation failed for '${metadata.title}': ${detail}`);
+  }
   const total = Object.keys(metadata.decisions).length;
   const locked = Object.values(metadata.decisions).filter((d) => d.status === "locked").length;
   const prefix = label ? `VALID: '${metadata.title}' [${label}]` : `VALID: '${metadata.title}'`;
-  return `${prefix} (${total} decisions, ${locked} locked, ${resolved.conflicts.length} conflicts)`;
+  const objSuffix = resolved.objectiveResult
+    ? resolved.objectiveResult.optimal
+      ? `, optimal ${resolved.objectiveResult.sense}=${resolved.objectiveResult.objectiveValue}`
+      : `, objective ${resolved.objectiveResult.sense}=unsatisfiable`
+    : "";
+  return `${prefix} (${total} decisions, ${locked} locked, ${resolved.conflicts.length} conflicts${objSuffix})`;
 }
 
 /**
@@ -50,7 +68,7 @@ function formatValidationSummary(rawSource, label) {
 export function runCli(argv, io = {}) {
   if (!Array.isArray(argv) || argv.length < 2) {
     throw new Error(
-      "CRITICAL: Usage: mdo-cli <validate|compile|materialize|render-html> <input.mdo|input.opt.md> [output] [flags]"
+      "CRITICAL: Usage: mdo-cli <validate|compile|materialize|render-html|solve> <input.mdo|input.opt.md> [output] [flags]"
     );
   }
   if (typeof io !== "object" || io === null || Array.isArray(io)) {
@@ -67,7 +85,7 @@ export function runCli(argv, io = {}) {
   }
   if (!VALID_COMMANDS.has(command)) {
     throw new Error(
-      `CRITICAL: Unknown CLI command '${command}' (expected: validate, compile, materialize, render-html).`
+      `CRITICAL: Unknown CLI command '${command}' (expected: validate, compile, materialize, render-html, solve).`
     );
   }
   if (typeof inputPath !== "string" || !inputPath.trim()) {
@@ -78,6 +96,7 @@ export function runCli(argv, io = {}) {
   const positional = rest.filter((arg) => !arg.startsWith("--"));
 
   if (command === "validate") {
+    const strict = flags.includes("--strict");
     const resolvedInput = path.resolve(inputPath.trim());
     if (fs.existsSync(resolvedInput) && fs.statSync(resolvedInput).isDirectory()) {
       const docs = discoverMdoFiles(resolvedInput);
@@ -88,18 +107,73 @@ export function runCli(argv, io = {}) {
       }
       for (const doc of docs) {
         const { rawSource } = loadMdoFile(doc.path);
-        writeOut(formatValidationSummary(rawSource, doc.relPath));
+        writeOut(formatValidationSummary(rawSource, doc.relPath, { strict }));
       }
       return { command, summary: `VALIDATED ${docs.length} documents` };
     }
 
     const { rawSource } = loadMdoFile(inputPath);
-    const summary = formatValidationSummary(rawSource);
+    const summary = formatValidationSummary(rawSource, undefined, { strict });
     writeOut(summary);
     return { command, summary };
   }
 
   const { rawSource } = loadMdoFile(inputPath);
+
+  if (command === "solve") {
+    const { metadata } = parseMdoAst(rawSource);
+    const minFlag = flags.find((f) => f.startsWith("--min="));
+    const maxFlag = flags.find((f) => f.startsWith("--max="));
+    if (minFlag && maxFlag) {
+      throw new Error("CRITICAL: Cannot specify both '--min=' and '--max=' in 'solve'.");
+    }
+    const objectiveSpec = minFlag
+      ? { sense: /** @type {"min"} */ ("min"), expr: minFlag.slice("--min=".length).trim() }
+      : maxFlag
+        ? { sense: /** @type {"max"} */ ("max"), expr: maxFlag.slice("--max=".length).trim() }
+        : metadata.objective || null;
+
+    const keepSelected = flags.includes("--keep-selected");
+    /** @type {Record<string, string | null>} */
+    const fixed = {};
+    for (const [id, d] of Object.entries(metadata.decisions)) {
+      if (d.status === "locked" && typeof d.selected === "string") {
+        fixed[id] = d.selected;
+      } else if (keepSelected && typeof d.selected === "string") {
+        fixed[id] = d.selected;
+      } else {
+        fixed[id] = null;
+      }
+    }
+
+    const asJson = flags.includes("--json");
+    if (objectiveSpec) {
+      const opt = optimizePbAssignment(metadata, objectiveSpec, fixed);
+      if (!opt.satisfiable || !opt.assignment) {
+        throw new Error("CRITICAL: No valid assignment satisfies all constraints.");
+      }
+      const summary = asJson
+        ? JSON.stringify(opt)
+        : `OPTIMAL (${opt.sense}=${opt.objectiveValue}): ${Object.entries(opt.assignment).map(([k, v]) => `${k}=${v}`).join(", ")}`;
+      writeOut(summary);
+      return { command, summary };
+    }
+
+    const { domainClauses, constraintRules, pbRules } = compileMdoClauses(metadata);
+    const sat = solveSatAssignment(
+      metadata.decisions,
+      [...domainClauses, ...constraintRules.map((r) => r.literals), ...pbRules],
+      fixed
+    );
+    if (!sat.satisfiable || !sat.assignment) {
+      throw new Error("CRITICAL: No valid assignment satisfies all constraints.");
+    }
+    const summary = asJson
+      ? JSON.stringify(sat)
+      : `SOLVED: ${Object.entries(sat.assignment).map(([k, v]) => `${k}=${v}`).join(", ")}`;
+    writeOut(summary);
+    return { command, summary };
+  }
 
   if (command === "compile") {
     const allowOpen = flags.includes("--allow-open");

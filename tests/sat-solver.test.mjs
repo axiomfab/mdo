@@ -3,8 +3,12 @@ import assert from "node:assert/strict";
 import {
   tokenizeConstraintExpr,
   parseConstraintExpr,
+  parseLinearExpr,
+  collectConstraintDecisionIds,
+  compileAstConstraints,
   compileMdoClauses,
   solveSatAssignment,
+  optimizePbAssignment,
   resolveMdoSatState,
   evaluateOptionCandidate,
   canLockDecision,
@@ -262,4 +266,181 @@ test("formatConstraintExpr renders human-readable labels and fails fast on inval
   assert.throws(() => formatConstraintExpr("", meta.decisions), /non-empty string/);
   // @ts-expect-error testing runtime check
   assert.throws(() => formatConstraintExpr("lang == cpp", null), /decisions must be a plain object/);
+});
+
+test("tokenizeConstraintExpr & parseConstraintExpr support Pseudo-Boolean weighted linear syntax and reject invalid PB forms", () => {
+  const meta = makeBaseMetadata();
+  const pbTokens = tokenizeConstraintExpr("2 * (lang == cpp) + 3 * (state_store == rocksdb) - 1.5 * (packaging == deb) <= 4.5");
+  assert.ok(pbTokens.some((t) => t.type === "NUMBER" && t.value === "2"));
+  assert.ok(pbTokens.some((t) => t.type === "STAR"));
+  assert.ok(pbTokens.some((t) => t.type === "PLUS"));
+  assert.ok(pbTokens.some((t) => t.type === "MINUS"));
+  assert.ok(pbTokens.some((t) => t.type === "LTE"));
+
+  // Weighted linear AST, implicit weight, bare atom sum, and boolean-PB composition
+  const ast1 = parseConstraintExpr("2 * (lang == cpp) + 3 * (state_store == rocksdb) <= 4", meta.decisions);
+  assert.equal(ast1.type, "pb");
+  assert.equal(ast1.operator, "<=");
+  assert.deepEqual(collectConstraintDecisionIds(ast1).sort(), ["lang", "state_store"]);
+
+  const ast2 = parseConstraintExpr("lang == cpp => (state_store == rocksdb + packaging == oci >= 1)", meta.decisions);
+  assert.equal(ast2.type, "implies");
+
+  const ast3 = parseConstraintExpr("2 * lang == cpp + 3 * state_store == rocksdb == 5", meta.decisions);
+  assert.equal(ast3.type, "pb");
+  assert.equal(ast3.operator, "==");
+
+  const lin = parseLinearExpr("10 * (lang == cpp) + 25 * (lang == python) - 2 * (packaging == deb) + 5", meta.decisions);
+  assert.equal(lin.linear.constant, 5);
+  assert.equal(lin.linear.terms.length, 3);
+
+  // Formatting PB constraints
+  assert.equal(
+    formatConstraintExpr("2 * (lang == cpp) + (state_store == rocksdb) <= 3", meta.decisions),
+    "2 × (Language = C++20) + Local Store = RocksDB LSM ≤ 3"
+  );
+
+  // Failure paths
+  assert.throws(() => tokenizeConstraintExpr("12. * (lang == cpp)"), /Invalid number literal/);
+  assert.throws(() => tokenizeConstraintExpr("12abc <= 1"), /Invalid number literal/);
+  assert.throws(() => parseConstraintExpr("2 * (lang == cpp) + 1", meta.decisions), /must be compared/);
+  assert.throws(() => parseConstraintExpr("1 <= (lang == cpp) <= 2", meta.decisions), /Chained comparisons/);
+  assert.throws(() => parseConstraintExpr("(lang == cpp) * (state_store == rocksdb) <= 1", meta.decisions), /Non-linear multiplication/);
+  assert.throws(() => parseConstraintExpr("(lang == cpp) == (state_store == rocksdb)", meta.decisions), /use '<=>' for equivalence/);
+  assert.throws(() => parseLinearExpr("2 * (lang == cpp) <= 3", meta.decisions), /must be a weighted linear sum/);
+});
+
+test("PB solver handles domain-aware PB propagation, reified PB disjunctions, compound terms, and decimal weights", () => {
+  const meta = makeBaseMetadata();
+  meta.decisions.lang.selected = null;
+  meta.decisions.state_store.selected = null;
+  meta.decisions.packaging.selected = null;
+
+  // Decimal exactness: 0.1 + 0.2 <= 0.3 is SAT when both selected; < 0.3 forces at least one false
+  const astDecLe = parseConstraintExpr("0.1 * (lang == cpp) + 0.2 * (packaging == oci) <= 0.3", meta.decisions);
+  const satDec = solveSatAssignment(
+    meta.decisions,
+    [...compileMdoClauses(meta).domainClauses, compileAstConstraints(astDecLe)],
+    { lang: "cpp", packaging: "oci" }
+  );
+  assert.equal(satDec.satisfiable, true);
+
+  const astDecLt = parseConstraintExpr("0.1 * (lang == cpp) + 0.2 * (packaging == oci) < 0.3", meta.decisions);
+  const unsatDec = solveSatAssignment(
+    meta.decisions,
+    [...compileMdoClauses(meta).domainClauses, compileAstConstraints(astDecLt)],
+    { lang: "cpp", packaging: "oci" }
+  );
+  assert.equal(unsatDec.satisfiable, false);
+
+  // Reified PB inside implication + compound conjunction term inside PB
+  const hybridMeta = makeBaseMetadata();
+  hybridMeta.decisions.lang.selected = null;
+  hybridMeta.decisions.state_store.selected = null;
+  hybridMeta.decisions.packaging.selected = null;
+  hybridMeta.constraints = [
+    "lang == cpp => (2 * (state_store == rocksdb) + 2 * (packaging == oci) >= 4)",
+    "3 * (lang == cpp && packaging == oci) + 2 * (state_store == sqlite) <= 3",
+  ];
+  const compiled = compileMdoClauses(hybridMeta);
+  const allConstraints = [
+    ...compiled.domainClauses,
+    ...compiled.constraintRules.map((r) => r.literals),
+    ...compiled.pbRules,
+  ];
+  // With lang == cpp, first constraint forces rocksdb + oci, second gives 3*1 + 2*0 <= 3 (SAT)
+  const satCpp = solveSatAssignment(hybridMeta.decisions, allConstraints, { lang: "cpp" });
+  assert.equal(satCpp.satisfiable, true);
+  assert.equal(satCpp.assignment?.state_store, "rocksdb");
+  assert.equal(satCpp.assignment?.packaging, "oci");
+
+  // With lang == cpp && state_store == sqlite: violates first constraint -> UNSAT
+  const unsatCppSqlite = solveSatAssignment(hybridMeta.decisions, allConstraints, { lang: "cpp", state_store: "sqlite" });
+  assert.equal(unsatCppSqlite.satisfiable, false);
+});
+
+test("optimizePbAssignment finds exact min and max solutions under mixed SAT + PB constraints", () => {
+  const meta = makeBaseMetadata();
+  meta.decisions.lang.selected = null;
+  meta.decisions.state_store.selected = null;
+  meta.decisions.packaging.selected = null;
+  meta.constraints = [
+    "lang == cpp => state_store == rocksdb",
+    "10 * (lang == cpp) + 30 * (lang == python) + 20 * (state_store == rocksdb) + 5 * (state_store == sqlite) + 15 * (state_store == duckdb) + 10 * (packaging == oci) + 2 * (packaging == deb) <= 37",
+  ];
+
+  const costExpr = "10 * (lang == cpp) + 30 * (lang == python) + 20 * (state_store == rocksdb) + 5 * (state_store == sqlite) + 15 * (state_store == duckdb) + 10 * (packaging == oci) + 2 * (packaging == deb)";
+
+  // Minimum cost: cpp (10) + rocksdb (20) + deb (2) = 32 (note python+sqlite+deb = 37)
+  const minRes = optimizePbAssignment(meta, { sense: "min", expr: costExpr });
+  assert.equal(minRes.satisfiable, true);
+  assert.equal(minRes.optimal, true);
+  assert.equal(minRes.sense, "min");
+  assert.equal(minRes.objectiveValue, 32);
+  assert.deepEqual(minRes.assignment, { lang: "cpp", state_store: "rocksdb", packaging: "deb" });
+
+  // Maximum cost within budget <= 37: python (30) + sqlite (5) + deb (2) = 37
+  const maxRes = optimizePbAssignment(meta, `max: ${costExpr}`);
+  assert.equal(maxRes.satisfiable, true);
+  assert.equal(maxRes.optimal, true);
+  assert.equal(maxRes.sense, "max");
+  assert.equal(maxRes.objectiveValue, 37);
+  assert.deepEqual(maxRes.assignment, { lang: "python", state_store: "sqlite", packaging: "deb" });
+
+  // Fixed selection overrides optimal choice cleanly
+  const fixedMin = optimizePbAssignment(meta, { minimize: costExpr }, { packaging: "oci" });
+  assert.equal(fixedMin.satisfiable, false); // cpp+rocksdb+oci=40 > 37, python+sqlite+oci=45 > 37
+
+  // Negative & constant objective terms
+  const negObj = optimizePbAssignment(meta, { maximize: "100 - 10 * (lang == cpp) - 30 * (lang == python)" });
+  assert.equal(negObj.satisfiable, true);
+  assert.equal(negObj.objectiveValue, 90);
+
+  // Failure paths
+  assert.throws(() => optimizePbAssignment(null, "min: lang == cpp"), /CRITICAL/);
+  assert.throws(() => optimizePbAssignment(meta, "invalid objective"), /must start with 'min:' or 'max:'/);
+});
+
+test("resolveMdoSatState, evaluateOptionCandidate, and canLockDecision enforce PB constraints", () => {
+  const meta = makeBaseMetadata();
+  meta.decisions.lang.selected = "cpp";
+  meta.decisions.state_store.selected = null;
+  meta.decisions.packaging.selected = null;
+  meta.constraints = [
+    "2 * (lang == cpp) + 3 * (packaging == deb) <= 3",
+    "5 * (lang == cpp) + 4 * (state_store == rocksdb) + 2 * (state_store == sqlite) + 2 * (state_store == duckdb) <= 9",
+  ];
+
+  // 2*(lang==cpp) + 3*(packaging==deb) <= 3 with lang=cpp eliminates packaging=deb -> propagates packaging=oci!
+  const resolved = resolveMdoSatState(meta);
+  assert.equal(resolved.effectiveSelections.packaging, "oci");
+  assert.equal(resolved.isSatisfiable, true);
+  assert.equal(resolved.conflicts.length, 0);
+
+  // Candidate check warns when picking packaging=deb under lang=cpp
+  const candWarn = evaluateOptionCandidate(meta, resolved.effectiveSelections, "packaging", "deb");
+  assert.equal(candWarn.wouldConflict, true);
+  assert.ok(candWarn.reasons.length > 0);
+
+  // Lock guard blocks locking packaging=deb when lang=cpp is locked
+  meta.decisions.lang.status = "locked";
+  const blockedLock = canLockDecision(meta, "packaging", "deb");
+  assert.equal(blockedLock.canLock, false);
+  assert.match(blockedLock.reason, /Cannot lock/);
+
+  const allowedLock = canLockDecision(meta, "packaging", "oci");
+  assert.equal(allowedLock.canLock, true);
+
+  // Symmetric PB conflict highlighting when both open and lock anchor when one locked
+  meta.decisions.lang.status = "open";
+  meta.decisions.packaging.selected = "deb";
+  const conflictOpen = resolveMdoSatState(meta);
+  assert.equal(conflictOpen.isSatisfiable, false);
+  assert.ok(conflictOpen.decisionConflicts.lang.length > 0);
+  assert.ok(conflictOpen.decisionConflicts.packaging.length > 0);
+
+  meta.decisions.lang.status = "locked";
+  const conflictLocked = resolveMdoSatState(meta);
+  assert.equal(conflictLocked.decisionConflicts.lang.length, 0);
+  assert.ok(conflictLocked.decisionConflicts.packaging.length > 0);
 });

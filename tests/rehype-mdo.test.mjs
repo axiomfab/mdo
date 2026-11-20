@@ -451,6 +451,14 @@ test("renderFormulaHast — happy path renders boxed atoms, operators, parenthes
     name: "TypeError",
     message: /requires a decisions map/,
   });
+
+  // Pseudo-Boolean weighted linear formula HAST rendering
+  const pbHtml = renderFormulaHtml("2 * (lang == ts) + (cache == redis) <= 2", metadata.decisions);
+  assert.match(pbHtml, /<span class="mdo-formula-num">2<\/span>/);
+  assert.match(pbHtml, /<span class="mdo-formula-op">×<\/span>/);
+  assert.match(pbHtml, /<span class="mdo-formula-op">\+<\/span>/);
+  assert.match(pbHtml, /<span class="mdo-formula-op">≤<\/span>/);
+  assert.match(pbHtml, /data-decision-id="lang" data-option-id="ts"/);
 });
 
 test("starter-template.opt.md strips settled 0/1 clauses and narrows Section 3 when exposure is selected", () => {

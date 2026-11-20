@@ -328,3 +328,69 @@ test("simplifyWhenExpression — happy path (cofactoring, tautology/contradictio
     { message: /invalid option 'bogus'/ }
   );
 });
+
+test("evaluateWhenExpression, analyzeWhenBranchGroup, and simplifyWhenExpression support Pseudo-Boolean expressions", () => {
+  const pbMeta = {
+    ...BASE_META,
+    constraints: [
+      ...BASE_META.constraints,
+      "2 * (lang == cpp) + 2 * (protocol == grpc) <= 4",
+    ],
+  };
+
+  // Contingent PB expression when lang & protocol are open/unselected
+  const contingent = evaluateWhenExpression(
+    "2 * (lang == cpp) + (protocol == grpc) >= 2",
+    pbMeta,
+    { lang: null, protocol: null }
+  );
+  assert.equal(contingent.status, "unknown");
+  assert.equal(contingent.canBeTrue, true);
+  assert.equal(contingent.canBeFalse, true);
+  assert.deepEqual(contingent.referencedDecisions.sort(), ["lang", "protocol"]);
+
+  // Entailed true when lang == cpp
+  const entailed = evaluateWhenExpression(
+    "2 * (lang == cpp) + (protocol == grpc) >= 2",
+    pbMeta,
+    { lang: "cpp", protocol: null }
+  );
+  assert.equal(entailed.status, "true");
+
+  // Impossible false when lang == java (0 + at most 1 < 2)
+  const impossible = evaluateWhenExpression(
+    "2 * (lang == cpp) + (protocol == grpc) >= 2",
+    pbMeta,
+    { lang: "java", protocol: null }
+  );
+  assert.equal(impossible.status, "false");
+
+  // Complementary PB branches form an exhaustive mutually-exclusive branch group
+  const group = analyzeWhenBranchGroup(
+    [
+      "2 * (lang == cpp) + (protocol == grpc) >= 2",
+      "2 * (lang == cpp) + (protocol == grpc) < 2",
+    ],
+    pbMeta,
+    { lang: null, protocol: null }
+  );
+  assert.equal(group.mutuallyExclusive, true);
+  assert.equal(group.exhaustive, true);
+  assert.equal(group.cardinality, "exactly_one");
+
+  // Cofactoring PB <When> expression during partial materialization
+  const cofactored = simplifyWhenExpression(
+    "2 * (lang == cpp) + (protocol == grpc) >= 3",
+    pbMeta,
+    { lang: "cpp" }
+  );
+  assert.equal(cofactored.result, "expr");
+  assert.ok(cofactored.expression && cofactored.expression.includes("protocol == grpc"));
+
+  const collapsed = simplifyWhenExpression(
+    "2 * (lang == cpp) + (protocol == grpc) >= 2",
+    pbMeta,
+    { lang: "cpp" }
+  );
+  assert.equal(collapsed.result, "true");
+});

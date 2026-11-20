@@ -30,7 +30,8 @@ Authoring errors fail fast during validation. Follow every rule below literally:
 - `title` *(required)*: non-empty string.
 - `version` *(optional, default `"0.1.0"`)*: non-empty string when provided.
 - `decisions` *(required)*: mapping of `<decisionId>` -> decision definition.
-- `constraints` *(optional)*: `string[]` of non-empty boolean constraint formulas.
+- `constraints` *(optional)*: `string[]` of non-empty boolean or Pseudo-Boolean (weighted linear) constraint formulas.
+- `objective` *(optional)*: linear optimization objective (`"min: <expr>"`, `"max: <expr>"`, `{ minimize: "<expr>" }`, `{ maximize: "<expr>" }`, or `{ sense: "min"|"max", expr: "<expr>" }`).
 - `comments` *(optional)*: array of `{ id, target, text, resolved?, quote?, author?, created_at? }` where `id`, `target` (`"general"` or `<decisionId>`), and `text` are non-empty strings and `resolved` is a boolean (default `false`).
 
 ### 4. Decision Object (`decisions.<decisionId>`)
@@ -56,9 +57,10 @@ Authoring errors fail fast during validation. Follow every rule below literally:
   - `<Constraint expr="<booleanExpr>" />` — **must be self-closing (`/>`)**; accepts only `expr`.
   - `<When expr="<booleanExpr>">...</When>` — **must NOT be self-closing**; requires matching `</When>` (with no attributes) and accepts only `expr`. Adjacent contingent blocks verified as mutually exclusive by SAT automatically collapse into a 1-line `1 of k` / `0–1 of k` switcher in **`Preview`** and simplify during partial materialization.
 - **Skip zones:** Tags inside fenced code blocks (```` ``` ````, `~~~`) and inline backtick spans (`` `...` ``) are ignored as literal code. Never wrap live `<Decision />` or `<Choice />` tags in backticks.
-- **Boolean formula grammar** (`constraints:`, `<Constraint expr="..." />`, `<When expr="...">`):
+- **Boolean & Pseudo-Boolean formula grammar** (`constraints:`, `<Constraint expr="..." />`, `<When expr="...">`):
   - Atoms: `<decisionId> == <optionId>` and `<decisionId> != <optionId>` using **bare unquoted identifiers** (write `auth_mode == jwt_oidc`, never `auth_mode == 'jwt_oidc'`).
-  - Operators: `!`, `&&`, `||`, `=>`, `<=>`, parentheses `(...)`.
+  - Boolean operators: `!`, `&&`, `||`, `=>`, `<=>`, parentheses `(...)`.
+  - Pseudo-Boolean (weighted linear) operators: numeric weights, `+`, `-`, `*`, and comparisons `<=`, `<`, `>=`, `>`, `==`, `!=` (e.g., `10 * (auth_mode == jwt_oidc) + 5 * (cache_tier == redis_cluster) <= 12`).
 
 ## Minimal Copy-Pasteable `.mdo` Example
 

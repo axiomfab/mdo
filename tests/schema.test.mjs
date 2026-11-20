@@ -311,3 +311,47 @@ test("resolveDecisionState — failure path 2: rejects unknown decision ID or un
     message: /Override for 'lang' references unknown option 'rust'/,
   });
 });
+
+test("validateMdoMetadata & resolveDecisionState — supports PB constraints and optional objective optimization", () => {
+  const meta = makeValidMetadata();
+  meta.decisions.lang.status = "open";
+  meta.decisions.lang.selected = null;
+  meta.decisions.store.selected = null;
+  meta.constraints = [
+    "10 * (lang == cpp) + 30 * (lang == python) + 15 * (store == rocksdb) + 5 * (store == sqlite) <= 35",
+  ];
+  meta.objective = {
+    minimize: "10 * (lang == cpp) + 30 * (lang == python) + 15 * (store == rocksdb) + 5 * (store == sqlite)",
+  };
+
+  const validated = validateMdoMetadata(meta);
+  assert.deepEqual(validated.objective, {
+    sense: "min",
+    expr: meta.objective.minimize,
+  });
+
+  const resolved = resolveDecisionState(validated);
+  assert.equal(resolved.isSatisfiable, true);
+  assert.deepEqual(resolved.validCompletion, { lang: "cpp", store: "sqlite", packaging: "oci" });
+  assert.deepEqual(resolved.objectiveResult, {
+    sense: "min",
+    objectiveValue: 15,
+    optimal: true,
+  });
+
+  // String objective shorthand & failure paths
+  const maxMeta = makeValidMetadata();
+  maxMeta.objective = "max: 10 * (lang == cpp) + 30 * (lang == python)";
+  assert.equal(validateMdoMetadata(maxMeta).objective?.sense, "max");
+
+  const badObj = makeValidMetadata();
+  badObj.objective = "bad_sense: lang == cpp";
+  assert.throws(() => validateMdoMetadata(badObj), {
+    name: "TypeError",
+    message: /objective string must use 'min: <linearExpr>'/,
+  });
+
+  const badObjExpr = makeValidMetadata();
+  badObjExpr.objective = { minimize: "lang == cpp <= 1" };
+  assert.throws(() => validateMdoMetadata(badObjExpr), /must be a weighted linear sum/);
+});

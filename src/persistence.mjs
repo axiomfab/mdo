@@ -8,7 +8,12 @@
 import { visit } from "unist-util-visit";
 import { formatCommentsYamlBlock } from "./frontmatter.mjs";
 import { computeConfidencePercentages } from "./schema.mjs";
-import { parseConstraintExpr } from "./sat-solver.mjs";
+import {
+  parseConstraintExpr,
+  parseLinearExpr,
+  collectConstraintDecisionIds,
+  normalizeLinearAst,
+} from "./sat-solver.mjs";
 import { resolveChoiceValue } from "./rehype-mdo.mjs";
 import { evaluateWhenExpression, simplifyWhenExpression } from "./when-evaluator.mjs";
 
@@ -432,32 +437,6 @@ export function spliceCommentsUpdate(rawSource, comments, parsedAst) {
 }
 
 /**
- * Recursively collects decision IDs referenced inside a boolean constraint AST.
- * @param {Record<string, unknown>} node
- * @param {Set<string>} out
- * @returns {void}
- */
-function collectExprDecisionIds(node, out) {
-  if (!isPlainObject(node)) {
-    return;
-  }
-  if (node.type === "atom" && typeof node.decisionId === "string") {
-    out.add(node.decisionId);
-    return;
-  }
-  if (node.type === "not" && isPlainObject(node.child)) {
-    collectExprDecisionIds(node.child, out);
-    return;
-  }
-  if (isPlainObject(node.left)) {
-    collectExprDecisionIds(node.left, out);
-  }
-  if (isPlainObject(node.right)) {
-    collectExprDecisionIds(node.right, out);
-  }
-}
-
-/**
  * Checks whether a constraint expression references at least one materialized decision ID.
  * @param {string} expr
  * @param {ValidatedMdoMetadata} metadata
@@ -466,15 +445,128 @@ function collectExprDecisionIds(node, out) {
  */
 function constraintReferencesMaterializedDecision(expr, metadata, targetSet) {
   const ast = parseConstraintExpr(expr, metadata.decisions);
-  /** @type {Set<string>} */
-  const ids = new Set();
-  collectExprDecisionIds(ast, ids);
-  for (const id of ids) {
+  for (const id of collectConstraintDecisionIds(ast)) {
     if (targetSet.has(id)) {
       return true;
     }
   }
   return false;
+}
+
+/**
+ * Cofactors a linear objective AST against materialized decisions and serializes the residual expression.
+ * Returns `null` when no remaining decision terms survive.
+ * @param {string} expr
+ * @param {ValidatedMdoMetadata} metadata
+ * @param {Set<string>} targetSet
+ * @param {Record<string, string | null>} effectiveSelections
+ * @returns {{ changed: boolean, newExpr: string | null }}
+ */
+function cofactorObjectiveForMaterialization(expr, metadata, targetSet, effectiveSelections) {
+  const { ast } = parseLinearExpr(expr, metadata.decisions);
+  const refs = collectConstraintDecisionIds(ast);
+  if (!refs.some((id) => targetSet.has(id))) {
+    return { changed: false, newExpr: expr };
+  }
+
+  /**
+   * @param {Record<string, unknown>} node
+   * @returns {Record<string, unknown>}
+   */
+  function cofactorBool(node) {
+    if (node.type === "const" || node.type === "number") return node;
+    if (node.type === "atom") {
+      const decId = String(node.decisionId);
+      if (!targetSet.has(decId)) return node;
+      return { type: "const", value: effectiveSelections[decId] === String(node.optionId) };
+    }
+    if (node.type === "not") {
+      const c = cofactorBool(/** @type {Record<string, unknown>} */ (node.child));
+      if (c.type === "const") return { type: "const", value: !c.value };
+      return { type: "not", child: c };
+    }
+    if (node.type === "linear_neg") {
+      const c = cofactorBool(/** @type {Record<string, unknown>} */ (node.child));
+      if (c.type === "const") return { type: "number", value: c.value ? -1 : 0 };
+      return { type: "linear_neg", child: c };
+    }
+    if (node.type === "linear_add" || node.type === "linear_sub" || node.type === "linear_mul") {
+      const l = cofactorBool(/** @type {Record<string, unknown>} */ (node.left));
+      const r = cofactorBool(/** @type {Record<string, unknown>} */ (node.right));
+      return {
+        type: node.type,
+        left: l.type === "const" ? { type: "number", value: l.value ? 1 : 0 } : l,
+        right: r.type === "const" ? { type: "number", value: r.value ? 1 : 0 } : r,
+      };
+    }
+    const l = cofactorBool(/** @type {Record<string, unknown>} */ (node.left));
+    const r = cofactorBool(/** @type {Record<string, unknown>} */ (node.right));
+    if (node.type === "and") {
+      if ((l.type === "const" && !l.value) || (r.type === "const" && !r.value)) return { type: "const", value: false };
+      if (l.type === "const" && l.value) return r;
+      if (r.type === "const" && r.value) return l;
+    } else if (node.type === "or") {
+      if ((l.type === "const" && l.value) || (r.type === "const" && r.value)) return { type: "const", value: true };
+      if (l.type === "const" && !l.value) return r;
+      if (r.type === "const" && !r.value) return l;
+    }
+    return { type: node.type, left: l, right: r };
+  }
+
+  /**
+   * @param {Record<string, unknown>} node
+   * @returns {string}
+   */
+  function fmtBool(node) {
+    if (node.type === "atom") return `${String(node.decisionId)} == ${String(node.optionId)}`;
+    if (node.type === "not") {
+      const c = /** @type {Record<string, unknown>} */ (node.child);
+      if (c.type === "atom") return `${String(c.decisionId)} != ${String(c.optionId)}`;
+      return `!(${fmtBool(c)})`;
+    }
+    /** @type {Record<string, string>} */
+    const syms = { and: "&&", or: "||", implies: "=>", iff: "<=>" };
+    const sym = syms[String(node.type)] || String(node.type);
+    return `${fmtBool(/** @type {Record<string, unknown>} */ (node.left))} ${sym} ${fmtBool(/** @type {Record<string, unknown>} */ (node.right))}`;
+  }
+
+  const cofactored = cofactorBool(ast);
+  const normalized = normalizeLinearAst(
+    cofactored.type === "const" ? { type: "number", value: cofactored.value ? 1 : 0 } : cofactored
+  );
+
+  // Filter any terms whose expr collapsed to boolean const (folding them into constant)
+  let constant = normalized.constant;
+  /** @type {Array<{ coeff: number, expr: Record<string, unknown> }>} */
+  const keptTerms = [];
+  for (const t of normalized.terms) {
+    if (t.expr.type === "const") {
+      if (t.expr.value) constant += t.coeff;
+    } else {
+      keptTerms.push(t);
+    }
+  }
+
+  if (keptTerms.length === 0) {
+    return { changed: true, newExpr: null };
+  }
+
+  /** @type {string[]} */
+  const parts = [];
+  if (constant !== 0) {
+    parts.push(String(constant));
+  }
+  for (const t of keptTerms) {
+    const absCoeff = Math.abs(t.coeff);
+    const termBody = `(${fmtBool(t.expr)})`;
+    const termStr = absCoeff === 1 ? termBody : `${absCoeff} * ${termBody}`;
+    if (parts.length === 0) {
+      parts.push(t.coeff < 0 ? `-${termStr}` : termStr);
+    } else {
+      parts.push(t.coeff < 0 ? `- ${termStr}` : `+ ${termStr}`);
+    }
+  }
+  return { changed: true, newExpr: parts.join(" ") };
 }
 
 /**
@@ -1053,6 +1145,32 @@ export function spliceMaterializeDecisions(rawSource, options = {}) {
               newText: replacement,
             });
           }
+        }
+      }
+    }
+
+    const objectiveBlock = frontmatterOffsets.objectiveBlock;
+    if (objectiveBlock && metadata.objective) {
+      const cofactoredObj = cofactorObjectiveForMaterialization(
+        metadata.objective.expr,
+        metadata,
+        targetSet,
+        resolved.effectiveSelections
+      );
+      if (cofactoredObj.changed) {
+        if (cofactoredObj.newExpr === null) {
+          edits.push({
+            startOffset: objectiveBlock.startOffset,
+            endOffset: objectiveBlock.endOffset,
+            newText: "",
+          });
+        } else {
+          const keyName = metadata.objective.sense === "min" ? "minimize" : "maximize";
+          edits.push({
+            startOffset: objectiveBlock.startOffset,
+            endOffset: objectiveBlock.endOffset,
+            newText: `objective:${eol}  ${keyName}: ${JSON.stringify(cofactoredObj.newExpr)}${eol}`,
+          });
         }
       }
     }

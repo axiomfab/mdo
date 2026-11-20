@@ -101,6 +101,7 @@ export interface MdoFrontmatterOffsets {
   decisions: Record<string, DecisionFieldOffsets>;
   constraintsBlock?: OffsetSpan;
   constraintItems: OffsetSpan[];
+  objectiveBlock?: OffsetSpan;
   commentsBlock?: OffsetSpan;
   closingFenceStartOffset: number;
 }
@@ -134,11 +135,23 @@ export interface MdoDecisionConfig {
   options: Record<string, MdoOptionConfig>;
 }
 
+export interface PbObjectiveConfig {
+  sense: "min" | "max";
+  expr: string;
+}
+
+export interface PbOptimizationResult {
+  sense: "min" | "max";
+  objectiveValue: number | null;
+  optimal: boolean;
+}
+
 export interface ValidatedMdoMetadata {
   title: string;
   version: string;
   decisions: Record<string, MdoDecisionConfig>;
   constraints: string[];
+  objective?: PbObjectiveConfig;
   comments?: MdoCommentEntry[];
 }
 
@@ -156,11 +169,13 @@ export interface ResolvedDecisionState {
   decisionConflicts: Record<string, string[]>;
   isSatisfiable: boolean;
   validCompletion: Record<string, string> | null;
+  objectiveResult?: PbOptimizationResult;
 }
 
 export interface SatLiteral {
-  decisionId: string;
-  optionId: string;
+  decisionId?: string;
+  optionId?: string;
+  auxVar?: string;
   negated: boolean;
 }
 
@@ -169,6 +184,21 @@ export interface SatConstraintRule {
   kind: "constraint";
   message: string;
   literals: SatLiteral[];
+}
+
+export interface PbConstraintRule {
+  id: string;
+  kind: "pb";
+  message: string;
+  expression: string;
+  ast: Record<string, unknown>;
+  involvedDecisions: string[];
+  compiled: {
+    clauses: SatLiteral[][];
+    pbConstraints: Array<Record<string, unknown>>;
+    pbReified: Array<Record<string, unknown>>;
+    auxVars: string[];
+  };
 }
 
 export interface ConstraintGraphAstNodeEntry {
@@ -183,6 +213,7 @@ export interface MdoConstraintGraph {
   astNodes: ConstraintGraphAstNodeEntry[];
   domainClauses: SatLiteral[][];
   constraintRules: SatConstraintRule[];
+  pbRules?: PbConstraintRule[];
   resolved: ResolvedDecisionState;
   referencedDecisions: string[];
 }
