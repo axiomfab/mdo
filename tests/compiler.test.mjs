@@ -1452,3 +1452,117 @@ Tier: <Decision id="tier" /> / TZ: <Decision id="tz" />.
   assert.equal(standardHover.classList.contains("hidden"), true);
   assert.equal(standardHover.innerHTML, "");
 });
+
+test("PB constraints & CLI solve/strict-validate end-to-end with .mdo frontmatter objective", () => {
+  const pbMdo = [
+    "---",
+    'title: "PB Cost Optimization Spec"',
+    'version: "0.1.0"',
+    "decisions:",
+    "  lang:",
+    '    label: "Language"',
+    "    status: open",
+    "    selected: null",
+    "    options:",
+    "      cpp:",
+    '        label: "C++20"',
+    "      python:",
+    '        label: "Python 3.12"',
+    "  store:",
+    '    label: "State Store"',
+    "    status: open",
+    "    selected: null",
+    "    options:",
+    "      rocksdb:",
+    '        label: "RocksDB"',
+    "      sqlite:",
+    '        label: "SQLite"',
+    "constraints:",
+    '  - "lang == cpp => store == rocksdb"',
+    '  - "10 * (lang == cpp) + 30 * (lang == python) + 20 * (store == rocksdb) + 5 * (store == sqlite) <= 35"',
+    "objective:",
+    '  minimize: "10 * (lang == cpp) + 30 * (lang == python) + 20 * (store == rocksdb) + 5 * (store == sqlite)"',
+    "---",
+    "",
+    "# Spec",
+    "",
+    'Choose <Decision id="lang" /> with <Decision id="store" />.',
+    "",
+    '<Constraint expr="lang == python => store != rocksdb" />',
+    "",
+    '<When expr="10 * (lang == cpp) + 20 * (store == rocksdb) <= 30">',
+    "Within 30-point budget.",
+    "</When>",
+    "",
+  ].join("\n");
+
+  const parsed = parseMdoAst(pbMdo);
+  assert.equal(parsed.constraintGraph.pbRules?.length, 1);
+  assert.equal(parsed.constraintGraph.resolved.isSatisfiable, true);
+  assert.deepEqual(parsed.constraintGraph.resolved.validCompletion, {
+    lang: "cpp",
+    store: "rocksdb",
+  });
+  assert.deepEqual(parsed.constraintGraph.resolved.objectiveResult, {
+    sense: "min",
+    objectiveValue: 30,
+    optimal: true,
+  });
+
+  // Materializing lang=cpp strips PB constraints referencing lang and cofactors objective cleanly
+  const mat = materializeDecisions(pbMdo, {
+    decisionIds: ["lang"],
+    overrides: { lang: "cpp" },
+  });
+  assert.doesNotMatch(mat.output, /10 \* \(lang == cpp\)/);
+  const reparsedPartial = parseMdoAst(mat.output);
+  assert.equal(reparsedPartial.constraintGraph.resolved.objectiveResult?.objectiveValue, 30);
+
+  // CLI validate + solve + strict mode
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "mdo-pb-cli-"));
+  try {
+    const docPath = path.join(tmpDir, "budget.mdo");
+    fs.writeFileSync(docPath, pbMdo, "utf8");
+
+    /** @type {string[]} */
+    const valLogs = [];
+    const valRes = runCli(["validate", docPath, "--strict"], {
+      stdout: (m) => valLogs.push(m),
+    });
+    assert.equal(valRes.command, "validate");
+    assert.match(valLogs[0], /optimal min=30/);
+
+    /** @type {string[]} */
+    const solveLogs = [];
+    const solveRes = runCli(["solve", docPath, "--json"], {
+      stdout: (m) => solveLogs.push(m),
+    });
+    assert.equal(solveRes.command, "solve");
+    const parsedOut = JSON.parse(solveLogs[0]);
+    assert.equal(parsedOut.optimal, true);
+    assert.equal(parsedOut.objectiveValue, 30);
+    assert.deepEqual(parsedOut.assignment, { lang: "cpp", store: "rocksdb" });
+
+    // Override objective via CLI --max=
+    /** @type {string[]} */
+    const maxLogs = [];
+    runCli(["solve", docPath, "--max=10 * (lang == cpp) + 30 * (lang == python) + 20 * (store == rocksdb) + 5 * (store == sqlite)", "--json"], {
+      stdout: (m) => maxLogs.push(m),
+    });
+    const maxParsed = JSON.parse(maxLogs[0]);
+    assert.equal(maxParsed.sense, "max");
+    assert.equal(maxParsed.objectiveValue, 35);
+    assert.deepEqual(maxParsed.assignment, { lang: "python", store: "sqlite" });
+
+    // Strict validation fails on conflicting selections
+    const conflictMdo = pbMdo.replace("selected: null", "selected: python").replace("selected: null", "selected: rocksdb");
+    const conflictPath = path.join(tmpDir, "conflict.mdo");
+    fs.writeFileSync(conflictPath, conflictMdo, "utf8");
+    assert.throws(
+      () => runCli(["validate", conflictPath, "--strict"], { stdout: () => {} }),
+      /Strict validation failed/
+    );
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

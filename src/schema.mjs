@@ -2,7 +2,7 @@
  * Strict schema validation and cross-decision boolean/SAT constraint solver for .mdo and .opt.md.
  */
 
-import { parseConstraintExpr, resolveMdoSatState } from "./sat-solver.mjs";
+import { parseConstraintExpr, parseLinearExpr, resolveMdoSatState } from "./sat-solver.mjs";
 
 const ID_PATTERN = /^[a-z][a-z0-9_]*$/;
 
@@ -178,6 +178,57 @@ export function computeConfidencePercentages(decision) {
     percentages[optId] = Math.round((weights[optId] / total) * 100);
   }
   return percentages;
+}
+
+/**
+ * Validates optional `metadata.objective` for Pseudo-Boolean optimization.
+ * @param {unknown} rawObjective
+ * @param {Record<string, MdoDecisionConfig>} decisions
+ * @returns {{ sense: "min" | "max", expr: string } | undefined}
+ */
+function validateMdoObjective(rawObjective, decisions) {
+  if (rawObjective === undefined) {
+    return undefined;
+  }
+  /** @type {"min" | "max"} */
+  let sense;
+  /** @type {string} */
+  let expr;
+
+  if (typeof rawObjective === "string") {
+    const m = /^\s*(min|max|minimize|maximize)\s*:\s*(.+)$/i.exec(rawObjective);
+    if (!m || !m[2].trim()) {
+      throw new TypeError(
+        "CRITICAL: metadata.objective string must use 'min: <linearExpr>' or 'max: <linearExpr>'."
+      );
+    }
+    sense = m[1].toLowerCase().startsWith("min") ? "min" : "max";
+    expr = m[2].trim();
+  } else if (isPlainObject(rawObjective)) {
+    if (typeof rawObjective.minimize === "string" && rawObjective.minimize.trim()) {
+      sense = "min";
+      expr = rawObjective.minimize.trim();
+    } else if (typeof rawObjective.maximize === "string" && rawObjective.maximize.trim()) {
+      sense = "max";
+      expr = rawObjective.maximize.trim();
+    } else if (
+      (rawObjective.sense === "min" || rawObjective.sense === "max") &&
+      typeof rawObjective.expr === "string" &&
+      rawObjective.expr.trim()
+    ) {
+      sense = rawObjective.sense;
+      expr = rawObjective.expr.trim();
+    } else {
+      throw new TypeError(
+        "CRITICAL: metadata.objective must be '{ minimize: <expr> }', '{ maximize: <expr> }', '{ sense: \"min\"|\"max\", expr: <expr> }', or 'min: <expr>'."
+      );
+    }
+  } else {
+    throw new TypeError("CRITICAL: metadata.objective must be a string or plain object.");
+  }
+
+  parseLinearExpr(expr, decisions);
+  return { sense, expr };
 }
 
 /**
@@ -410,11 +461,14 @@ export function validateMdoMetadata(rawMetadata) {
     }
   }
 
+  const objective = validateMdoObjective(rawMetadata.objective, decisions);
+
   return {
     title: rawMetadata.title.trim(),
     version,
     decisions,
     constraints,
+    ...(objective !== undefined ? { objective } : {}),
     ...(comments.length > 0 ? { comments } : {}),
   };
 }

@@ -20,13 +20,19 @@ export {
 export {
   tokenizeConstraintExpr,
   parseConstraintExpr,
+  parseLinearExpr,
+  collectConstraintDecisionIds,
   formatConstraintExpr,
+  formatConstraintAst,
   astToCnfClauses,
+  compileAstConstraints,
   compileMdoClauses,
   solveSatAssignment,
+  optimizePbAssignment,
   resolveMdoSatState,
   evaluateOptionCandidate,
   canLockDecision,
+  evaluateConstraintAstKleene,
 } from "./sat-solver.mjs";
 
 export {

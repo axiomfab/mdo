@@ -8,7 +8,11 @@
 import { visit } from "unist-util-visit";
 import { parseMdoDocumentWithOffsets } from "./frontmatter.mjs";
 import { validateMdoMetadata, resolveDecisionState } from "./schema.mjs";
-import { parseConstraintExpr, compileMdoClauses } from "./sat-solver.mjs";
+import {
+  parseConstraintExpr,
+  compileMdoClauses,
+  collectConstraintDecisionIds,
+} from "./sat-solver.mjs";
 
 /**
  * @typedef {import("mdast").Root} MdastRoot
@@ -32,28 +36,14 @@ function isPlainObject(value) {
 }
 
 /**
- * Recursively collects decision IDs referenced in a parsed boolean constraint AST.
+ * Adds decision IDs referenced in a parsed boolean or PB AST to `targetSet`.
  * @param {Record<string, unknown>} astNode
  * @param {Set<string>} targetSet
  * @returns {void}
  */
-function collectConstraintDecisionIds(astNode, targetSet) {
-  if (!isPlainObject(astNode)) {
-    return;
-  }
-  if (astNode.type === "atom" && typeof astNode.decisionId === "string") {
-    targetSet.add(astNode.decisionId);
-    return;
-  }
-  if (astNode.type === "not" && isPlainObject(astNode.child)) {
-    collectConstraintDecisionIds(astNode.child, targetSet);
-    return;
-  }
-  if (isPlainObject(astNode.left)) {
-    collectConstraintDecisionIds(astNode.left, targetSet);
-  }
-  if (isPlainObject(astNode.right)) {
-    collectConstraintDecisionIds(astNode.right, targetSet);
+function addConstraintDecisionIds(astNode, targetSet) {
+  for (const id of collectConstraintDecisionIds(astNode)) {
+    targetSet.add(id);
   }
 }
 
@@ -153,14 +143,14 @@ export function remarkConstraintGraph(options = {}) {
             `CRITICAL: Body line ${line}: <When expr="${whenNode.expression}"> ${msg}`
           );
         }
-        collectConstraintDecisionIds(parsedWhenAst, referencedSet);
+        addConstraintDecisionIds(parsedWhenAst, referencedSet);
         return;
       }
 
       if (node.type === "constraint") {
         const cNode = /** @type {ConstraintNode} */ (node);
         const parsedAst = parseConstraintExpr(cNode.expression, validatedMeta.decisions);
-        collectConstraintDecisionIds(parsedAst, referencedSet);
+        addConstraintDecisionIds(parsedAst, referencedSet);
         astNodes.push({
           expression: cNode.expression,
           source: cNode.source,
@@ -181,7 +171,7 @@ export function remarkConstraintGraph(options = {}) {
       const fmEntries = [];
       for (const expr of validatedMeta.constraints) {
         const parsedAst = parseConstraintExpr(expr, validatedMeta.decisions);
-        collectConstraintDecisionIds(parsedAst, referencedSet);
+        addConstraintDecisionIds(parsedAst, referencedSet);
         fmEntries.push({
           expression: expr,
           source: "frontmatter",
@@ -205,7 +195,7 @@ export function remarkConstraintGraph(options = {}) {
       constraints: expressions,
     };
 
-    const { domainClauses, constraintRules } = compileMdoClauses(mergedMeta);
+    const { domainClauses, constraintRules, pbRules } = compileMdoClauses(mergedMeta);
     const resolved = resolveDecisionState(
       mergedMeta,
       /** @type {Record<string, string | null>} */ (options.overrides || {})
@@ -217,6 +207,7 @@ export function remarkConstraintGraph(options = {}) {
       astNodes,
       domainClauses,
       constraintRules,
+      pbRules,
       resolved,
       referencedDecisions: Array.from(referencedSet),
     };
