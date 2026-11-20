@@ -183,6 +183,11 @@ export function tokenizeConstraintExpr(expr) {
       i += 1;
       continue;
     }
+    if (ch === ".") {
+      tokens.push({ type: "DOT", value: "." });
+      i += 1;
+      continue;
+    }
     if (/[0-9]/.test(ch)) {
       let end = i + 1;
       while (end < expr.length && /[0-9]/.test(expr[end])) {
@@ -223,6 +228,108 @@ export function tokenizeConstraintExpr(expr) {
   }
 
   return tokens;
+}
+
+/**
+ * Expands `<decisionId>.<attrName>` into a weighted linear AST over `<decisionId>`'s options,
+ * requiring every option on `<decisionId>` to define `attributes[attrName]` as a finite number.
+ * @param {string} decisionId
+ * @param {string} attrName
+ * @param {Record<string, { options: Record<string, unknown> }>} decisions
+ * @param {string} expr
+ * @returns {Record<string, unknown>}
+ */
+function buildDecisionAttributeAst(decisionId, attrName, decisions, expr) {
+  const decisionDef = decisions[decisionId];
+  if (!satIsPlainObject(decisionDef) || !satIsPlainObject(decisionDef.options)) {
+    throw new Error(
+      `CRITICAL: Constraint '${expr}' references unknown decision '${decisionId}'.`
+    );
+  }
+  const optionEntries = Object.entries(decisionDef.options);
+  if (optionEntries.length === 0) {
+    throw new Error(
+      `CRITICAL: Decision '${decisionId}' has no options in constraint '${expr}'.`
+    );
+  }
+
+  /** @type {Array<Record<string, unknown>>} */
+  const terms = [];
+  for (const [optionId, optDef] of optionEntries) {
+    const attrs =
+      satIsPlainObject(optDef) && satIsPlainObject(optDef.attributes)
+        ? optDef.attributes
+        : null;
+    if (!attrs || !Object.prototype.hasOwnProperty.call(attrs, attrName)) {
+      throw new Error(
+        `CRITICAL: Constraint '${expr}' references attribute '${decisionId}.${attrName}', which is missing on option '${decisionId}.${optionId}'.`
+      );
+    }
+    const val = attrs[attrName];
+    if (typeof val !== "number" || !Number.isFinite(val)) {
+      throw new TypeError(
+        `CRITICAL: Constraint '${expr}' requires numeric attribute '${decisionId}.${attrName}', but option '${decisionId}.${optionId}' has ${typeof val} value.`
+      );
+    }
+    terms.push({
+      type: "linear_mul",
+      left: { type: "number", value: val, raw: String(val) },
+      right: { type: "atom", decisionId, optionId },
+    });
+  }
+
+  let acc = terms[0];
+  for (let idx = 1; idx < terms.length; idx += 1) {
+    acc = { type: "linear_add", left: acc, right: terms[idx] };
+  }
+  return {
+    ...acc,
+    attrMeta: { kind: "attr_ref", decisionId, attribute: attrName },
+  };
+}
+
+/**
+ * Expands `sum(<attrName>)` into a weighted linear AST across all decisions that define `<attrName>`.
+ * Every decision defining `<attrName>` on any option must define it as a finite number on all its options,
+ * and at least one decision in `decisions` must define `<attrName>`.
+ * @param {string} attrName
+ * @param {Record<string, { options: Record<string, unknown> }>} decisions
+ * @param {string} expr
+ * @returns {Record<string, unknown>}
+ */
+function buildAttributeSumAst(attrName, decisions, expr) {
+  /** @type {Array<Record<string, unknown>>} */
+  const decisionNodes = [];
+  for (const [decisionId, decisionDef] of Object.entries(decisions)) {
+    if (!satIsPlainObject(decisionDef) || !satIsPlainObject(decisionDef.options)) {
+      continue;
+    }
+    const anyDefinesAttr = Object.values(decisionDef.options).some(
+      (optDef) =>
+        satIsPlainObject(optDef) &&
+        satIsPlainObject(optDef.attributes) &&
+        Object.prototype.hasOwnProperty.call(optDef.attributes, attrName)
+    );
+    if (!anyDefinesAttr) {
+      continue;
+    }
+    decisionNodes.push(buildDecisionAttributeAst(decisionId, attrName, decisions, expr));
+  }
+
+  if (decisionNodes.length === 0) {
+    throw new Error(
+      `CRITICAL: Constraint '${expr}' calls 'sum(${attrName})', but no decision defines attribute '${attrName}'.`
+    );
+  }
+
+  let acc = decisionNodes[0];
+  for (let idx = 1; idx < decisionNodes.length; idx += 1) {
+    acc = { type: "linear_add", left: acc, right: decisionNodes[idx] };
+  }
+  return {
+    ...acc,
+    attrMeta: { kind: "attr_sum", attribute: attrName },
+  };
 }
 
 /**
@@ -429,6 +536,40 @@ function parseExprInternal(expr, decisions, mode) {
     if (tok.type === "IDENT") {
       const decTok = consume();
       const opTok = peek();
+      if (decTok.value === "sum" && opTok && opTok.type === "LPAREN") {
+        consume();
+        const attrTok = peek();
+        if (!attrTok || attrTok.type !== "IDENT") {
+          throw new Error(
+            `CRITICAL: Expected attribute identifier inside 'sum(...)' in constraint '${expr}'.`
+          );
+        }
+        consume();
+        const closingTok = peek();
+        if (!closingTok || closingTok.type !== "RPAREN") {
+          throw new Error(
+            `CRITICAL: Expected closing ')' after 'sum(${attrTok.value}' in constraint '${expr}'.`
+          );
+        }
+        consume();
+        return buildAttributeSumAst(attrTok.value, decisions, expr);
+      }
+      if (opTok && opTok.type === "DOT") {
+        consume();
+        const attrTok = peek();
+        if (!attrTok || attrTok.type !== "IDENT") {
+          throw new Error(
+            `CRITICAL: Expected attribute identifier after '${decTok.value}.' in constraint '${expr}'.`
+          );
+        }
+        consume();
+        if (peek() && peek().type === "DOT") {
+          throw new Error(
+            `CRITICAL: Unexpected chained '.' after '${decTok.value}.${attrTok.value}' in constraint '${expr}'.`
+          );
+        }
+        return buildDecisionAttributeAst(decTok.value, attrTok.value, decisions, expr);
+      }
       if (!opTok || (opTok.type !== "EQ" && opTok.type !== "NEQ")) {
         throw new Error(
           `CRITICAL: Expected '==' or '!=' after decision '${decTok.value}' in constraint '${expr}'.`
@@ -578,6 +719,18 @@ export function formatConstraintAst(ast, decisions) {
    * @returns {string}
    */
   function fmt(node, parentType) {
+    if (satIsPlainObject(node.attrMeta)) {
+      if (node.attrMeta.kind === "attr_ref") {
+        const decId = String(node.attrMeta.decisionId);
+        const attr = String(node.attrMeta.attribute);
+        const d = decisions[decId];
+        const dLabel = d && typeof d.label === "string" && d.label.trim() ? d.label.trim() : decId;
+        return `${dLabel}.${attr}`;
+      }
+      if (node.attrMeta.kind === "attr_sum") {
+        return `sum(${String(node.attrMeta.attribute)})`;
+      }
+    }
     if (node.type === "number") {
       return String(node.value);
     }
@@ -607,6 +760,7 @@ export function formatConstraintAst(ast, decisions) {
       const child = /** @type {Record<string, unknown>} */ (node.child);
       const needsParens =
         child.type !== "number" &&
+        !satIsPlainObject(child.attrMeta) &&
         child.type !== "linear_mul";
       const inner = fmt(child, "linear_neg");
       return needsParens ? `-(${inner})` : `-${inner}`;
@@ -614,8 +768,10 @@ export function formatConstraintAst(ast, decisions) {
     if (node.type === "linear_mul") {
       const left = /** @type {Record<string, unknown>} */ (node.left);
       const right = /** @type {Record<string, unknown>} */ (node.right);
-      const lStr = left.type === "number" ? fmt(left, "linear_mul") : `(${fmt(left, "linear_mul")})`;
-      const rStr = right.type === "number" ? fmt(right, "linear_mul") : `(${fmt(right, "linear_mul")})`;
+      const lAtomic = left.type === "number" || satIsPlainObject(left.attrMeta);
+      const rAtomic = right.type === "number" || satIsPlainObject(right.attrMeta);
+      const lStr = lAtomic ? fmt(left, "linear_mul") : `(${fmt(left, "linear_mul")})`;
+      const rStr = rAtomic ? fmt(right, "linear_mul") : `(${fmt(right, "linear_mul")})`;
       return `${lStr} × ${rStr}`;
     }
     if (node.type === "linear_add") {
@@ -627,7 +783,9 @@ export function formatConstraintAst(ast, decisions) {
       const left = fmt(/** @type {Record<string, unknown>} */ (node.left), "linear_sub");
       const rNode = /** @type {Record<string, unknown>} */ (node.right);
       const rightStr = fmt(rNode, "linear_sub");
-      const needRParens = rNode.type === "linear_add" || rNode.type === "linear_sub";
+      const needRParens =
+        !satIsPlainObject(rNode.attrMeta) &&
+        (rNode.type === "linear_add" || rNode.type === "linear_sub");
       return `${left} - ${needRParens ? `(${rightStr})` : rightStr}`;
     }
     if (node.type === "pb") {

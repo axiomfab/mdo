@@ -474,6 +474,17 @@ function cofactorObjectiveForMaterialization(expr, metadata, targetSet, effectiv
    * @returns {Record<string, unknown>}
    */
   function cofactorBool(node) {
+    if (
+      isPlainObject(node.attrMeta) &&
+      node.attrMeta.kind === "attr_ref" &&
+      !targetSet.has(String(node.attrMeta.decisionId))
+    ) {
+      return {
+        type: "attr_ref_term",
+        decisionId: String(node.attrMeta.decisionId),
+        attribute: String(node.attrMeta.attribute),
+      };
+    }
     if (node.type === "const" || node.type === "number") return node;
     if (node.type === "atom") {
       const decId = String(node.decisionId);
@@ -558,7 +569,10 @@ function cofactorObjectiveForMaterialization(expr, metadata, targetSet, effectiv
   }
   for (const t of keptTerms) {
     const absCoeff = Math.abs(t.coeff);
-    const termBody = `(${fmtBool(t.expr)})`;
+    const termBody =
+      t.expr.type === "attr_ref_term"
+        ? `${String(t.expr.decisionId)}.${String(t.expr.attribute)}`
+        : `(${fmtBool(t.expr)})`;
     const termStr = absCoeff === 1 ? termBody : `${absCoeff} * ${termBody}`;
     if (parts.length === 0) {
       parts.push(t.coeff < 0 ? `-${termStr}` : termStr);
@@ -877,8 +891,24 @@ function collectBodyMaterializationEdits(
 }
 
 /**
+ * Formats an option's `attributes` map into a compact `key: value` comma-separated summary string.
+ * @param {import("./ast-types.d.ts").MdoOptionConfig} opt
+ * @returns {string}
+ */
+function formatOptionAttributesSummary(opt) {
+  if (!isPlainObject(opt.attributes)) {
+    return "";
+  }
+  const entries = Object.entries(opt.attributes);
+  if (entries.length === 0) {
+    return "";
+  }
+  return entries.map(([key, val]) => `${key}: ${String(val)}`).join(", ");
+}
+
+/**
  * Formats a rejected alternative bullet line for the Decision Records appendix using whichever descriptive
- * fields (`confidence`, `pros`, `cons`, `details`, `summary`) are defined on the option.
+ * fields (`confidence`, `attributes`, `pros`, `cons`, `details`, `summary`) are defined on the option.
  * @param {import("./ast-types.d.ts").MdoOptionConfig} opt
  * @param {number | undefined} pct
  * @returns {string}
@@ -888,6 +918,10 @@ function formatRejectedAlternativeLine(opt, pct) {
   const parts = [];
   if (typeof pct === "number") {
     parts.push(`Confidence: ${pct}%`);
+  }
+  const attrSummary = formatOptionAttributesSummary(opt);
+  if (attrSummary) {
+    parts.push(`Attributes: ${attrSummary}`);
   }
   if (opt.pros.length > 0) {
     parts.push(`Pros: ${opt.pros.join("; ")}`);
@@ -924,6 +958,7 @@ function buildDecisionRecordsSection(metadata, resolved, materializedIds, eol) {
     const confidencePctMap = computeConfidencePercentages(dec);
     const chosen = dec.options[optId];
     const chosenPct = confidencePctMap ? confidencePctMap[optId] : undefined;
+    const chosenAttrs = formatOptionAttributesSummary(chosen);
     const rejected = Object.entries(dec.options)
       .filter(([k]) => k !== optId)
       .map(([k, o]) => formatRejectedAlternativeLine(o, confidencePctMap ? confidencePctMap[k] : undefined));
@@ -932,6 +967,7 @@ function buildDecisionRecordsSection(metadata, resolved, materializedIds, eol) {
       `### Decision — ${dec.label}: ${chosen.label}`,
       `- **Status:** ${statusLabel}`,
       ...(typeof chosenPct === "number" ? [`- **Confidence:** ${chosenPct}%`] : []),
+      ...(chosenAttrs ? [`- **Attributes:** ${chosenAttrs}`] : []),
       ...(dec.rationale && dec.rationale.trim() ? [`- **Rationale:** ${dec.rationale.trim()}`] : []),
       ...(chosen.summary ? [`- **Summary:** ${chosen.summary}`] : []),
       ...(chosen.details.length > 0 ? [`- **Details:** ${chosen.details.join("; ")}`] : []),

@@ -48,6 +48,7 @@ Authoring errors fail fast during validation. Follow every rule below literally:
 - `summary` *(optional)*: string.
 - `details`, `pros`, `cons` *(optional)*: `string[]` where **every entry must be a non-empty string** (`[]` or omitted is valid; empty `""` entries fail validation).
   - Use `summary` + `details` (`string[]`) for neutral facts/parameters, and include `pros` and/or `cons` (`string[]`) only when genuine trade-offs exist—never invent filler downsides on simple choices.
+- `attributes` *(optional)*: mapping of `<attributeId>` (`^[a-z][a-z0-9_]*$`) -> finite `number`, non-empty `string`, or `boolean` (e.g., `{ cost: 120, weight: 0.4, fips_ready: true }`). Rendered as compact pills in option hover cards and Decision Records; `null`, arrays, nested objects, or `NaN`/`Infinity` fail validation.
 
 ### 6. Inline Body Tags & Boolean Formulas
 - Use exact tag names and **double-quoted** JSX attributes (`key="value"`, never single quotes):
@@ -59,7 +60,7 @@ Authoring errors fail fast during validation. Follow every rule below literally:
 - **Boolean & Pseudo-Boolean formula grammar** (`constraints:`, `<Constraint expr="..." />`, `<When expr="...">`):
   - Atoms: `<decisionId> == <optionId>` and `<decisionId> != <optionId>` using **bare unquoted identifiers** (write `auth_mode == jwt_oidc`, never `auth_mode == 'jwt_oidc'`).
   - Boolean operators: `!`, `&&`, `||`, `=>`, `<=>`, parentheses `(...)`.
-  - Pseudo-Boolean (weighted linear) operators: numeric weights, `+`, `-`, `*`, and comparisons `<=`, `<`, `>=`, `>`, `==`, `!=` (e.g., `10 * (auth_mode == jwt_oidc) + 5 * (cache_tier == redis_cluster) <= 12`).
+  - Pseudo-Boolean (weighted linear) operators: numeric weights, `+`, `-`, `*`, per-decision numeric attributes `<decisionId>.<attr>`, global numeric attribute aggregates `sum(<attr>)`, and comparisons `<=`, `<`, `>=`, `>`, `==`, `!=` (e.g., `auth_mode.cost + cache_tier.cost <= 15`, `sum(cost) <= 25`, or `objective: { minimize: "sum(cost)" }`). When referencing `<decisionId>.<attr>` or `sum(<attr>)`, every option on a participating decision must define `attributes.<attr>` as a finite number.
 
 ## Minimal Copy-Pasteable `.mdo` Example
 

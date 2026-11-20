@@ -247,6 +247,32 @@ export function renderFormulaHast(expr, decisions) {
     };
   }
 
+  /**
+   * @param {string} label
+   * @param {string} title
+   * @param {string | null} [decId=null]
+   * @returns {HastElement}
+   */
+  function buildAttrElement(label, title, decId = null) {
+    return {
+      type: "element",
+      tagName: "span",
+      properties: {
+        className: ["mdo-formula-atom", "mdo-formula-attr"],
+        title,
+        ...(decId ? { dataDecisionId: decId } : {}),
+      },
+      children: [
+        {
+          type: "element",
+          tagName: "span",
+          properties: { className: ["mdo-formula-val"] },
+          children: [{ type: "text", value: label }],
+        },
+      ],
+    };
+  }
+
   /** @type {Record<string, string>} */
   const binaryOpSymbols = {
     and: "and",
@@ -270,6 +296,22 @@ export function renderFormulaHast(expr, decisions) {
    * @returns {HastElementContent[]}
    */
   function renderAstTokens(node) {
+    if (isPlainObject(node.attrMeta)) {
+      if (node.attrMeta.kind === "attr_ref") {
+        const decId = String(node.attrMeta.decisionId);
+        const attr = String(node.attrMeta.attribute);
+        const decDef = decisions[decId];
+        const decLabel =
+          decDef && typeof decDef.label === "string" && decDef.label.trim()
+            ? decDef.label.trim()
+            : decId;
+        return [buildAttrElement(`${decLabel}.${attr}`, `${decLabel}.${attr}`, decId)];
+      }
+      if (node.attrMeta.kind === "attr_sum") {
+        const label = `sum(${String(node.attrMeta.attribute)})`;
+        return [buildAttrElement(label, label, null)];
+      }
+    }
     if (node.type === "number") {
       return [buildNumElement(String(node.value))];
     }
@@ -297,7 +339,10 @@ export function renderFormulaHast(expr, decisions) {
       if (!child) {
         throw new Error("CRITICAL: Invalid 'linear_neg' AST node in renderFormulaHast.");
       }
-      const needsParens = child.type !== "number" && child.type !== "linear_mul";
+      const needsParens =
+        child.type !== "number" &&
+        !isPlainObject(child.attrMeta) &&
+        child.type !== "linear_mul";
       return needsParens
         ? [buildOpElement("-"), buildParenElement("("), ...renderAstTokens(child), buildParenElement(")")]
         : [buildOpElement("-"), ...renderAstTokens(child)];
@@ -306,10 +351,12 @@ export function renderFormulaHast(expr, decisions) {
       if (!isPlainObject(node.left) || !isPlainObject(node.right)) {
         throw new Error("CRITICAL: Invalid 'linear_mul' AST node in renderFormulaHast.");
       }
-      const left = node.left.type === "number"
+      const lAtomic = node.left.type === "number" || isPlainObject(node.left.attrMeta);
+      const rAtomic = node.right.type === "number" || isPlainObject(node.right.attrMeta);
+      const left = lAtomic
         ? renderAstTokens(node.left)
         : [buildParenElement("("), ...renderAstTokens(node.left), buildParenElement(")")];
-      const right = node.right.type === "number"
+      const right = rAtomic
         ? renderAstTokens(node.right)
         : [buildParenElement("("), ...renderAstTokens(node.right), buildParenElement(")")];
       return [
@@ -327,6 +374,7 @@ export function renderFormulaHast(expr, decisions) {
       const opSym = node.type === "linear_add" ? "+" : "-";
       const needRParens =
         node.type === "linear_sub" &&
+        !isPlainObject(node.right.attrMeta) &&
         (node.right.type === "linear_add" || node.right.type === "linear_sub");
       const rightTokens = needRParens
         ? [buildParenElement("("), ...renderAstTokens(node.right), buildParenElement(")")]

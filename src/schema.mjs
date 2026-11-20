@@ -7,12 +7,17 @@ import { parseConstraintExpr, parseLinearExpr, resolveMdoSatState } from "./sat-
 const ID_PATTERN = /^[a-z][a-z0-9_]*$/;
 
 /**
+ * @typedef {number | string | boolean} MdoAttributeValue
+ */
+
+/**
  * @typedef {Object} MdoOptionConfig
  * @property {string} label
  * @property {string} summary
  * @property {string[]} details
  * @property {string[]} pros
  * @property {string[]} cons
+ * @property {Record<string, MdoAttributeValue>} [attributes]
  */
 
 /**
@@ -75,6 +80,54 @@ function parseOptionalStringList(value, contextLabel) {
     }
     return entry.trim();
   });
+}
+
+/**
+ * Validates an optional per-option `attributes` map (`Record<string, number | string | boolean>`).
+ * @param {unknown} rawAttributes
+ * @param {string} contextLabel
+ * @returns {Record<string, MdoAttributeValue> | undefined}
+ */
+function parseOptionalOptionAttributes(rawAttributes, contextLabel) {
+  if (rawAttributes === undefined) {
+    return undefined;
+  }
+  if (!isPlainObject(rawAttributes)) {
+    throw new TypeError(
+      `CRITICAL: ${contextLabel} must be a plain object mapping attribute IDs to finite numbers, non-empty strings, or booleans.`
+    );
+  }
+  /** @type {Record<string, MdoAttributeValue>} */
+  const normalized = {};
+  for (const [attrKey, attrVal] of Object.entries(rawAttributes)) {
+    if (!ID_PATTERN.test(attrKey)) {
+      throw new Error(
+        `CRITICAL: Invalid attribute ID '${attrKey}' in ${contextLabel}; must match ${ID_PATTERN}.`
+      );
+    }
+    if (typeof attrVal === "number") {
+      if (!Number.isFinite(attrVal)) {
+        throw new TypeError(
+          `CRITICAL: ${contextLabel}.${attrKey} must be a finite number.`
+        );
+      }
+      normalized[attrKey] = attrVal;
+    } else if (typeof attrVal === "string") {
+      if (!attrVal.trim()) {
+        throw new TypeError(
+          `CRITICAL: ${contextLabel}.${attrKey} must be a non-empty string.`
+        );
+      }
+      normalized[attrKey] = attrVal.trim();
+    } else if (typeof attrVal === "boolean") {
+      normalized[attrKey] = attrVal;
+    } else {
+      throw new TypeError(
+        `CRITICAL: ${contextLabel}.${attrKey} must be a finite number, non-empty string, or boolean.`
+      );
+    }
+  }
+  return Object.keys(normalized).length > 0 ? normalized : undefined;
 }
 
 /**
@@ -347,6 +400,10 @@ export function validateMdoMetadata(rawMetadata) {
         rawOption.cons,
         `decisions.${decisionId}.options.${optionId}.cons`
       );
+      const attributes = parseOptionalOptionAttributes(
+        rawOption.attributes,
+        `decisions.${decisionId}.options.${optionId}.attributes`
+      );
 
       options[optionId] = {
         label: rawOption.label.trim(),
@@ -354,6 +411,7 @@ export function validateMdoMetadata(rawMetadata) {
         details,
         pros,
         cons,
+        ...(attributes !== undefined ? { attributes } : {}),
       };
     }
 

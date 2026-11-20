@@ -368,3 +368,82 @@ Running <Decision id="mode" /> in <Decision id="theme" /> theme.
   assert.match(materialized.output, /### Decision — UI Palette: Dark/);
   assert.match(materialized.output, /  - \*\*Light\*\*$/m);
 });
+
+test("spliceMaterializeDecisions — emits option attributes in Decision Records and cofactors sum(attr) objective cleanly", () => {
+  const attrDoc = `---
+title: "Option Attributes Persistence"
+decisions:
+  lang:
+    label: "Language"
+    status: "locked"
+    selected: "cpp"
+    options:
+      cpp:
+        label: "C++20"
+        attributes:
+          cost: 120
+          weight: 0.4
+          fips_ready: true
+      python:
+        label: "Python 3.12"
+        attributes:
+          cost: 40
+          weight: 1.2
+          fips_ready: false
+  store:
+    label: "State Store"
+    status: "open"
+    selected: null
+    options:
+      rocksdb:
+        label: "RocksDB"
+        attributes:
+          cost: 50
+      sqlite:
+        label: "SQLite"
+        attributes:
+          cost: 15
+constraints:
+  - "sum(cost) <= 180"
+objective:
+  minimize: "sum(cost)"
+---
+
+Engine uses <Decision id="lang" /> with <Decision id="store" />.
+
+<When expr="sum(cost) <= 160">
+Low-budget tier enabled.
+</When>
+`;
+
+  // Partial materialization of locked `lang` cofactors `objective: minimize: sum(cost)` -> `"120 + store.cost"`
+  // and cofactors `<When expr="sum(cost) <= 160">` -> `<When expr="120 + store.cost <= 160">`
+  const partialAst = parseMdoAst(attrDoc);
+  const partialMat = spliceMaterializeDecisions(attrDoc, {
+    parsedAst: partialAst,
+    onlyLocked: true,
+  });
+  assert.equal(partialMat.isFullyMaterialized, false);
+  assert.match(partialMat.output, /minimize: "120 \+ store\.cost"/);
+  assert.match(partialMat.output, /<When expr="120 \+ store\.cost <= 160">/);
+
+  // Re-parsing the partially materialized .mdo validates cleanly and preserves exact min objective (120 + 15 = 135)
+  const reparsed = parseMdoAst(partialMat.output);
+  assert.equal(reparsed.constraintGraph.resolved.objectiveResult?.objectiveValue, 135);
+
+  // Full materialization emits `- **Attributes:** ...` and `Attributes: ...` in Decision Records
+  const fullAst = parseMdoAst(attrDoc, { overrides: { store: "sqlite" } });
+  const fullMat = spliceMaterializeDecisions(attrDoc, {
+    parsedAst: fullAst,
+    onlyLocked: false,
+  });
+  assert.equal(fullMat.isFullyMaterialized, true);
+  assert.match(fullMat.output, /- \*\*Attributes:\*\* cost: 120, weight: 0\.4, fips_ready: true/);
+  assert.match(
+    fullMat.output,
+    /  - \*\*Python 3\.12\*\*: Attributes: cost: 40, weight: 1\.2, fips_ready: false/
+  );
+  assert.match(fullMat.output, /- \*\*Attributes:\*\* cost: 15/);
+  assert.match(fullMat.output, /  - \*\*RocksDB\*\*: Attributes: cost: 50/);
+  assert.match(fullMat.output, /Low-budget tier enabled\./);
+});

@@ -431,12 +431,37 @@ export function analyzeWhenBranchGroup(expressions, metadata, selections) {
 }
 
 /**
+ * Checks whether any decision atom inside `node` resolves to a boolean under `resolveAtom`.
+ * @param {Record<string, unknown>} node
+ * @param {(decisionId: string, optionId: string) => boolean | null} resolveAtom
+ * @returns {boolean}
+ */
+function hasAnyResolvedAtom(node, resolveAtom) {
+  if (!isPlainObject(node)) {
+    return false;
+  }
+  if (node.type === "atom") {
+    return resolveAtom(String(node.decisionId), String(node.optionId)) !== null;
+  }
+  if (node.type === "not" || node.type === "linear_neg") {
+    return hasAnyResolvedAtom(/** @type {Record<string, unknown>} */ (node.child), resolveAtom);
+  }
+  return (
+    hasAnyResolvedAtom(/** @type {Record<string, unknown>} */ (node.left), resolveAtom) ||
+    hasAnyResolvedAtom(/** @type {Record<string, unknown>} */ (node.right), resolveAtom)
+  );
+}
+
+/**
  * Cofactors a boolean AST via an atom truth resolver (`true | false | null`) and folds algebraic identities.
  * @param {Record<string, unknown>} node
  * @param {(decisionId: string, optionId: string) => boolean | null} resolveAtom
  * @returns {Record<string, unknown>}
  */
 function simplifyAstWithAtomResolver(node, resolveAtom) {
+  if (isPlainObject(node.attrMeta) && !hasAnyResolvedAtom(node, resolveAtom)) {
+    return node;
+  }
   if (node.type === "const" || node.type === "number") {
     return node;
   }
@@ -965,6 +990,14 @@ function cofactorBooleanAst(node, fixedSelections) {
  * @returns {string}
  */
 function serializeBooleanAst(node) {
+  if (isPlainObject(node.attrMeta)) {
+    if (node.attrMeta.kind === "attr_ref") {
+      return `${String(node.attrMeta.decisionId)}.${String(node.attrMeta.attribute)}`;
+    }
+    if (node.attrMeta.kind === "attr_sum") {
+      return `sum(${String(node.attrMeta.attribute)})`;
+    }
+  }
   if (node.type === "number") {
     return String(node.value);
   }
@@ -982,15 +1015,19 @@ function serializeBooleanAst(node) {
   }
   if (node.type === "linear_neg") {
     const child = /** @type {Record<string, unknown>} */ (node.child);
-    const childPrec = EXPR_PRECEDENCE[String(child.type)] ?? 0;
+    const childPrec = isPlainObject(child.attrMeta)
+      ? EXPR_PRECEDENCE.number
+      : EXPR_PRECEDENCE[String(child.type)] ?? 0;
     const inner = serializeBooleanAst(child);
     return childPrec < EXPR_PRECEDENCE.linear_neg ? `-(${inner})` : `-${inner}`;
   }
   if (node.type === "linear_mul") {
     const left = /** @type {Record<string, unknown>} */ (node.left);
     const right = /** @type {Record<string, unknown>} */ (node.right);
-    const lStr = left.type === "number" ? serializeBooleanAst(left) : `(${serializeBooleanAst(left)})`;
-    const rStr = right.type === "number" ? serializeBooleanAst(right) : `(${serializeBooleanAst(right)})`;
+    const lAtomic = left.type === "number" || isPlainObject(left.attrMeta);
+    const rAtomic = right.type === "number" || isPlainObject(right.attrMeta);
+    const lStr = lAtomic ? serializeBooleanAst(left) : `(${serializeBooleanAst(left)})`;
+    const rStr = rAtomic ? serializeBooleanAst(right) : `(${serializeBooleanAst(right)})`;
     return `${lStr} * ${rStr}`;
   }
   if (node.type === "linear_add" || node.type === "linear_sub") {
@@ -998,7 +1035,9 @@ function serializeBooleanAst(node) {
     const left = /** @type {Record<string, unknown>} */ (node.left);
     const right = /** @type {Record<string, unknown>} */ (node.right);
     const lStr = serializeBooleanAst(left);
-    const rPrec = EXPR_PRECEDENCE[String(right.type)] ?? 0;
+    const rPrec = isPlainObject(right.attrMeta)
+      ? EXPR_PRECEDENCE.number
+      : EXPR_PRECEDENCE[String(right.type)] ?? 0;
     const needRParens =
       node.type === "linear_sub" && rPrec <= EXPR_PRECEDENCE.linear_sub;
     const rStr = needRParens ? `(${serializeBooleanAst(right)})` : serializeBooleanAst(right);

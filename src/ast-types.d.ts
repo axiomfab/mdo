@@ -115,12 +115,15 @@ export interface MdoCommentEntry {
   created_at?: string;
 }
 
+export type MdoAttributeValue = number | string | boolean;
+
 export interface MdoOptionConfig {
   label: string;
   summary: string;
   details: string[];
   pros: string[];
   cons: string[];
+  attributes?: Record<string, MdoAttributeValue>;
 }
 
 export interface MdoDecisionConfig {
