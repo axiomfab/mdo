@@ -6,7 +6,7 @@ decisions:
     label: "Omelette Style"
     category: "Technique"
     status: open
-    selected: french_rolled
+    selected: country_folded
     confidence:
       french_rolled: 55
       country_folded: 45
@@ -40,7 +40,7 @@ decisions:
     label: "Egg Count"
     category: "Base"
     status: open
-    selected: three_eggs
+    selected: two_eggs
     confidence:
       three_eggs: 65
       two_eggs: 35
@@ -64,7 +64,7 @@ decisions:
     label: "Cooking Fat"
     category: "Base"
     status: open
-    selected: butter
+    selected: olive_oil
     confidence:
       butter: 75
       olive_oil: 25
@@ -122,18 +122,54 @@ decisions:
           cost_usd: 1.6
         details:
           - "Pre-cook mushrooms to drive off excess moisture before adding eggs"
+  potatoes:
+    label: "Optional Potatoes"
+    category: "Sides"
+    status: open
+    selected: no_potatoes
+    confidence:
+      no_potatoes: 50
+      diced_pan_fried: 30
+      crispy_hashbrowns: 20
+    rationale: "Potatoes add hearty texture and extra prep time; keep an eye on the 480 kcal total budget."
+    options:
+      no_potatoes:
+        label: "None (Omelette Only)"
+        summary: "Skip potatoes to keep prep quick and leave calorie budget for richer fillings."
+        attributes:
+          calories: 0
+          prep_min: 0
+          cost_usd: 0
+      diced_pan_fried:
+        label: "Pan-Fried Diced Potatoes (120 g)"
+        summary: "Small-diced Yukon Gold potatoes crisped in the skillet before cooking the eggs."
+        attributes:
+          calories: 155
+          prep_min: 10
+          cost_usd: 0.65
+        details:
+          - "Dice into 1 cm cubes so they cook through in ~10 minutes"
+      crispy_hashbrowns:
+        label: "Crispy Shredded Hash Browns (150 g)"
+        summary: "Grated, squeezed-dry russet potatoes pan-crisped as a golden side."
+        attributes:
+          calories: 205
+          prep_min: 12
+          cost_usd: 0.85
+        details:
+          - "Squeeze excess starch and moisture in a clean towel before frying"
 constraints:
   - "style == french_rolled => filling != mushroom_spinach"
-  - "sum(calories) <= 550"
+  - "sum(calories) <= 480"
 ---
 
 # Customizable Omelette Recipe
 
-Configure technique, portion size, fat, and filling while keeping the dish under 550 kcal.
+Configure technique, portion size, fat, filling, and optional potatoes while keeping the dish under 480 kcal.
 
 ## Nutrition, Cost & Timing
 
-- **Estimated Calories:** <Value>sum(calories)</Value> kcal *(cap: 550 kcal)*
+- **Estimated Calories:** <Value>sum(calories)</Value> kcal *(cap: 480 kcal)*
 - **Ingredient Cost:** <Value format="$0.00">sum(cost_usd)</Value>
 - **Active Prep & Cook Time:** <Value>sum(prep_min)</Value> min
 
@@ -148,6 +184,8 @@ Crack <Decision id="eggs" /> (<Value>eggs.calories</Value> kcal, <Value format="
 <When expr="filling == mushroom_spinach">
 - **Pre-Sauté:** Cook sliced cremini mushrooms until dry and browned, wilt a handful of spinach, and set aside warm (<Value>filling.prep_min</Value> min).
 </When>
+
+- **Potatoes (<Decision id="potatoes" />):** <When expr="potatoes == no_potatoes">No potato prep needed.</When><When expr="potatoes == diced_pan_fried">Peel and dice 120 g Yukon Gold potatoes into 1 cm cubes; pan-fry until golden and tender (<Value>potatoes.prep_min</Value> min, <Value>potatoes.calories</Value> kcal, <Value format="$0.00">potatoes.cost_usd</Value>), then transfer to a warm plate.</When><When expr="potatoes == crispy_hashbrowns">Grate 150 g russet potato, squeeze dry in a towel, and crisp in a thin film of oil until golden on both sides (<Value>potatoes.prep_min</Value> min, <Value>potatoes.calories</Value> kcal, <Value format="$0.00">potatoes.cost_usd</Value>).</When>
 
 ## 2. Pan & Cooking (<Decision id="style" />)
 
