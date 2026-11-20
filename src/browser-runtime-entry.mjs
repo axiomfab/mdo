@@ -41,6 +41,8 @@ export {
   analyzeWhenBranchGroup,
   simplifyWhenExpression,
   evaluateValueExpression,
+  formatValueNumber,
+  parseValueFormat,
 } from "./when-evaluator.mjs";
 
 export {

@@ -273,9 +273,48 @@ test("remarkDecisions — parses <Value>...</Value> and <Value expr=... /> and r
     message: /must contain a non-empty expression/,
   });
   assert.throws(() => parseWithRemarkDecisions(wrapBody("<Value expr=\"sum(cost_usd)\">extra</Value>")), {
-    message: /Opening <Value> tag must not contain attributes/,
+    message: /Unsupported attribute 'expr' on opening <Value>/,
   });
   assert.throws(() => parseWithRemarkDecisions(wrapBody("<Value />")), {
-    message: /Self-closing <Value \/> requires exactly one non-empty attribute/,
+    message: /Self-closing <Value \/> requires a non-empty attribute: expr=/,
+  });
+});
+
+test("remarkDecisions — parses optional format attribute on <Value> and rejects invalid format or unknown attributes", () => {
+  const doc = [
+    "# Formatted Cost",
+    "",
+    "Paired: $<Value format=\"0.00\">sum(cost_usd)</Value>",
+    "Self-closing: <Value expr=\"mcu.cost_usd\" format=\"$0.00\" />",
+    "Printf: <Value format=\".2f\">2 * mcu.cost_usd</Value>",
+  ].join("\n");
+
+  const { tree } = parseWithRemarkDecisions(doc);
+  /** @type {Array<{ type: string, expression?: string, format?: string }>} */
+  const valueNodes = [];
+  visit(tree, "value", (node) => {
+    valueNodes.push(/** @type {{ type: string, expression: string, format?: string }} */ (node));
+  });
+
+  assert.equal(valueNodes.length, 3);
+  assert.equal(valueNodes[0].expression, "sum(cost_usd)");
+  assert.equal(valueNodes[0].format, "0.00");
+  assert.equal(valueNodes[1].expression, "mcu.cost_usd");
+  assert.equal(valueNodes[1].format, "$0.00");
+  assert.equal(valueNodes[2].expression, "2 * mcu.cost_usd");
+  assert.equal(valueNodes[2].format, ".2f");
+
+  const wrapBody = (body) => `---\ntitle: "T"\nversion: "1.0"\ndecisions: {}\n---\n${body}\n`;
+  assert.throws(() => parseWithRemarkDecisions(wrapBody('<Value format="bogus">sum(cost_usd)</Value>')), {
+    message: /Unsupported <Value> format 'bogus'/,
+  });
+  assert.throws(() => parseWithRemarkDecisions(wrapBody('<Value format="">sum(cost_usd)</Value>')), {
+    message: /attribute 'format' must be a non-empty format specifier/,
+  });
+  assert.throws(() => parseWithRemarkDecisions(wrapBody('<Value expr="sum(cost_usd)" format="bogus" />')), {
+    message: /Unsupported <Value> format 'bogus'/,
+  });
+  assert.throws(() => parseWithRemarkDecisions(wrapBody('<Value expr="sum(cost_usd)" extra="1" />')), {
+    message: /Unsupported attribute 'extra' on <Value \/>/,
   });
 });

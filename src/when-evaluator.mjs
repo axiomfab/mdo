@@ -1142,15 +1142,89 @@ function cleanComputedNumber(num) {
 }
 
 /**
+ * Parses a `<Value format="...">` specifier into `{ prefix, decimals }`.
+ * Supported formats:
+ * - Decimal pattern: `0`, `0.0`, `0.00`, ... (optionally prefixed with `$`, e.g. `$0.00`)
+ * - Printf-style fixed decimals: `.0f`, `.1f`, `.2f`, ... (optionally prefixed with `$`, e.g. `$.2f`)
+ * - Explicit fixed decimals: `fixed:0`, `fixed:2`, ...
+ * @param {string} format
+ * @returns {{ prefix: string, decimals: number }}
+ */
+export function parseValueFormat(format) {
+  if (typeof format !== "string" || !format.trim()) {
+    throw new TypeError("CRITICAL: Value format must be a non-empty string.");
+  }
+  const trimmed = format.trim();
+
+  let prefix = "";
+  let decimals = -1;
+
+  const decimalMatch = /^(\$)?0(?:\.(0+))?$/.exec(trimmed);
+  if (decimalMatch) {
+    prefix = decimalMatch[1] ?? "";
+    decimals = decimalMatch[2] ? decimalMatch[2].length : 0;
+  } else {
+    const printfMatch = /^(\$)?\.(\d+)f$/.exec(trimmed);
+    if (printfMatch) {
+      prefix = printfMatch[1] ?? "";
+      decimals = Number(printfMatch[2]);
+    } else {
+      const fixedMatch = /^fixed:(\d+)$/.exec(trimmed);
+      if (fixedMatch) {
+        decimals = Number(fixedMatch[1]);
+      }
+    }
+  }
+
+  if (!Number.isInteger(decimals) || decimals < 0 || decimals > 20) {
+    throw new Error(
+      `CRITICAL: Unsupported <Value> format '${trimmed}' (expected e.g. '0.00', '$0.00', '.2f', or 'fixed:2' with 0–20 decimals).`
+    );
+  }
+
+  return { prefix, decimals };
+}
+
+/**
+ * Formats a numeric value using an optional `<Value format="...">` specifier.
+ * @param {number} num
+ * @param {string} [format]
+ * @returns {string}
+ */
+export function formatValueNumber(num, format) {
+  if (typeof num !== "number" || !Number.isFinite(num)) {
+    throw new TypeError("CRITICAL: formatValueNumber requires a finite number.");
+  }
+  if (format === undefined) {
+    return String(cleanComputedNumber(num));
+  }
+  const { prefix, decimals } = parseValueFormat(format);
+  const cleaned = cleanComputedNumber(num);
+  let fixed = cleaned.toFixed(decimals);
+  if (Number(fixed) === 0) {
+    fixed = (0).toFixed(decimals);
+  }
+  return `${prefix}${fixed}`;
+}
+
+/**
  * Evaluates a `<Value>` linear/attribute expression against `metadata` and current `selections`.
  * Returns an exact scalar when all participating decisions are resolved (or all remaining options
  * yield the same value), or a `[min, max]` range when participating decisions remain open.
  * @param {string} expr
  * @param {ValidatedMdoMetadata} metadata
  * @param {Record<string, string | null>} [selections]
+ * @param {{ format?: string }} [options]
  * @returns {ValueEvaluationResult}
  */
-export function evaluateValueExpression(expr, metadata, selections) {
+export function evaluateValueExpression(expr, metadata, selections, options) {
+  if (options !== undefined && (typeof options !== "object" || options === null || Array.isArray(options))) {
+    throw new TypeError("CRITICAL: evaluateValueExpression options must be a plain object.");
+  }
+  const format = options?.format;
+  if (format !== undefined) {
+    parseValueFormat(format);
+  }
   const validMeta = assertDecisionsMetadata(metadata, "evaluateValueExpression");
   const { ast, linear } = parseLinearExpr(expr, validMeta.decisions);
   const referencedDecisions = collectExpressionDecisionIds(ast);
@@ -1234,7 +1308,7 @@ export function evaluateValueExpression(expr, metadata, selections) {
       value: cleanMin,
       min: cleanMin,
       max: cleanMin,
-      formatted: String(cleanMin),
+      formatted: formatValueNumber(cleanMin, format),
       referencedDecisions,
       pendingDecisions,
     };
@@ -1245,7 +1319,7 @@ export function evaluateValueExpression(expr, metadata, selections) {
     value: null,
     min: cleanMin,
     max: cleanMax,
-    formatted: `${String(cleanMin)} – ${String(cleanMax)}`,
+    formatted: `${formatValueNumber(cleanMin, format)} – ${formatValueNumber(cleanMax, format)}`,
     referencedDecisions,
     pendingDecisions,
   };

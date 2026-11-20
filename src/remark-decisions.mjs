@@ -9,6 +9,7 @@ import { unified } from "unified";
 import remarkParse from "remark-parse";
 import remarkGfm from "remark-gfm";
 import { parseMdoDocumentWithOffsets } from "./frontmatter.mjs";
+import { parseValueFormat } from "./when-evaluator.mjs";
 
 /**
  * @typedef {import("unist").Point} UnistPoint
@@ -323,6 +324,28 @@ function scanSegments(value, basePoint, mode) {
 }
 
 /**
+ * Validates an optional `format="..."` attribute on `<Value>` and returns the trimmed specifier.
+ * @param {string} rawFormat
+ * @param {number} lineNumber
+ * @returns {string}
+ */
+function validateValueFormatAttr(rawFormat, lineNumber) {
+  const trimmed = typeof rawFormat === "string" ? rawFormat.trim() : "";
+  if (!trimmed) {
+    throw new Error(
+      `CRITICAL: Body line ${lineNumber}: <Value> attribute 'format' must be a non-empty format specifier (e.g., format="0.00").`
+    );
+  }
+  try {
+    parseValueFormat(trimmed);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message.replace(/^CRITICAL:\s*/, "") : String(err);
+    throw new Error(`CRITICAL: Body line ${lineNumber}: ${msg}`);
+  }
+  return trimmed;
+}
+
+/**
  * Converts a validated `TagSegment` (non-When) into an MDO `mdast` node.
  * @param {TagSegment} tag
  * @returns {DecisionNode | ChoiceNode | ConstraintNode | ValueNode}
@@ -385,15 +408,23 @@ function buildSelfClosingTagNode(tag) {
       );
     }
     const attrs = parseTagAttributes(tag.attrText, lineNumber, "Value");
-    const keys = Object.keys(attrs);
-    if (keys.length !== 1 || typeof attrs.expr !== "string" || !attrs.expr.trim()) {
+    for (const key of Object.keys(attrs)) {
+      if (key !== "expr" && key !== "format") {
+        throw new Error(
+          `CRITICAL: Body line ${lineNumber}: Unsupported attribute '${key}' on <Value /> (allowed: expr, format).`
+        );
+      }
+    }
+    if (typeof attrs.expr !== "string" || !attrs.expr.trim()) {
       throw new Error(
-        `CRITICAL: Body line ${lineNumber}: Self-closing <Value /> requires exactly one non-empty attribute: expr="<linearExpr>".`
+        `CRITICAL: Body line ${lineNumber}: Self-closing <Value /> requires a non-empty attribute: expr="<linearExpr>".`
       );
     }
+    const format = attrs.format !== undefined ? validateValueFormatAttr(attrs.format, lineNumber) : undefined;
     return {
       type: "value",
       expression: attrs.expr.trim(),
+      ...(format !== undefined ? { format } : {}),
       raw: tag.raw,
       position: tag.position,
     };
@@ -765,7 +796,7 @@ function resolveExpandedItems(flat, rawSource) {
   const output = [];
   /** @type {Array<{ node: WhenNode, lineNumber: number }>} */
   const whenStack = [];
-  /** @type {{ tag: TagSegment, lineNumber: number, contentParts: string[] } | null} */
+  /** @type {{ tag: TagSegment, lineNumber: number, format: string | undefined, contentParts: string[] } | null} */
   let valueOpen = null;
 
   const targetList = () =>
@@ -805,6 +836,7 @@ function resolveExpandedItems(flat, rawSource) {
           targetList().push({
             type: "value",
             expression: expr,
+            ...(valueOpen.format !== undefined ? { format: valueOpen.format } : {}),
             raw,
             position: {
               start: valueOpen.tag.position.start,
@@ -834,12 +866,22 @@ function resolveExpandedItems(flat, rawSource) {
           targetList().push(buildSelfClosingTagNode(item));
           continue;
         }
+        /** @type {string | undefined} */
+        let format;
         if (item.attrText.length > 0) {
-          throw new Error(
-            `CRITICAL: Body line ${lineNumber}: Opening <Value> tag must not contain attributes (use <Value>expr</Value> or <Value expr="..." />).`
-          );
+          const attrs = parseTagAttributes(item.attrText, lineNumber, "Value");
+          for (const key of Object.keys(attrs)) {
+            if (key !== "format") {
+              throw new Error(
+                `CRITICAL: Body line ${lineNumber}: Unsupported attribute '${key}' on opening <Value> (only optional format="..." is allowed; use <Value expr="..." /> for self-closing).`
+              );
+            }
+          }
+          if (attrs.format !== undefined) {
+            format = validateValueFormatAttr(attrs.format, lineNumber);
+          }
         }
-        valueOpen = { tag: item, lineNumber, contentParts: [] };
+        valueOpen = { tag: item, lineNumber, format, contentParts: [] };
         continue;
       }
 
