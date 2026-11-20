@@ -1,6 +1,6 @@
 /**
- * Zero-dependency Pseudo-Boolean (PB) & SAT constraint compiler, domain-consistent
- * DPLL+PB solver, and Branch-and-Bound optimizer for .mdo and .opt.md.
+ * Zero-dependency Pseudo-Boolean (PB) & SAT constraint compiler and domain-consistent
+ * DPLL+PB solver for .mdo and .opt.md.
  * Shared as the single source of truth between Node validation/CLI and the browser explorer.
  */
 
@@ -1789,14 +1789,13 @@ function unpackConstraints(allConstraints) {
 }
 
 /**
- * Core domain-consistent DPLL + Pseudo-Boolean solver (supports both feasibility and Branch-and-Bound optimization).
+ * Core domain-consistent DPLL + Pseudo-Boolean feasibility solver.
  * @param {Record<string, { options: Record<string, unknown> }>} decisions
  * @param {Array<unknown>} allConstraints
  * @param {Record<string, string | null>} fixedSelections
- * @param {{ sense: "min" | "max", constant: number, scale: number, scaledConstant: number, pbTerms: Array<{ coeff: number, decisionId?: string, optionId?: string, auxVar?: string, negated: boolean }>, decisionGroups: Array<{ decisionId: string, terms: Array<{ coeff: number, optionId: string, negated: boolean }> }>, auxTerms: Array<{ coeff: number, auxVar: string, negated: boolean }> } | null} [objective=null]
- * @returns {{ satisfiable: boolean, assignment: Record<string, string> | null, objectiveValue: number | null }}
+ * @returns {{ satisfiable: boolean, assignment: Record<string, string> | null }}
  */
-function runPbDpllSolver(decisions, allConstraints, fixedSelections, objective = null) {
+function runPbDpllSolver(decisions, allConstraints, fixedSelections) {
   if (!satIsPlainObject(decisions)) {
     throw new TypeError("CRITICAL: decisions must be a plain object.");
   }
@@ -1819,7 +1818,7 @@ function runPbDpllSolver(decisions, allConstraints, fixedSelections, objective =
     const fixed = fixedSelections[id];
     if (typeof fixed === "string") {
       if (!Object.prototype.hasOwnProperty.call(decisions[id].options, fixed)) {
-        return { satisfiable: false, assignment: null, objectiveValue: null };
+        return { satisfiable: false, assignment: null };
       }
       initAssigned[id] = fixed;
       initViable[id] = [fixed];
@@ -1835,53 +1834,18 @@ function runPbDpllSolver(decisions, allConstraints, fixedSelections, objective =
     initAux[v] = null;
   }
 
-  let bestScaledObj = Infinity;
   /** @type {Record<string, string> | null} */
   let bestAssignment = null;
 
   /**
-   * @param {Record<string, string>} assignment
-   * @returns {number}
-   */
-  function evalScaledObjective(assignment, aux) {
-    if (!objective) return 0;
-    let total = objective.scaledConstant;
-    for (const grp of objective.decisionGroups) {
-      const optId = assignment[grp.decisionId];
-      for (const t of grp.terms) {
-        const isTrue = optId === t.optionId;
-        if (t.negated ? !isTrue : isTrue) {
-          total += t.coeff;
-        }
-      }
-    }
-    for (const t of objective.auxTerms) {
-      const val = Boolean(aux[t.auxVar]);
-      if (t.negated ? !val : val) {
-        total += t.coeff;
-      }
-    }
-    return total;
-  }
-
-  /**
-   * Propagates CNF clauses, `pb_le` bounds, `pb_reified` links, and incumbent objective cutoff.
+   * Propagates CNF clauses, `pb_le` bounds, and `pb_reified` links.
    * @param {Record<string, string | null>} assigned
    * @param {Record<string, string[]>} viable
    * @param {Record<string, boolean | null>} aux
    * @returns {boolean} false on conflict
    */
   function propagate(assigned, viable, aux) {
-    const activePb = [...pbConstraints];
-    if (objective && Number.isFinite(bestScaledObj)) {
-      activePb.push({
-        kind: "pb_le",
-        constant: objective.scaledConstant - (bestScaledObj - 1),
-        terms: objective.pbTerms,
-        decisionGroups: objective.decisionGroups,
-        auxTerms: objective.auxTerms,
-      });
-    }
+    const activePb = pbConstraints;
 
     let changed = true;
     while (changed) {
@@ -2058,38 +2022,11 @@ function runPbDpllSolver(decisions, allConstraints, fixedSelections, objective =
       }
 
       const complete = /** @type {Record<string, string>} */ (localAssigned);
-      if (!objective) {
-        bestAssignment = complete;
-        return true;
-      }
-
-      const objVal = evalScaledObjective(complete, localAux);
-      if (objVal < bestScaledObj) {
-        bestScaledObj = objVal;
-        bestAssignment = complete;
-      }
-      return false; // Continue Branch-and-Bound to prove optimality
+      bestAssignment = complete;
+      return true;
     }
 
-    let orderedOpts = localViable[nextId];
-    if (objective) {
-      const objGrp = objective.decisionGroups.find((g) => g.decisionId === nextId);
-      if (objGrp) {
-        orderedOpts = [...orderedOpts].sort((a, b) => {
-          let da = 0;
-          let db = 0;
-          for (const t of objGrp.terms) {
-            const ta = a === t.optionId;
-            const tb = b === t.optionId;
-            if (t.negated ? !ta : ta) da += t.coeff;
-            if (t.negated ? !tb : tb) db += t.coeff;
-          }
-          return da - db;
-        });
-      }
-    }
-
-    for (const optId of orderedOpts) {
+    for (const optId of localViable[nextId]) {
       const nextAssigned = { ...localAssigned, [nextId]: optId };
       const nextViable = { ...localViable, [nextId]: [optId] };
       if (search(nextAssigned, nextViable, localAux)) {
@@ -2102,21 +2039,12 @@ function runPbDpllSolver(decisions, allConstraints, fixedSelections, objective =
   search(initAssigned, initViable, initAux);
 
   if (!bestAssignment) {
-    return { satisfiable: false, assignment: null, objectiveValue: null };
-  }
-
-  let finalObjValue = null;
-  if (objective) {
-    const rawScaled = bestScaledObj / objective.scale;
-    finalObjValue = objective.sense === "max" ? -rawScaled : rawScaled;
-    // Normalize -0 to 0
-    if (Object.is(finalObjValue, -0)) finalObjValue = 0;
+    return { satisfiable: false, assignment: null };
   }
 
   return {
     satisfiable: true,
     assignment: bestAssignment,
-    objectiveValue: finalObjValue,
   };
 }
 
@@ -2129,151 +2057,15 @@ function runPbDpllSolver(decisions, allConstraints, fixedSelections, objective =
  * @returns {{ satisfiable: boolean, assignment: Record<string, string> | null }}
  */
 export function solveSatAssignment(decisions, allClauses, fixedSelections) {
-  const res = runPbDpllSolver(decisions, allClauses, fixedSelections, null);
-  return { satisfiable: res.satisfiable, assignment: res.assignment };
-}
-
-/**
- * Pseudo-Boolean Optimization (PBO) Branch-and-Bound solver.
- * Finds a feasible assignment minimizing or maximizing a weighted linear objective expression.
- * @param {{ decisions: Record<string, { options: Record<string, unknown> }>, constraints?: string[] }} metadata
- * @param {{ sense: "min" | "max", expr: string } | { minimize: string } | { maximize: string } | string} objectiveSpec
- * @param {Record<string, string | null>} [fixedSelections={}]
- * @returns {{ satisfiable: boolean, optimal: boolean, sense: "min" | "max", objectiveValue: number | null, assignment: Record<string, string> | null }}
- */
-export function optimizePbAssignment(metadata, objectiveSpec, fixedSelections = {}) {
-  if (!satIsPlainObject(metadata) || !satIsPlainObject(metadata.decisions)) {
-    throw new TypeError("CRITICAL: optimizePbAssignment requires metadata with a 'decisions' map.");
-  }
-  if (!satIsPlainObject(fixedSelections)) {
-    throw new TypeError("CRITICAL: fixedSelections must be a plain object.");
-  }
-
-  /** @type {"min" | "max"} */
-  let sense;
-  /** @type {string} */
-  let expr;
-
-  if (typeof objectiveSpec === "string") {
-    const m = /^\s*(min|max|minimize|maximize)\s*:\s*(.+)$/i.exec(objectiveSpec);
-    if (!m) {
-      throw new Error(
-        "CRITICAL: String objective must start with 'min:' or 'max:' (e.g., 'min: 10 * (lang == cpp) + 30 * (lang == python)')."
-      );
-    }
-    sense = m[1].toLowerCase().startsWith("min") ? "min" : "max";
-    expr = m[2].trim();
-  } else if (satIsPlainObject(objectiveSpec)) {
-    if (typeof objectiveSpec.minimize === "string") {
-      sense = "min";
-      expr = objectiveSpec.minimize.trim();
-    } else if (typeof objectiveSpec.maximize === "string") {
-      sense = "max";
-      expr = objectiveSpec.maximize.trim();
-    } else if (
-      (objectiveSpec.sense === "min" || objectiveSpec.sense === "max") &&
-      typeof objectiveSpec.expr === "string"
-    ) {
-      sense = objectiveSpec.sense;
-      expr = objectiveSpec.expr.trim();
-    } else {
-      throw new TypeError(
-        "CRITICAL: objective must be '{ minimize }', '{ maximize }', '{ sense, expr }', or 'min: ...'."
-      );
-    }
-  } else {
-    throw new TypeError("CRITICAL: objective must be a string or plain object.");
-  }
-
-  const decisions = metadata.decisions;
-  const { linear } = parseLinearExpr(expr, decisions);
-  const { domainClauses, constraintRules, pbRules } = compileMdoClauses(metadata);
-
-  // Compile compound boolean subexpressions inside objective terms if any
-  /** @type {Array<Array<{ decisionId?: string, optionId?: string, auxVar?: string, negated: boolean }>>} */
-  const objAuxClauses = [];
-  /** @type {Array<{ kind: "pb_reified", auxVar: string, pos: ReturnType<typeof buildCompiledPbLe>, neg: ReturnType<typeof buildCompiledPbLe> }>} */
-  const objAuxReified = [];
-  let objAuxCounter = 0;
-
-  const sign = sense === "max" ? -1 : 1;
-  const rawValues = [sign * linear.constant, ...linear.terms.map((t) => sign * t.coeff)];
-  const { scale, scaled } = scaleToExactIntegers(rawValues);
-  const scaledConstant = scaled[0];
-  const scaledCoeffs = scaled.slice(1);
-
-  /** @type {Array<{ coeff: number, decisionId?: string, optionId?: string, auxVar?: string, negated: boolean }>} */
-  const objPbTerms = [];
-  for (let i = 0; i < linear.terms.length; i += 1) {
-    const e = linear.terms[i].expr;
-    const coeff = scaledCoeffs[i];
-    if (coeff === 0) continue;
-
-    if (e.type === "atom") {
-      objPbTerms.push({
-        coeff,
-        decisionId: String(e.decisionId),
-        optionId: String(e.optionId),
-        negated: false,
-      });
-    } else if (e.type === "not" && satIsPlainObject(e.child) && e.child.type === "atom") {
-      objPbTerms.push({
-        coeff,
-        decisionId: String(e.child.decisionId),
-        optionId: String(e.child.optionId),
-        negated: true,
-      });
-    } else {
-      const z = `__obj_aux_${objAuxCounter++}`;
-      const compiledTerm = compileAstConstraints(
-        { type: "iff", left: { type: "aux", auxVar: z }, right: e },
-        `__obj_sub_${objAuxCounter}`
-      );
-      objAuxClauses.push(...compiledTerm.clauses);
-      objAuxReified.push(...compiledTerm.pbReified);
-      for (const p of compiledTerm.pbConstraints) {
-        // Unreachable since iff compiles via pbReified, but included for completeness
-        objAuxClauses.push([{ auxVar: z, negated: false }]);
-        void p;
-      }
-      objPbTerms.push({ coeff, auxVar: z, negated: false });
-    }
-  }
-
-  const builtObj = buildCompiledPbLe(scaledConstant, objPbTerms);
-  const allConstraints = [
-    ...domainClauses,
-    ...constraintRules.map((r) => r.literals),
-    ...pbRules,
-    ...objAuxClauses,
-    ...objAuxReified,
-  ];
-
-  const res = runPbDpllSolver(decisions, allConstraints, fixedSelections, {
-    sense,
-    constant: sign * linear.constant,
-    scale,
-    scaledConstant,
-    pbTerms: builtObj.terms,
-    decisionGroups: builtObj.decisionGroups,
-    auxTerms: builtObj.auxTerms,
-  });
-
-  return {
-    satisfiable: res.satisfiable,
-    optimal: res.satisfiable,
-    sense,
-    objectiveValue: res.objectiveValue,
-    assignment: res.assignment,
-  };
+  return runPbDpllSolver(decisions, allClauses, fixedSelections);
 }
 
 /**
  * Resolves effective selections, unit/PB-propagated implications, symmetric lock-aware conflicts,
  * and option-level lookahead warnings using the unified PB + SAT model.
- * @param {{ decisions: Record<string, any>, constraints?: string[], objective?: any }} metadata
+ * @param {{ decisions: Record<string, any>, constraints?: string[] }} metadata
  * @param {Record<string, string | null>} [overrides={}]
- * @returns {{ effectiveSelections: Record<string, string | null>, impliedBy: Record<string, Array<{ sourceDecisionId: string, sourceOptionId: string, targetOptionId: string }>>, disabledOptions: Record<string, Record<string, Array<{ sourceDecisionId: string, sourceOptionId: string }>>>, conflicts: string[], decisionConflicts: Record<string, string[]>, isSatisfiable: boolean, validCompletion: Record<string, string> | null, objectiveResult?: { sense: "min" | "max", objectiveValue: number | null, optimal: boolean } }}
+ * @returns {{ effectiveSelections: Record<string, string | null>, impliedBy: Record<string, Array<{ sourceDecisionId: string, sourceOptionId: string, targetOptionId: string }>>, disabledOptions: Record<string, Record<string, Array<{ sourceDecisionId: string, sourceOptionId: string }>>>, conflicts: string[], decisionConflicts: Record<string, string[]>, isSatisfiable: boolean, validCompletion: Record<string, string> | null }}
  */
 export function resolveMdoSatState(metadata, overrides = {}) {
   const { domainClauses, constraintRules, pbRules } = compileMdoClauses(metadata);
@@ -2445,30 +2237,6 @@ export function resolveMdoSatState(metadata, overrides = {}) {
     decisionConflicts[id] = Array.from(conflictSets[id]);
   }
 
-  /** @type {{ sense: "min" | "max", objectiveValue: number | null, optimal: boolean } | undefined} */
-  let objectiveResult;
-  let validCompletion = satCheck.assignment;
-  if (metadata.objective !== undefined) {
-    if (satCheck.satisfiable) {
-      const optRes = optimizePbAssignment(metadata, metadata.objective, effectiveSelections);
-      validCompletion = optRes.assignment;
-      objectiveResult = {
-        sense: optRes.sense,
-        objectiveValue: optRes.objectiveValue,
-        optimal: optRes.optimal,
-      };
-    } else {
-      const sense =
-        satIsPlainObject(metadata.objective) &&
-        (typeof metadata.objective.maximize === "string" || metadata.objective.sense === "max")
-          ? "max"
-          : typeof metadata.objective === "string" && /^\s*max/i.test(metadata.objective)
-            ? "max"
-            : "min";
-      objectiveResult = { sense, objectiveValue: null, optimal: false };
-    }
-  }
-
   return {
     effectiveSelections,
     impliedBy,
@@ -2476,8 +2244,7 @@ export function resolveMdoSatState(metadata, overrides = {}) {
     conflicts,
     decisionConflicts,
     isSatisfiable: satCheck.satisfiable,
-    validCompletion,
-    ...(objectiveResult !== undefined ? { objectiveResult } : {}),
+    validCompletion: satCheck.assignment,
   };
 }
 

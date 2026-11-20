@@ -369,7 +369,7 @@ Running <Decision id="mode" /> in <Decision id="theme" /> theme.
   assert.match(materialized.output, /  - \*\*Light\*\*$/m);
 });
 
-test("spliceMaterializeDecisions — emits option attributes in Decision Records and cofactors sum(attr) objective cleanly", () => {
+test("spliceMaterializeDecisions — emits option attributes in Decision Records and cofactors sum(attr) constraints cleanly", () => {
   const attrDoc = `---
 title: "Option Attributes Persistence"
 decisions:
@@ -405,8 +405,6 @@ decisions:
           cost: 15
 constraints:
   - "sum(cost) <= 180"
-objective:
-  minimize: "sum(cost)"
 ---
 
 Engine uses <Decision id="lang" /> with <Decision id="store" />.
@@ -416,7 +414,7 @@ Low-budget tier enabled.
 </When>
 `;
 
-  // Partial materialization of locked `lang` cofactors `objective: minimize: sum(cost)` -> `"120 + store.cost"`
+  // Partial materialization of locked `lang` cofactors `sum(cost) <= 180` -> `120 + store.cost - 180 <= 0`
   // and cofactors `<When expr="sum(cost) <= 160">` -> `<When expr="120 + store.cost <= 160">`
   const partialAst = parseMdoAst(attrDoc);
   const partialMat = spliceMaterializeDecisions(attrDoc, {
@@ -424,12 +422,11 @@ Low-budget tier enabled.
     onlyLocked: true,
   });
   assert.equal(partialMat.isFullyMaterialized, false);
-  assert.match(partialMat.output, /minimize: "120 \+ store\.cost"/);
   assert.match(partialMat.output, /<When expr="120 \+ store\.cost <= 160">/);
 
-  // Re-parsing the partially materialized .mdo validates cleanly and preserves exact min objective (120 + 15 = 135)
+  // Re-parsing the partially materialized .mdo validates cleanly
   const reparsed = parseMdoAst(partialMat.output);
-  assert.equal(reparsed.constraintGraph.resolved.objectiveResult?.objectiveValue, 135);
+  assert.equal(reparsed.constraintGraph.resolved.isSatisfiable, true);
 
   // Full materialization emits `- **Attributes:** ...` and `Attributes: ...` in Decision Records
   const fullAst = parseMdoAst(attrDoc, { overrides: { store: "sqlite" } });

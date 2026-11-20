@@ -8,7 +8,6 @@ import {
   compileAstConstraints,
   compileMdoClauses,
   solveSatAssignment,
-  optimizePbAssignment,
   resolveMdoSatState,
   evaluateOptionCandidate,
   canLockDecision,
@@ -359,48 +358,6 @@ test("PB solver handles domain-aware PB propagation, reified PB disjunctions, co
   assert.equal(unsatCppSqlite.satisfiable, false);
 });
 
-test("optimizePbAssignment finds exact min and max solutions under mixed SAT + PB constraints", () => {
-  const meta = makeBaseMetadata();
-  meta.decisions.lang.selected = null;
-  meta.decisions.state_store.selected = null;
-  meta.decisions.packaging.selected = null;
-  meta.constraints = [
-    "lang == cpp => state_store == rocksdb",
-    "10 * (lang == cpp) + 30 * (lang == python) + 20 * (state_store == rocksdb) + 5 * (state_store == sqlite) + 15 * (state_store == duckdb) + 10 * (packaging == oci) + 2 * (packaging == deb) <= 37",
-  ];
-
-  const costExpr = "10 * (lang == cpp) + 30 * (lang == python) + 20 * (state_store == rocksdb) + 5 * (state_store == sqlite) + 15 * (state_store == duckdb) + 10 * (packaging == oci) + 2 * (packaging == deb)";
-
-  // Minimum cost: cpp (10) + rocksdb (20) + deb (2) = 32 (note python+sqlite+deb = 37)
-  const minRes = optimizePbAssignment(meta, { sense: "min", expr: costExpr });
-  assert.equal(minRes.satisfiable, true);
-  assert.equal(minRes.optimal, true);
-  assert.equal(minRes.sense, "min");
-  assert.equal(minRes.objectiveValue, 32);
-  assert.deepEqual(minRes.assignment, { lang: "cpp", state_store: "rocksdb", packaging: "deb" });
-
-  // Maximum cost within budget <= 37: python (30) + sqlite (5) + deb (2) = 37
-  const maxRes = optimizePbAssignment(meta, `max: ${costExpr}`);
-  assert.equal(maxRes.satisfiable, true);
-  assert.equal(maxRes.optimal, true);
-  assert.equal(maxRes.sense, "max");
-  assert.equal(maxRes.objectiveValue, 37);
-  assert.deepEqual(maxRes.assignment, { lang: "python", state_store: "sqlite", packaging: "deb" });
-
-  // Fixed selection overrides optimal choice cleanly
-  const fixedMin = optimizePbAssignment(meta, { minimize: costExpr }, { packaging: "oci" });
-  assert.equal(fixedMin.satisfiable, false); // cpp+rocksdb+oci=40 > 37, python+sqlite+oci=45 > 37
-
-  // Negative & constant objective terms
-  const negObj = optimizePbAssignment(meta, { maximize: "100 - 10 * (lang == cpp) - 30 * (lang == python)" });
-  assert.equal(negObj.satisfiable, true);
-  assert.equal(negObj.objectiveValue, 90);
-
-  // Failure paths
-  assert.throws(() => optimizePbAssignment(null, "min: lang == cpp"), /CRITICAL/);
-  assert.throws(() => optimizePbAssignment(meta, "invalid objective"), /must start with 'min:' or 'max:'/);
-});
-
 test("resolveMdoSatState, evaluateOptionCandidate, and canLockDecision enforce PB constraints", () => {
   const meta = makeBaseMetadata();
   meta.decisions.lang.selected = "cpp";
@@ -445,7 +402,7 @@ test("resolveMdoSatState, evaluateOptionCandidate, and canLockDecision enforce P
   assert.ok(conflictLocked.decisionConflicts.packaging.length > 0);
 });
 
-test("decision.attr and sum(attr) — PB constraints, optimization, human-readable formatting, and strict error validation", () => {
+test("decision.attr and sum(attr) — PB constraints, human-readable formatting, and strict error validation", () => {
   const meta = makeBaseMetadata();
   meta.decisions.lang.selected = null;
   meta.decisions.state_store.selected = null;
@@ -480,19 +437,12 @@ test("decision.attr and sum(attr) — PB constraints, optimization, human-readab
     "2 × sum(cost) - Language.cost ≤ 150"
   );
 
-  // Under sum(cost) <= 100, lang=cpp (120 + 50 = 170) is pruned; min sum(cost) is python (40) + sqlite (10) = 50
-  const minRes = optimizePbAssignment(meta, "min: sum(cost)");
-  assert.equal(minRes.satisfiable, true);
-  assert.equal(minRes.objectiveValue, 50);
-  assert.equal(minRes.assignment?.lang, "python");
-  assert.equal(minRes.assignment?.state_store, "sqlite");
-
-  // Max sum(cost) <= 100 is java (80) + sqlite (10) = 90 (java + duckdb = 105 > 100)
-  const maxRes = optimizePbAssignment(meta, "max: sum(cost)");
-  assert.equal(maxRes.satisfiable, true);
-  assert.equal(maxRes.objectiveValue, 90);
-  assert.equal(maxRes.assignment?.lang, "java");
-  assert.equal(maxRes.assignment?.state_store, "sqlite");
+  // Under sum(cost) <= 100, lang=cpp (120 + min(10) = 130 > 100) is unsatisfiable
+  const satState = resolveMdoSatState(meta);
+  assert.equal(satState.isSatisfiable, true);
+  assert.ok(satState.validCompletion);
+  assert.equal(evaluateOptionCandidate(meta, {}, "lang", "cpp").wouldConflict, true);
+  assert.equal(evaluateOptionCandidate(meta, {}, "lang", "python").wouldConflict, false);
 
   // Strict failure paths
   assert.throws(
