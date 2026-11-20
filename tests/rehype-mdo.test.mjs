@@ -30,15 +30,11 @@ decisions:
         summary: "Typed JS superset"
         pros: ["Static analysis"]
         cons: ["Compile step"]
-        tokens:
-          pkg: "npm"
       rust:
         label: "Rust"
         summary: "Systems language"
         pros: ["Zero GC"]
         cons: ["Slower compiles"]
-        tokens:
-          pkg: "cargo"
   cache:
     label: "Cache"
     status: "open"
@@ -49,22 +45,18 @@ decisions:
         summary: "Shared store"
         pros: ["Clustered"]
         cons: ["Ops overhead"]
-        tokens:
-          mode: "remote"
       mem:
         label: "In-Memory"
         summary: "Local cache"
         pros: ["Fast"]
         cons: ["Volatile"]
-        tokens:
-          mode: "local"
 constraints:
   - "lang == ts => cache == redis"
 ---
 
 # Architecture <Decision id="lang" />
 
-Use <Choice id="lang" field="pkg" /> with [Docs](https://example.com) and <Decision id="cache" /> (<Choice id="cache" field="mode" />).
+Use <Choice id="lang" /> with [Docs](https://example.com) and <Decision id="cache" /> (<Choice id="cache" />).
 
 <Constraint expr="lang == rust => cache == mem" />
 
@@ -165,33 +157,25 @@ test("matchesWhenCondition — happy path (boolean expr, SAT-entailed null, unde
   );
 });
 
-test("resolveChoiceValue — happy path (label, summary, token, undecided) and failure paths", () => {
+test("resolveChoiceValue — happy path (label, undecided) and failure paths", () => {
   const parsed = parseMdoAst(REHYPE_DOC);
   const { metadata, constraintGraph } = parsed;
 
   assert.equal(
-    resolveChoiceValue({ type: "choice", id: "lang", field: "label", raw: "" }, metadata),
+    resolveChoiceValue({ type: "choice", id: "lang", raw: "" }, metadata),
     "TypeScript"
   );
   assert.equal(
-    resolveChoiceValue({ type: "choice", id: "lang", field: "summary", raw: "" }, metadata),
-    "Typed JS superset"
-  );
-  assert.equal(
-    resolveChoiceValue({ type: "choice", id: "lang", field: "pkg", raw: "" }, metadata),
-    "npm"
-  );
-  assert.equal(
-    resolveChoiceValue({ type: "choice", id: "cache", field: "mode", raw: "" }, metadata),
+    resolveChoiceValue({ type: "choice", id: "cache", raw: "" }, metadata),
     null
   );
   assert.equal(
     resolveChoiceValue(
-      { type: "choice", id: "cache", field: "mode", raw: "" },
+      { type: "choice", id: "cache", raw: "" },
       metadata,
       constraintGraph.resolved
     ),
-    "remote"
+    "Redis"
   );
 
   assert.throws(
@@ -201,13 +185,8 @@ test("resolveChoiceValue — happy path (label, summary, token, undecided) and f
   );
   assert.throws(
     () =>
-      resolveChoiceValue({ type: "choice", id: "missing_dec", field: "label", raw: "" }, metadata),
+      resolveChoiceValue({ type: "choice", id: "missing_dec", raw: "" }, metadata),
     { message: /Unknown decision 'missing_dec'/ }
-  );
-  assert.throws(
-    () =>
-      resolveChoiceValue({ type: "choice", id: "lang", field: "missing_field", raw: "" }, metadata),
-    { message: /Missing field 'missing_field'/ }
   );
 });
 

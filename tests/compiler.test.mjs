@@ -32,14 +32,10 @@ decisions:
         label: "Python 3.12"
         pros: ["Fast iteration"]
         cons: ["Interpreter overhead"]
-        tokens:
-          build: "uv"
       cpp:
         label: "C++20"
         pros: ["Deterministic latency"]
         cons: ["Build complexity"]
-        tokens:
-          build: "CMake"
   db:
     label: "Database"
     category: "Storage"
@@ -58,7 +54,7 @@ decisions:
 
 # <Choice id="lang" /> Architecture
 
-For the implementation we use the <Decision id="lang" /> programming language with <Choice id="lang" field="build" />.
+For the implementation we use the <Decision id="lang" /> programming language with <When expr="lang == cpp">CMake</When><When expr="lang == python">uv</When>.
 
 <When expr="lang == cpp">
 Using C++ templates safely inside code fences:
@@ -107,7 +103,7 @@ test("validateMdoBody — happy path parses tags while ignoring C++ generics ins
   const langWhen = customNodes.find((n) => n.type === "when" && n.expression === "lang == cpp");
   assert.ok(langDecision);
   assert.ok(langWhen);
-  assert.equal(customNodes.filter((n) => n.type === "when").length, 3);
+  assert.equal(customNodes.filter((n) => n.type === "when").length, 5);
   assert.equal(customNodes.filter((n) => n.type === "decision").length, 2);
 
   assert.equal(typeof langDecision.position?.start?.offset, "number");
@@ -140,7 +136,7 @@ test("validateMdoBody — failure path 1: rejects unclosed <When> or non-self-cl
   );
 });
 
-test("validateMdoBody — failure path 2: rejects unknown decision ID, unknown option ID, or missing Choice token", () => {
+test("validateMdoBody — failure path 2: rejects unknown decision ID, unknown option ID, or unsupported Choice field attribute", () => {
   const { metadata: rawMeta } = parseMdoDocument(SAMPLE_MDO);
   const meta = validateMdoMetadata(rawMeta);
 
@@ -154,7 +150,7 @@ test("validateMdoBody — failure path 2: rejects unknown decision ID, unknown o
   );
   assert.throws(
     () => validateMdoBody('<Choice id="lang" field="missing_token" />', meta),
-    { message: /requires token 'missing_token' on every option/ }
+    { message: /Unsupported attribute 'field' on <Choice \/> \(allowed: id\)/ }
   );
 });
 

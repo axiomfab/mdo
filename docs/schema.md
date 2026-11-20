@@ -37,7 +37,6 @@ Documents must begin on line 1 with `---`, use 2-space indentation (tabs are for
   - `details` *(string[], optional)* — Neutral factual bullets (parameters, quotas, pricing, fit conditions).
   - `pros` *(string[], optional)* — Positive trade-off bullets (`[]` or omitted when not applicable).
   - `cons` *(string[], optional)* — Negative trade-off bullets (`[]` or omitted when not applicable).
-  - `tokens` *(Record<string, string>, optional)* — Named token substitutions referenced by `<Choice id="..." field="..." />`.
 
 ### Boolean & Pseudo-Boolean Constraints (`constraints`)
 
@@ -76,7 +75,7 @@ Each entry has required `id`, `target` (`"general"` or a decision ID), `text`, a
 Tags inside fenced code blocks (```` ``` ````, `~~~`) and inline backtick spans are ignored so code snippets containing angle brackets (such as C++ templates or Java generics) never interfere with parsing.
 
 - `<Decision id="<decisionId>" />` — Self-closing tag rendered as an interactive dropdown pill in the viewer/editor, or `**<Option Label>**` when compiled.
-- `<Choice id="<decisionId>" field="<field>" />` — Self-closing reactive token substitution. `field` defaults to `"label"`, and supports `"summary"` or any key defined under `options.<optId>.tokens`.
+- `<Choice id="<decisionId>" />` — Self-closing reactive label substitution that renders the selected option's `label`. Use `<When expr="...">...</When>` for conditional fields or derived values.
 - `<When expr="<booleanExpr>">...</When>` — Conditional block sharing the same boolean formula grammar (`==`, `!=`, `!`, `&&`, `||`, `=>`, `<=>`, `(...)`) and DPLL SAT graph as frontmatter `constraints:` and `<Constraint expr="..." />`:
   - **Entailed `true` (`canBeTrue && !canBeFalse`):** Rendered directly in the preview; unwrapped cleanly during partial or full materialization.
   - **Impossible `false` (`!canBeTrue`):** Hidden in the preview; stripped cleanly during partial or full materialization.
@@ -88,6 +87,6 @@ Tags inside fenced code blocks (```` ``` ````, `~~~`) and inline backtick spans 
 `MDO` processes documents through a typed `unified` pipeline:
 
 - **Parser Plugin (`src/remark-decisions.mjs`):** Transforms inline/block tags and frontmatter constraints into custom `mdast` nodes (`decision`, `choice`, `when`, `constraint` declared in `src/ast-types.d.ts`) while preserving exact `node.position` source coordinates (`line`, `column`, `offset`).
-- **Constraint Graph Pass (`src/remark-constraint-graph.mjs`):** Validates decision/option/token references, compiles SAT clauses via `src/sat-solver.mjs`, and attaches the resolved graph (`mdoConstraintGraph`), metadata (`mdoMetadata`), and frontmatter offsets (`mdoFrontmatterOffsets`) onto `file.data`.
+- **Constraint Graph Pass (`src/remark-constraint-graph.mjs`):** Validates decision and option references, compiles SAT clauses via `src/sat-solver.mjs`, and attaches the resolved graph (`mdoConstraintGraph`), metadata (`mdoMetadata`), and frontmatter offsets (`mdoFrontmatterOffsets`) onto `file.data`.
 - **Renderer Bridge (`src/rehype-mdo.mjs`):** Maps custom `mdast` nodes to `hast` elements (`<mdo-decision>`, `<mdo-choice>`, `<mdo-when>`, `<mdo-constraint>`) and applies `mdo-*` styling via pure HAST transforms + `remark-rehype` / `rehype-stringify` with zero `allowDangerousHtml`.
 - **Offset-Based Persistence (`src/persistence.mjs`):** Applies surgical character-offset edits (`selected`, `status`, `rationale`, `comments`, and selective or full AST materialization) so unrelated Markdown prose and YAML comments remain untouched.

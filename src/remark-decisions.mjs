@@ -358,9 +358,9 @@ function buildSelfClosingTagNode(tag) {
     }
     const attrs = parseTagAttributes(tag.attrText, lineNumber, "Choice");
     for (const key of Object.keys(attrs)) {
-      if (key !== "id" && key !== "field") {
+      if (key !== "id") {
         throw new Error(
-          `CRITICAL: Body line ${lineNumber}: Unsupported attribute '${key}' on <Choice /> (allowed: id, field).`
+          `CRITICAL: Body line ${lineNumber}: Unsupported attribute '${key}' on <Choice /> (allowed: id).`
         );
       }
     }
@@ -369,16 +369,9 @@ function buildSelfClosingTagNode(tag) {
         `CRITICAL: Body line ${lineNumber}: <Choice /> requires non-empty id="<decisionId>".`
       );
     }
-    const field = attrs.field !== undefined ? attrs.field.trim() : "label";
-    if (!field) {
-      throw new Error(
-        `CRITICAL: Body line ${lineNumber}: <Choice /> attribute 'field' cannot be empty.`
-      );
-    }
     return {
       type: "choice",
       id: attrs.id.trim(),
-      field,
       raw: tag.raw,
       position: tag.position,
     };

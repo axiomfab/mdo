@@ -24,14 +24,10 @@ decisions:
         label: "TypeScript"
         pros: ["Type checking"]
         cons: ["Compile step"]
-        tokens:
-          ext: "ts"
       go:
         label: "Go"
         pros: ["Fast binary"]
         cons: ["Less expressive generics"]
-        tokens:
-          ext: "go"
   db:
     label: "Database"
     status: "open"
@@ -65,7 +61,7 @@ constraints:
 
 # Architecture <Decision id="lang" />
 
-Target file extension: \`<Choice id="lang" field="ext" />\` -> <Choice id="lang" field="ext" />.
+Target choice label: \`<Choice id="lang" />\` -> <Choice id="lang" />.
 
 Unrelated prose stays byte-for-byte identical.
 
@@ -253,7 +249,7 @@ test("spliceMaterializeDecisions — selective & full materialization preserve i
   assert.deepEqual(selective.materializedIds, ["lang"]);
   assert.deepEqual(selective.remainingIds, ["db", "deploy"]);
   assert.match(selective.output, /# Architecture \*\*TypeScript\*\*/);
-  assert.match(selective.output, /Target file extension: `<Choice id="lang" field="ext" \/>` -> ts\./);
+  assert.match(selective.output, /Target choice label: `<Choice id="lang" \/>` -> TypeScript\./);
   assert.match(selective.output, /TypeScript runtime selected\./);
   assert.doesNotMatch(selective.output, /Go runtime should disappear/);
   assert.match(selective.output, /<When expr="deploy == oci">/);
@@ -273,7 +269,7 @@ test("spliceMaterializeDecisions — selective & full materialization preserve i
   assert.equal(full.remainingIds.length, 0);
   assert.doesNotMatch(full.output, /^---/);
   assert.doesNotMatch(full.output, /<Decision /);
-  assert.match(full.output, /Target file extension: `<Choice id="lang" field="ext" \/>` -> ts\./);
+  assert.match(full.output, /Target choice label: `<Choice id="lang" \/>` -> TypeScript\./);
   assert.doesNotMatch(full.output, /-> <Choice /);
   assert.doesNotMatch(full.output, /<When /);
   assert.doesNotMatch(full.output, /<Constraint /);

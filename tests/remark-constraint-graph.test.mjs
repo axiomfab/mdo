@@ -22,15 +22,11 @@ decisions:
         summary: "V8 Isolate runtime"
         pros: ["Zero cold start"]
         cons: ["Limited native bindings"]
-        tokens:
-          target: "wasm32"
       container:
         label: "Linux Container"
         summary: "Full POSIX host"
         pros: ["Any binary"]
         cons: ["Container image size"]
-        tokens:
-          target: "linux/amd64"
   store:
     label: "State Store"
     status: "open"
@@ -50,7 +46,7 @@ constraints:
 
 # Deployment
 
-Deploy on <Decision id="runtime" /> targeting <Choice id="runtime" field="target" /> with <Decision id="store" />.
+Deploy on <Decision id="runtime" /> (<Choice id="runtime" />) with <Decision id="store" />.
 
 <Constraint expr="runtime == edge => store == kv" />
 
@@ -153,10 +149,14 @@ test("remarkConstraintGraph — failure path 1: rejects invalid plugin options, 
   });
 });
 
-test("remarkConstraintGraph — failure path 2: rejects unknown decisions, options, missing Choice fields, and invalid Constraint expressions", () => {
+test("remarkConstraintGraph — failure path 2: rejects unknown decisions, options, and invalid Constraint expressions", () => {
   assert.throws(
     () => runGraphPipeline(GRAPH_DOC.replace('<Decision id="store" />', '<Decision id="ghost" />')),
     { message: /<Decision id="ghost" \/> references unknown decision 'ghost'/ }
+  );
+  assert.throws(
+    () => runGraphPipeline(GRAPH_DOC.replace('<Choice id="runtime" />', '<Choice id="ghost" />')),
+    { message: /<Choice id="ghost" \/> references unknown decision 'ghost'/ }
   );
   assert.throws(
     () => runGraphPipeline(GRAPH_DOC.replace('<When expr="runtime == edge && store == kv">', '<When expr="runtime == bogus">')),
@@ -165,10 +165,6 @@ test("remarkConstraintGraph — failure path 2: rejects unknown decisions, optio
   assert.throws(
     () => runGraphPipeline(GRAPH_DOC.replace('<When expr="runtime == edge && store == kv">', '<When expr="unknown_dec == edge">')),
     { message: /references unknown decision 'unknown_dec'/ }
-  );
-  assert.throws(
-    () => runGraphPipeline(GRAPH_DOC.replace('field="target"', 'field="missing_tok"')),
-    { message: /requires token 'missing_tok' on every option/ }
   );
   assert.throws(
     () => runGraphPipeline(GRAPH_DOC.replace('runtime == edge => store == kv', 'unknown == edge')),

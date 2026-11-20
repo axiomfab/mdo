@@ -45,15 +45,14 @@ Authoring errors fail fast during validation. Follow every rule below literally:
 
 ### 5. Option Object (`decisions.<decisionId>.options.<optionId>`)
 - `label` *(required)*: non-empty string.
-- `summary` *(optional)*: string (**required non-empty on every option** of `<decisionId>` when `<Choice id="<decisionId>" field="summary" />` is used).
+- `summary` *(optional)*: string.
 - `details`, `pros`, `cons` *(optional)*: `string[]` where **every entry must be a non-empty string** (`[]` or omitted is valid; empty `""` entries fail validation).
   - Use `summary` + `details` (`string[]`) for neutral facts/parameters, and include `pros` and/or `cons` (`string[]`) only when genuine trade-offs exist—never invent filler downsides on simple choices.
-- `tokens` *(optional)*: mapping of `<tokenKey>` -> **non-empty string**. When `<Choice id="<decisionId>" field="<tokenKey>" />` is referenced in prose, **every option** of `<decisionId>` must define `tokens.<tokenKey>`.
 
 ### 6. Inline Body Tags & Boolean Formulas
 - Use exact tag names and **double-quoted** JSX attributes (`key="value"`, never single quotes):
   - `<Decision id="<decisionId>" />` — **must be self-closing (`/>`)**; accepts only `id`.
-  - `<Choice id="<decisionId>" />` or `<Choice id="<decisionId>" field="<field>" />` — **must be self-closing (`/>`)**; accepts only `id` and optional `field` (`"label"` default, `"summary"`, or shared `tokens.<field>`).
+  - `<Choice id="<decisionId>" />` — **must be self-closing (`/>`)**; accepts only `id` and renders the selected option's `label`. Use `<When expr="...">...</When>` for conditional fields or derived values.
   - `<Constraint expr="<booleanExpr>" />` — **must be self-closing (`/>`)**; accepts only `expr`.
   - `<When expr="<booleanExpr>">...</When>` — **must NOT be self-closing**; requires matching `</When>` (with no attributes) and accepts only `expr`. Adjacent contingent blocks verified as mutually exclusive by SAT automatically collapse into a 1-line `1 of k` / `0–1 of k` switcher in **`Preview`** and simplify during partial materialization.
 - **Skip zones:** Tags inside fenced code blocks (```` ``` ````, `~~~`) and inline backtick spans (`` `...` ``) are ignored as literal code. Never wrap live `<Decision />` or `<Choice />` tags in backticks.
@@ -85,8 +84,6 @@ decisions:
           - "Works across browser, mobile, and service-to-service clients"
         cons:
           - "Requires short token TTLs or revocation checks"
-        tokens:
-          auth_header: "Authorization: Bearer <token>"
       mtls_spiffe:
         label: "Mutual TLS (SPIFFE)"
         summary: "Transport-layer workload identity verified at TLS termination."
@@ -94,8 +91,6 @@ decisions:
           - "Eliminates per-request token signing and JWKS overhead"
         cons:
           - "Limited to workloads enrolled in the SPIFFE PKI"
-        tokens:
-          auth_header: "X-Forwarded-Client-Cert"
   cache_tier:
     label: "Session Cache Tier"
     category: "Storage"
@@ -122,7 +117,7 @@ constraints:
 
 # Service Cache & Auth Decisions
 
-Incoming requests authenticate with <Decision id="auth_mode" /> using the <Choice id="auth_mode" field="auth_header" /> header, backed by <Decision id="cache_tier" />.
+Incoming requests authenticate with <Decision id="auth_mode" /> using the <When expr="auth_mode == jwt_oidc">`Authorization: Bearer <token>`</When><When expr="auth_mode == mtls_spiffe">`X-Forwarded-Client-Cert`</When> header, backed by <Decision id="cache_tier" />.
 
 <Constraint expr="auth_mode == mtls_spiffe => cache_tier != redis_cluster" />
 

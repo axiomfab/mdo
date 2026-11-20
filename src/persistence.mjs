@@ -692,7 +692,7 @@ function collectBodyMaterializationEdits(
         const value = resolveChoiceValue(child, metadata, resolved);
         if (value === null && !allowUndecided) {
           throw new Error(
-            `CRITICAL: Cannot materialize Choice '${child.id}.${child.field}' while '${child.id}' is undecided.`
+            `CRITICAL: Cannot materialize Choice '${child.id}' while '${child.id}' is undecided.`
           );
         }
         const decDef = metadata.decisions[child.id];

@@ -20,8 +20,6 @@ decisions:
           - "Binds workload identity directly to transport certificates"
         cons:
           - "Requires automated certificate rotation infrastructure"
-        tokens:
-          header_contract: "X-Forwarded-Client-Cert"
       jwt_oidc:
         label: "OIDC Bearer JWT"
         summary: "Stateless signed JWTs validated against an upstream identity provider."
@@ -30,8 +28,6 @@ decisions:
           - "Supports fine-grained OAuth2 scope claims"
         cons:
           - "Adds signature verification CPU cost and revocation lag"
-        tokens:
-          header_contract: "Authorization: Bearer <token>"
   rate_limiter:
     label: "Rate Limiting Strategy"
     category: "Traffic"
@@ -94,7 +90,7 @@ constraints:
 
 ## 1. Edge Authentication
 
-Incoming service calls authenticate via <Decision id="auth_mode" /> and propagate caller identity using <Choice id="auth_mode" field="header_contract" />.
+Incoming service calls authenticate via <Decision id="auth_mode" /> and propagate caller identity using <When expr="auth_mode == mtls">`X-Forwarded-Client-Cert`</When><When expr="auth_mode == jwt_oidc">`Authorization: Bearer <token>`</When>.
 
 <When expr="auth_mode == mtls">
 - **Certificate Validation:** Enforce TLS 1.3 with peer certificate chain verification against the cluster SPIFFE trust bundle.
