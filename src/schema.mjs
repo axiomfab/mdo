@@ -13,7 +13,6 @@ const ID_PATTERN = /^[a-z][a-z0-9_]*$/;
  * @property {string[]} details
  * @property {string[]} pros
  * @property {string[]} cons
- * @property {Record<string, string>} tokens
  */
 
 /**
@@ -349,31 +348,12 @@ export function validateMdoMetadata(rawMetadata) {
         `decisions.${decisionId}.options.${optionId}.cons`
       );
 
-      /** @type {Record<string, string>} */
-      const tokens = {};
-      if (rawOption.tokens !== undefined) {
-        if (!isPlainObject(rawOption.tokens)) {
-          throw new TypeError(
-            `CRITICAL: decisions.${decisionId}.options.${optionId}.tokens must be a plain object.`
-          );
-        }
-        for (const [tokenKey, tokenVal] of Object.entries(rawOption.tokens)) {
-          if (typeof tokenVal !== "string" || !tokenVal.trim()) {
-            throw new TypeError(
-              `CRITICAL: decisions.${decisionId}.options.${optionId}.tokens.${tokenKey} must be a non-empty string.`
-            );
-          }
-          tokens[tokenKey] = tokenVal;
-        }
-      }
-
       options[optionId] = {
         label: rawOption.label.trim(),
         summary,
         details,
         pros,
         cons,
-        tokens,
       };
     }
 

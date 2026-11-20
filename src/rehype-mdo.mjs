@@ -462,19 +462,7 @@ export function resolveChoiceValue(node, metadata, resolved) {
     );
   }
 
-  if (node.field === "label") {
-    return optionDef.label;
-  }
-  if (node.field === "summary") {
-    return optionDef.summary;
-  }
-  if (Object.prototype.hasOwnProperty.call(optionDef.tokens, node.field)) {
-    return optionDef.tokens[node.field];
-  }
-
-  throw new Error(
-    `CRITICAL: Missing field '${node.field}' on option '${selectedId}' of decision '${node.id}'.`
-  );
+  return optionDef.label;
 }
 
 /**
@@ -703,10 +691,9 @@ export function createMdoToHastHandlers(context) {
         properties: {
           className: ["mdo-choice", "mdo-choice-materialized"],
           dataChoiceId: node.id,
-          dataField: node.field,
           dataMaterialized: "true",
         },
-        children: [{ type: "text", value: resolvedText ?? `[${node.id}.${node.field}]` }],
+        children: [{ type: "text", value: resolvedText ?? `[${node.id}]` }],
       };
       state.patch(node, el);
       return el;
@@ -728,7 +715,6 @@ export function createMdoToHastHandlers(context) {
       properties: {
         className: ["mdo-choice"],
         dataChoiceId: node.id,
-        dataField: node.field,
         dataResolved: isResolved ? "true" : "false",
       },
       children: [
@@ -739,10 +725,9 @@ export function createMdoToHastHandlers(context) {
             type: "button",
             className: badgeClasses,
             dataDecisionId: node.id,
-            dataChoiceField: node.field,
-            title: `Bound to ${decisionDef.label || node.id} (${node.field})`,
+            title: `Bound to ${decisionDef.label || node.id}`,
           },
-          children: [{ type: "text", value: resolvedText ?? `[${node.id}.${node.field}]` }],
+          children: [{ type: "text", value: resolvedText ?? `[${node.id}]` }],
         },
       ],
     };

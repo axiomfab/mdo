@@ -27,7 +27,6 @@ export interface DecisionNode extends UnistNode {
 export interface ChoiceNode extends UnistNode {
   type: "choice";
   id: string;
-  field: string;
   raw: string;
   position?: Position;
   data?: MdoHastData;
@@ -122,7 +121,6 @@ export interface MdoOptionConfig {
   details: string[];
   pros: string[];
   cons: string[];
-  tokens: Record<string, string>;
 }
 
 export interface MdoDecisionConfig {

@@ -113,22 +113,6 @@ export function remarkConstraintGraph(options = {}) {
           );
         }
         referencedSet.add(choiceNode.id);
-
-        if (choiceNode.field !== "label") {
-          for (const [optId, optDef] of Object.entries(decisionDef.options)) {
-            if (choiceNode.field === "summary") {
-              if (!optDef.summary) {
-                throw new Error(
-                  `CRITICAL: Body line ${line}: <Choice id="${choiceNode.id}" field="summary" /> requires 'summary' on option '${optId}'.`
-                );
-              }
-            } else if (!Object.prototype.hasOwnProperty.call(optDef.tokens, choiceNode.field)) {
-              throw new Error(
-                `CRITICAL: Body line ${line}: <Choice id="${choiceNode.id}" field="${choiceNode.field}" /> requires token '${choiceNode.field}' on every option of '${choiceNode.id}' (missing on '${optId}').`
-              );
-            }
-          }
-        }
         return;
       }
 

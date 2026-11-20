@@ -24,9 +24,6 @@ decisions:
         cons:
           - "GIL and interpreter overhead raise p99 tail latency above 8ms under burst load"
           - "Higher baseline RSS (~85 MB) and container runtime packaging footprint"
-        tokens:
-          toolchain: "uv + ruff + pytest"
-          memory_budget: "120 MB RSS"
       cpp:
         label: "C++20"
         summary: "Zero-overhead deterministic execution tailored for constrained edge gateways."
@@ -39,9 +36,6 @@ decisions:
         cons:
           - "Slower feature velocity and higher memory-safety review burden"
           - "Cross-compilation and CMake/vcpkg dependency management complexity"
-        tokens:
-          toolchain: "CMake + clang-tidy + CTest"
-          memory_budget: "16 MB RSS"
       java:
         label: "Java 21"
         summary: "High-throughput virtual-thread concurrency with mature JVM observability."
@@ -51,9 +45,6 @@ decisions:
         cons:
           - "JVM warmup curve and higher baseline heap footprint (~180 MB)"
           - "Cannot ship as a tiny dependency-free static binary without GraalVM native trade-offs"
-        tokens:
-          toolchain: "Gradle + ErrorProne + JUnit 5"
-          memory_budget: "220 MB RSS"
   protocol:
     label: "Wire Protocol"
     category: "Networking"
@@ -74,8 +65,6 @@ decisions:
           - "Native bidirectional flow control for gateway backpressure"
         cons:
           - "Requires Protobuf build step and L7-aware load balancers"
-        tokens:
-          port: "4317/tcp"
       http_json:
         label: "HTTP/1.1 + NDJSON"
         summary: "Zero-tooling human-readable newline-delimited JSON batches."
@@ -85,8 +74,6 @@ decisions:
           - "Debuggable with curl and universally supported through legacy proxies"
         cons:
           - "Higher CPU serialization cost and weaker schema evolution guarantees"
-        tokens:
-          port: "8080/tcp"
   state_store:
     label: "Local Store"
     category: "Storage"
@@ -106,8 +93,6 @@ decisions:
           - "Rock-solid crash recovery in Write-Ahead Logging mode"
         cons:
           - "Single-writer lock contention above ~25k inserts/sec"
-        tokens:
-          retention_driver: "sqlite3-wal"
       rocksdb:
         label: "RocksDB LSM"
         summary: "Write-optimized Log-Structured Merge tree for sustained high-ingest streams."
@@ -116,8 +101,6 @@ decisions:
           - "Built-in TTL compaction automatically expires stale telemetry windows"
         cons:
           - "Native C++ library bindings and compaction tuning overhead"
-        tokens:
-          retention_driver: "rocksdb-ttl"
       duckdb:
         label: "DuckDB Columnar"
         summary: "Vectorized in-process OLAP engine optimized for rolling percentile math."
@@ -126,8 +109,6 @@ decisions:
           - "Seamless zero-copy Arrow integration"
         cons:
           - "Optimized for micro-batches rather than tiny single-row point inserts"
-        tokens:
-          retention_driver: "duckdb-columnar"
   packaging:
     label: "Release Artifact"
     category: "Operations"
@@ -159,7 +140,7 @@ constraints:
 
 ## 1. Overview & Runtime
 
-For the core anomaly-engine implementation we use the <Decision id="lang" /> programming language, built and verified via <Choice id="lang" field="toolchain" /> within a steady-state memory budget of <Choice id="lang" field="memory_budget" />.
+For the core anomaly-engine implementation we use the <Decision id="lang" /> programming language, built and verified via <When expr="lang == python">uv + ruff + pytest</When><When expr="lang == cpp">CMake + clang-tidy + CTest</When><When expr="lang == java">Gradle + ErrorProne + JUnit 5</When> within a steady-state memory budget of <When expr="lang == python">120 MB RSS</When><When expr="lang == cpp">16 MB RSS</When><When expr="lang == java">220 MB RSS</When>.
 
 <When expr="lang == python">
 - **Concurrency Model:** Single-process `asyncio` event loop paired with pre-allocated `numpy.ndarray` ring buffers for vectorized rolling z-score evaluation.
@@ -217,7 +198,7 @@ public final class AnomalyDetector {
 
 ## 2. Ingestion & Local Window Storage
 
-Field sensors push telemetry batches over <Decision id="protocol" /> on port <Choice id="protocol" field="port" />, while each gateway buffers 24-hour sliding windows on disk using <Decision id="state_store" /> (<Choice id="state_store" field="retention_driver" />).
+Field sensors push telemetry batches over <Decision id="protocol" /> on port <When expr="protocol == grpc">4317/tcp</When><When expr="protocol == http_json">8080/tcp</When>, while each gateway buffers 24-hour sliding windows on disk using <Decision id="state_store" /> (<When expr="state_store == rocksdb">rocksdb-ttl</When><When expr="state_store == sqlite_wal">sqlite3-wal</When><When expr="state_store == duckdb">duckdb-columnar</When>).
 
 <When expr="protocol == grpc">
 - **Wire Contract:** Sensors authenticate via mTLS and stream `TelemetryFrame` messages over persistent HTTP/2 connections; window-update frames throttle senders automatically when disk lag exceeds 5,000 frames.
@@ -244,7 +225,7 @@ Field sensors push telemetry batches over <Decision id="protocol" /> on port <Ch
 Production builds are distributed to gateway hosts as a <Decision id="packaging" />.
 
 <When expr="packaging == distroless_oci">
-- **Rollout Mechanics:** Multi-arch (`linux/amd64`, `linux/arm64`) signed OCI image managed by systemd quadlets with cgroup memory hard-capped above <Choice id="lang" field="memory_budget" />.
+- **Rollout Mechanics:** Multi-arch (`linux/amd64`, `linux/arm64`) signed OCI image managed by systemd quadlets with cgroup memory hard-capped above <When expr="lang == python">120 MB RSS</When><When expr="lang == cpp">16 MB RSS</When><When expr="lang == java">220 MB RSS</When>.
 </When>
 
 <When expr="packaging == single_static_binary">

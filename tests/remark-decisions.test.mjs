@@ -44,7 +44,7 @@ constraints:
 
 # Architecture
 
-Using <Decision id="lang" /> (<Choice id="lang" field="label" />).
+Using <Decision id="lang" /> (<Choice id="lang" />).
 
 <Constraint expr="lang == ts => store == sqlite" />
 
@@ -126,7 +126,7 @@ test("remarkDecisions — happy path transforms LF & CRLF documents and preserve
     assert.ok(langChoice?.position?.start?.offset !== undefined);
     assert.equal(
       rawSource.slice(langChoice.position.start.offset, langChoice.position.end.offset),
-      '<Choice id="lang" field="label" />'
+      '<Choice id="lang" />'
     );
     assert.ok(whenOuter);
     assert.equal(whenOuter.expression, "lang == ts");
@@ -228,5 +228,8 @@ ${body}
   });
   assert.throws(() => parseWithRemarkDecisions(wrap('<Decision id="a" id="a" />')), {
     message: /Duplicate attribute 'id'/,
+  });
+  assert.throws(() => parseWithRemarkDecisions(wrap('<Choice id="a" field="label" />')), {
+    message: /Unsupported attribute 'field' on <Choice \/> \(allowed: id\)/,
   });
 });
