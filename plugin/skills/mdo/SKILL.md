@@ -20,7 +20,7 @@ Authoring errors fail fast during validation. Follow every rule below literally:
 - **Indentation:** Use **2-space indentation** (multiples of 2 spaces). **Tabs (`\t`) are forbidden.**
 - **Quoting:** Always double-quote any scalar string containing `": "` (e.g., `auth_header: "Authorization: Bearer <token>"`), `#`, or leading/trailing whitespace.
 - **No dangling empty keys:** Never leave `key:` without a scalar value or nested block; use `""`, `[]`, or `{}` explicitly.
-- **Inline collections:** Inline arrays (`["a", "b"]`) must contain non-empty strings with no trailing commas; inline maps (`{ a: 70, b: 30 }`) accept scalar values only.
+- **Inline collections:** Inline arrays (`["a", "b"]` or `[8, 16, 32]`) accept non-empty strings or finite numbers with no trailing commas; inline maps (`{ a: 70, b: 30 }`) accept scalar values only.
 
 ### 2. Identifiers (`^[a-z][a-z0-9_]*$`)
 - Every `<decisionId>` under `decisions` and every `<optionId>` under `decisions.<id>.options` **must match `^[a-z][a-z0-9_]*$`** (lowercase ASCII letter followed only by lowercase letters, digits, or underscores).
@@ -35,12 +35,14 @@ Authoring errors fail fast during validation. Follow every rule below literally:
 
 ### 4. Decision Object (`decisions.<decisionId>`)
 - `label` *(required)*: non-empty string shown on the decision pill.
+- `type` *(optional)*: `"choice"` (default), `"boolean"`, `"integer"`, or `"number"` (inferred when `min`/`max` or `values` is provided without `options`).
 - `status` *(required)*: `"open"` or `"locked"`.
-- `selected` *(required non-null when `status: "locked"`)*: defined `<optionId>` string or `null`. **`status: "locked"` with `selected: null` (or omitted) fails validation.**
+- `selected` *(required non-null when `status: "locked"`)*: defined `<optionId>` string (`"choice"`), `true`/`false` (`"boolean"`), in-domain number (`"integer"` / `"number"`), or `null`. **`status: "locked"` with `selected: null` (or omitted) fails validation.**
 - `category` *(optional, default `"General"`)*: non-empty string.
 - `rationale` *(optional)*: string explaining the decision recommendation or lock reason.
-- `confidence` *(optional)*: mapping of defined `<optionId>` -> non-negative finite number (`>= 0`) with a **positive total (`> 0`)**, normalized to `0%–100%` (e.g., `{ redis_cluster: 70, local_lru: 30 }` or `{ a: 50, b: 50 }`). Unknown option IDs, negative/NaN weights, or zero-sum maps fail validation. Omit `confidence` on purely stylistic choices.
-- `options` *(required)*: mapping containing **at least 2 options** (`>= 2` entries; single-option maps fail validation).
+- `confidence` *(optional, `"choice"` / `"boolean"` only)*: mapping of defined `<optionId>` -> non-negative finite number (`>= 0`) with a **positive total (`> 0`)**, normalized to `0%–100%` (e.g., `{ redis_cluster: 70, local_lru: 30 }` or `{ a: 50, b: 50 }`). Unknown option IDs, negative/NaN weights, or zero-sum maps fail validation. Omit `confidence` on purely stylistic choices.
+- `options` *(required for `"choice"`)*: mapping containing **at least 2 options** (`>= 2` entries; single-option maps fail validation). Optional `"true"`/`"false"` label overrides on `"boolean"`; forbidden on `"integer"` / `"number"`.
+- **Bounded integer / numeric fields (`type: "integer" | "number"`):** define either `min` & `max` (`max > min`, optional positive `step` defaulting to `1` where `max - min` is an exact multiple of `step`) **or** `values: [n1, n2, ...]` (`>= 2` distinct numbers, mutually exclusive with `min`/`max`/`step`), plus optional per-unit `attributes`. Numeric `<Decision />` and `<Choice />` tags render an interactive stepper + range slider with live feasible `[min, max]` bounds and materialize to plain scalar numbers in `.md`.
 
 ### 5. Option Object (`decisions.<decisionId>.options.<optionId>`)
 - `label` *(required)*: non-empty string.
@@ -60,7 +62,7 @@ Authoring errors fail fast during validation. Follow every rule below literally:
 - **Boolean & Pseudo-Boolean formula grammar** (`constraints:`, `<Constraint expr="..." />`, `<When expr="...">`):
   - Atoms: `<decisionId> == <optionId>` and `<decisionId> != <optionId>` using **bare unquoted identifiers** (write `auth_mode == jwt_oidc`, never `auth_mode == 'jwt_oidc'`).
   - Boolean operators: `!`, `&&`, `||`, `=>`, `<=>`, parentheses `(...)`.
-  - Pseudo-Boolean (weighted linear) operators: numeric weights, `+`, `-`, `*`, per-decision numeric attributes `<decisionId>.<attr>`, global numeric attribute aggregates `sum(<attr>)`, and comparisons `<=`, `<`, `>=`, `>`, `==`, `!=` (e.g., `auth_mode.cost + cache_tier.cost <= 15` or `sum(cost) <= 25`). When referencing `<decisionId>.<attr>` or `sum(<attr>)`, every option on a participating decision must define `attributes.<attr>` as a finite number.
+  - Pseudo-Boolean (weighted linear) operators: numeric weights, bare bounded integer/numeric decision variables (`replicas * 2.5 <= 15`, `replicas == 4`), `+`, `-`, `*`, per-decision numeric attributes `<decisionId>.<attr>`, global numeric attribute aggregates `sum(<attr>)`, and comparisons `<=`, `<`, `>=`, `>`, `==`, `!=` (e.g., `auth_mode.cost + cache_tier.cost <= 15` or `sum(cost) <= 25`). When referencing `<decisionId>.<attr>` or `sum(<attr>)`, every option on a participating choice decision (or `attributes.<attr>` on a numeric decision) must define `attributes.<attr>` as a finite number.
 
 ## Minimal Copy-Pasteable `.mdo` Example
 

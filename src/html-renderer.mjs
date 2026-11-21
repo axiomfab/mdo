@@ -181,7 +181,12 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
       evaluateOptionCandidate,
       canLockDecision,
       formatConstraintExpr,
-      computeConfidencePercentages
+      computeConfidencePercentages,
+      isNumericDecision,
+      getNumericDomainInfo,
+      getNumericValueAtIndex,
+      isNumericDecisionValueValid,
+      getAdjacentNumericValue
     } = MdoRuntime;
 
     const vscode = INITIAL.vscodeWebview && typeof acquireVsCodeApi === "function" ? acquireVsCodeApi() : null;
@@ -580,8 +585,113 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
       const activeOptId = resolved.effectiveSelections[decisionId];
       const decConflicts = resolved.decisionConflicts[decisionId] || [];
       const hasConflict = decConflicts.length > 0;
-      const impliedTargets = new Set((resolved.impliedBy[decisionId] || []).map((i) => i.targetOptionId));
       const isLocked = d.status === "locked";
+
+      if (isNumericDecision(d)) {
+        const dom = getNumericDomainInfo(d);
+        const activeNum = typeof activeOptId === "number" ? activeOptId : null;
+        const impliedNum = resolved.impliedSelections && typeof resolved.impliedSelections[decisionId] === "number"
+          ? resolved.impliedSelections[decisionId]
+          : null;
+        const isImpliedVal =
+          activeNum !== null &&
+          (impliedNum === activeNum || (!resolved.impliedSelections && d.selected === null));
+        const bounds = resolved.numericBounds && resolved.numericBounds[decisionId]
+          ? resolved.numericBounds[decisionId]
+          : { min: dom.min, max: dom.max };
+        const prevVal = isLocked ? null : getAdjacentNumericValue(d, activeNum, -1, bounds);
+        const nextVal = isLocked ? null : getAdjacentNumericValue(d, activeNum, 1, bounds);
+        const sliderMode = dom.scaledStep !== null ? "value" : "index";
+        const sliderMin = sliderMode === "value" ? dom.min : 0;
+        const sliderMax = sliderMode === "value" ? dom.max : (dom.values ? dom.values.length - 1 : 0);
+        const sliderStep = sliderMode === "value" ? dom.step : 1;
+        const sliderVal = sliderMode === "value"
+          ? (activeNum !== null ? activeNum : bounds.min)
+          : (dom.values ? Math.max(0, dom.values.indexOf(activeNum !== null ? activeNum : bounds.min)) : 0);
+
+        const rationaleHtml = d.rationale && d.rationale.trim()
+          ? '<div class="px-3 py-1.5 text-[11px] text-[var(--muted-foreground)] border-b border-[var(--border)] bg-[var(--background)]">' + escapeHtml(d.rationale.trim()) + "</div>"
+          : "";
+        const conflictHtml = hasConflict
+          ? '<div class="mx-3 mt-2 mdo-constraint-conflict-row rounded px-2.5 py-1.5 space-y-1">' +
+              decConflicts.map((msg) => '<div>' + renderConstraintMessageHtml(msg) + "</div>").join("") +
+            "</div>"
+          : "";
+        const valueReadout = activeNum !== null
+          ? '<span class="font-mono font-semibold text-sm">' + escapeHtml(String(activeNum)) + '</span>' +
+            (isImpliedVal ? ' <span class="mdo-opt-implied-hint text-[10px]">(implied)</span>' : "")
+          : '<span class="text-[var(--muted-foreground)] italic">Undecided</span>';
+        const clearBtnHtml = d.selected !== null && !isLocked
+          ? '<button type="button" data-clear-decision="' + escapeHtml(decisionId) + '" class="px-2 py-0.5 rounded border border-[var(--border)] bg-[var(--card)] text-[11px]">Clear</button>'
+          : "";
+
+        let chipsHtml = "";
+        if (dom.count <= 12 && Array.isArray(dom.values)) {
+          const viableSet = Array.isArray(bounds.viableValues) ? new Set(bounds.viableValues) : null;
+          chipsHtml = '<div class="flex flex-wrap gap-1 pt-1">' +
+            dom.values.map((v) => {
+              const isSel = activeNum === v;
+              const isImp = isSel && isImpliedVal;
+              const isExp = isSel && !isImp;
+              const isFeasible = viableSet ? viableSet.has(v) : (v >= bounds.min && v <= bounds.max);
+              const chipCls = isExp
+                ? "mdo-option-selected font-semibold border-[var(--success)]"
+                : isImp
+                  ? "mdo-option-implied font-semibold"
+                  : !isFeasible
+                    ? "opacity-50"
+                    : "";
+              return '<button type="button" data-pick-decision="' + escapeHtml(decisionId) + '" data-pick-number="' + escapeHtml(String(v)) + '" ' +
+                (isLocked ? 'data-disabled-opt="true" ' : "") +
+                'class="px-2 py-0.5 rounded border border-[var(--border)] font-mono text-[11px] ' + chipCls + '">' +
+                escapeHtml(String(v)) + (!isFeasible ? " !" : "") + "</button>";
+            }).join("") +
+            "</div>";
+        }
+
+        const lockCheck = isLocked
+          ? { canLock: true, reason: null }
+          : activeNum !== null
+            ? canLockDecision(meta, decisionId, activeNum)
+            : { canLock: false, reason: "Select a value first." };
+        const lockTitle = isLocked ? "Unlock choice" : lockCheck.canLock ? "Lock choice" : (lockCheck.reason || "Select a value first.");
+        const menu = document.getElementById("decision-menu");
+        menu.innerHTML =
+          '<div class="px-3 py-2 mdo-popover-header flex items-center justify-between gap-2">' +
+            '<span class="font-semibold truncate">' + escapeHtml(d.label) + "</span>" +
+            '<span class="font-mono text-[11px] text-[var(--muted-foreground)] shrink-0">[' + escapeHtml(String(bounds.min)) + ", " + escapeHtml(String(bounds.max)) + "]</span>" +
+          "</div>" +
+          rationaleHtml +
+          conflictHtml +
+          '<div class="px-3 py-2.5 space-y-2">' +
+            '<div class="flex items-center justify-between gap-2">' +
+              '<div class="inline-flex items-center gap-1.5">' +
+                '<button type="button" data-numeric-step="dec" data-decision-id="' + escapeHtml(decisionId) + '" ' + (prevVal === null ? "disabled " : "") + 'class="mdo-popover-step-btn px-2 py-0.5 rounded border border-[var(--border)] bg-[var(--card)] font-mono font-semibold' + (prevVal === null ? " opacity-40 cursor-not-allowed" : "") + '">−</button>' +
+                '<span class="min-w-[3.5rem] text-center">' + valueReadout + "</span>" +
+                '<button type="button" data-numeric-step="inc" data-decision-id="' + escapeHtml(decisionId) + '" ' + (nextVal === null ? "disabled " : "") + 'class="mdo-popover-step-btn px-2 py-0.5 rounded border border-[var(--border)] bg-[var(--card)] font-mono font-semibold' + (nextVal === null ? " opacity-40 cursor-not-allowed" : "") + '">+</button>' +
+              "</div>" +
+              clearBtnHtml +
+            "</div>" +
+            '<input type="range" class="mdo-numeric-slider w-full accent-[var(--primary)]" data-numeric-slider="' + escapeHtml(decisionId) + '" data-slider-mode="' + sliderMode + '" min="' + escapeHtml(String(sliderMin)) + '" max="' + escapeHtml(String(sliderMax)) + '" step="' + escapeHtml(String(sliderStep)) + '" value="' + escapeHtml(String(sliderVal)) + '" aria-label="Slider for ' + escapeHtml(d.label) + '"' + (isLocked ? " disabled" : "") + " />" +
+            '<div class="flex items-center justify-between text-[10px] font-mono text-[var(--muted-foreground)]">' +
+              '<span>min ' + escapeHtml(String(dom.min)) + "</span>" +
+              '<span>feasible [' + escapeHtml(String(bounds.min)) + ", " + escapeHtml(String(bounds.max)) + "]</span>" +
+              '<span>max ' + escapeHtml(String(dom.max)) + "</span>" +
+            "</div>" +
+            chipsHtml +
+          "</div>" +
+          '<div class="px-3 py-2 mdo-popover-header border-t border-[var(--border)] border-b-0 flex items-center justify-between gap-2">' +
+            '<button type="button" data-lock="' + escapeHtml(decisionId) + '" aria-label="' + escapeHtml(lockTitle) + '" title="' + escapeHtml(lockTitle) + '" ' + (!isLocked && !lockCheck.canLock ? "disabled " : "") + 'class="px-2 py-1.5 rounded border border-[var(--border)] bg-[var(--card)] inline-flex items-center justify-center' + (!isLocked && !lockCheck.canLock ? " opacity-45 cursor-not-allowed" : "") + '">' + (isLocked ? UNLOCK_ICON_SVG : LOCK_ICON_SVG) + "</button>" +
+            '<div class="flex gap-1.5"><button type="button" data-comment-decision="' + escapeHtml(decisionId) + '" class="px-2 py-1 rounded border border-[var(--border)] bg-[var(--card)]">Comment</button>' +
+            (isLocked ? '<button type="button" data-materialize-one="' + escapeHtml(decisionId) + '" class="px-2 py-1 rounded bg-[var(--primary)] text-[var(--primary-foreground)]">Materialize</button>' : "") +
+            "</div></div>";
+        document.getElementById("menu-backdrop").classList.remove("hidden");
+        menu.classList.remove("hidden");
+        positionElementNear(menu, triggerEl.getBoundingClientRect(), false);
+        return;
+      }
+
+      const impliedTargets = new Set((resolved.impliedBy[decisionId] || []).map((i) => i.targetOptionId));
       const confidencePctMap = computeConfidencePercentages(d);
       const optionEntries = Object.entries(d.options);
       if (confidencePctMap) {
@@ -817,12 +927,45 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
       return true;
     }
 
+    function handleSliderMutation(targetEl) {
+      const sliderEl = targetEl && typeof targetEl.closest === "function"
+        ? targetEl.closest("[data-numeric-slider]")
+        : (targetEl && typeof targetEl.getAttribute === "function" && targetEl.getAttribute("data-numeric-slider") ? targetEl : null);
+      if (!sliderEl || sliderEl.disabled) return false;
+      const decId = sliderEl.getAttribute("data-numeric-slider");
+      const d = decId ? parsedAst.metadata.decisions[decId] : null;
+      if (!d || d.status === "locked" || !isNumericDecision(d)) return false;
+      const dom = getNumericDomainInfo(d);
+      const rawNum = Number(sliderEl.value);
+      if (!Number.isFinite(rawNum)) return false;
+      const chosenVal = sliderEl.getAttribute("data-slider-mode") === "index"
+        ? getNumericValueAtIndex(dom, Math.max(0, Math.min(dom.count - 1, Math.round(rawNum))))
+        : rawNum;
+      if (!isNumericDecisionValueValid(d, chosenVal)) return false;
+      const wasOpen = state.openMenuDecisionId === decId;
+      const { baseSource, edits } = applySourceMutation(spliceDecisionSelection(liveSource, decId, chosenVal, parsedAst));
+      closeDecisionMenu();
+      renderAll();
+      notifyHostSync(baseSource, edits);
+      if (wasOpen) {
+        const freshTrigger = document.querySelector('[data-decision-trigger="' + decId + '"]');
+        if (freshTrigger) openDecisionMenu(decId, freshTrigger);
+      }
+      return true;
+    }
+
     document.addEventListener("change", (e) => {
-      if (e.target.id === "toggle-reactive") {
+      if (e.target && e.target.id === "toggle-reactive") {
         state.highlightReactive = e.target.checked;
         closeDecisionMenu();
         renderAll();
+        return;
       }
+      handleSliderMutation(e.target);
+    });
+
+    document.addEventListener("input", (e) => {
+      handleSliderMutation(e.target);
     });
 
     function setHighlightedDecisionTarget(decisionId) {
@@ -867,6 +1010,69 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
     });
 
     document.addEventListener("click", (e) => {
+      const stepBtn = e.target.closest("[data-numeric-step]");
+      if (stepBtn) {
+        if (stepBtn.disabled) return;
+        const decId = stepBtn.getAttribute("data-decision-id");
+        const dir = stepBtn.getAttribute("data-numeric-step") === "inc" ? 1 : -1;
+        const d = decId ? parsedAst.metadata.decisions[decId] : null;
+        if (d && d.status !== "locked" && isNumericDecision(d)) {
+          const resolved = parsedAst.constraintGraph.resolved;
+          const curEff = typeof resolved.effectiveSelections[decId] === "number"
+            ? resolved.effectiveSelections[decId]
+            : null;
+          const bounds = resolved.numericBounds ? resolved.numericBounds[decId] : undefined;
+          const nextVal = getAdjacentNumericValue(d, curEff, dir, bounds);
+          if (nextVal !== null) {
+            const wasMenuOpen = state.openMenuDecisionId === decId;
+            const { baseSource, edits } = applySourceMutation(
+              spliceDecisionSelection(liveSource, decId, nextVal, parsedAst)
+            );
+            closeDecisionMenu();
+            renderAll();
+            notifyHostSync(baseSource, edits);
+            if (wasMenuOpen) {
+              const freshTrigger = document.querySelector('[data-decision-trigger="' + decId + '"]');
+              if (freshTrigger) openDecisionMenu(decId, freshTrigger);
+            }
+          }
+        }
+        return;
+      }
+
+      const pickNumBtn = e.target.closest("[data-pick-number]");
+      if (pickNumBtn) {
+        if (pickNumBtn.getAttribute("data-disabled-opt") === "true") return;
+        const decId = pickNumBtn.getAttribute("data-pick-decision");
+        const rawNum = Number(pickNumBtn.getAttribute("data-pick-number"));
+        const d = decId ? parsedAst.metadata.decisions[decId] : null;
+        if (d && d.status !== "locked" && isNumericDecision(d) && Number.isFinite(rawNum)) {
+          const nextValue = d.selected === rawNum ? null : rawNum;
+          const { baseSource, edits } = applySourceMutation(
+            spliceDecisionSelection(liveSource, decId, nextValue, parsedAst)
+          );
+          closeDecisionMenu();
+          renderAll();
+          notifyHostSync(baseSource, edits);
+        }
+        return;
+      }
+
+      const clearBtn = e.target.closest("[data-clear-decision]");
+      if (clearBtn) {
+        const decId = clearBtn.getAttribute("data-clear-decision");
+        const d = decId ? parsedAst.metadata.decisions[decId] : null;
+        if (d && d.status !== "locked") {
+          const { baseSource, edits } = applySourceMutation(
+            spliceDecisionSelection(liveSource, decId, null, parsedAst)
+          );
+          closeDecisionMenu();
+          renderAll();
+          notifyHostSync(baseSource, edits);
+        }
+        return;
+      }
+
       const boolMenuBtn = e.target.closest("[data-decision-menu-trigger]");
       if (boolMenuBtn) {
         const id = boolMenuBtn.getAttribute("data-decision-menu-trigger");
@@ -1013,11 +1219,11 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
           const d = parsedAst.metadata.decisions[lockId];
           const nextStatus = d.status === "open" ? "locked" : "open";
           const eff = parsedAst.constraintGraph.resolved.effectiveSelections[lockId];
-          if (nextStatus === "locked" && (!eff || !canLockDecision(parsedAst.metadata, lockId, eff).canLock)) return;
+          if (nextStatus === "locked" && (eff === null || eff === undefined || !canLockDecision(parsedAst.metadata, lockId, eff).canLock)) return;
           const { baseSource, edits } = applySourceMutation(
             spliceDecisionStatus(liveSource, lockId, nextStatus, {
               parsedAst,
-              ...(nextStatus === "locked" && d.selected === null && eff ? { selected: eff } : {})
+              ...(nextStatus === "locked" && d.selected === null && eff !== null && eff !== undefined ? { selected: eff } : {})
             })
           );
           renderAll();

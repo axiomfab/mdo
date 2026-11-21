@@ -25,12 +25,17 @@ Documents must begin on line 1 with `---`, use 2-space indentation (tabs are for
 ### Decision Object (`decisions.<id>`)
 
 - `label` *(string, required)* — Display label for the decision pill.
+- `type` *(`"choice" | "boolean" | "integer" | "number"`, optional)* — Defaults to `"choice"` (or inferred as `"integer"` / `"number"` when `min`/`max` or `values` is defined without `options`).
 - `category` *(string, optional, default `"General"`)* — Grouping label.
 - `status` *(`"open" | "locked"`, required)* — Locked decisions require a non-null `selected` value and pass a SAT satisfiability guard before locking in the UI.
-- `selected` *(`string | null`, required if locked)* — Active option ID or `null`.
-- `rationale` *(string, optional)* — Decision rationale shown in the dropdown header and emitted in compiled Decision Records.
-- `confidence` *(Record<string, number>, optional)* — Relative non-negative preference weights across option IDs (with positive sum), normalized to `0%–100%` badges in dropdown menus, hover cards, and Decision Records (e.g., `80 / 15 / 5`, `50 / 50`, or `1 / 1 / 1` -> `33% / 33% / 33%`). Omitted options default to `0`.
-- `options` *(object, required, >= 2 entries)* — Map of `<optionId>` keys (matching `/^[a-z][a-z0-9_]*$/`) to option configurations:
+- `selected` *(`string | boolean | number | null`, required if locked)* — Active option ID (`"choice"`), `true`/`false` (`"boolean"`), domain number (`"integer"` / `"number"`), or `null`.
+- `rationale` *(string, optional)* — Decision rationale shown in the dropdown/popover header and emitted in compiled Decision Records.
+- `confidence` *(Record<string, number>, optional, `"choice"` / `"boolean"` only)* — Relative non-negative preference weights across option IDs (with positive sum), normalized to `0%–100%` badges in dropdown menus, hover cards, and Decision Records (e.g., `80 / 15 / 5`, `50 / 50`, or `1 / 1 / 1` -> `33% / 33% / 33%`). Omitted options default to `0`.
+- **Bounded Integer / Numeric Fields (`type: "integer" | "number"`):**
+  - `min` & `max` *(number, mutually exclusive with `values`)* — Inclusive numeric bounds (`max > min`; safe integers when `type: "integer"`), with optional positive `step` (default `1`; `max - min` must be an exact multiple of `step`).
+  - `values` *(number[], >= 2 distinct numbers, mutually exclusive with `min`/`max`/`step`)* — Explicit discrete numeric domain (e.g., `[8, 16, 32, 64]`), normalized in ascending order.
+  - `attributes` *(Record<string, number | string | boolean>, optional)* — Per-unit metadata keys for numeric decisions; numeric keys scale linearly (`decisionId * attr`) inside `<decisionId>.<attr>` and `sum(<attr>)`.
+- `options` *(object, required for `"choice"` with >= 2 entries; optional `"true"`/`"false"` overrides for `"boolean"`; forbidden on `"integer"`/`"number"`)* — Map of `<optionId>` keys (matching `/^[a-z][a-z0-9_]*$/`) to option configurations:
   - `label` *(string, required)*
   - `summary` *(string, optional)* — Short 1–2 sentence overview.
   - `details` *(string[], optional)* — Neutral factual bullets (parameters, quotas, pricing, fit conditions).
@@ -49,11 +54,12 @@ Supported boolean operators over `<decisionId> == <optionId>` and `<decisionId> 
 - `<=>` (equivalence)
 - `(...)` (grouping)
 
-Supported Pseudo-Boolean (weighted linear) operators over numeric weights, `0`/`1` boolean terms, and numeric option attributes:
+Supported Pseudo-Boolean (weighted linear) operators over numeric weights, `0`/`1` boolean terms, bounded integer/numeric decisions, and numeric attributes:
 
 - `+`, `-` (linear sum / difference / unary negation)
-- `*` (scalar weight multiplication, e.g., `10 * (lang == cpp)` or `2 * lang.cost`)
-- `<decisionId>.<attr>` (expands to the weighted sum over `<decisionId>`'s options; every option on `<decisionId>` must define `attributes.<attr>` as a finite number)
+- `*` (scalar weight multiplication, e.g., `10 * (lang == cpp)`, `replicas * 2.5`, or `2 * lang.cost`)
+- `<numericDecisionId>` (bare bounded integer/numeric decision variable; small domains $|D| \le 32$ use exact one-hot encoding and larger uniform domains $|D| > 32$ use $\lceil \log_2 |D| \rceil$ binary bit encoding paired with `[min, max]` interval bounds propagation)
+- `<decisionId>.<attr>` (expands to the weighted sum over `<decisionId>`'s options or `decisionId * attributes.<attr>` for numeric decisions)
 - `sum(<attr>)` (sums `<decisionId>.<attr>` across all decisions that define `attributes.<attr>`)
 - `<=`, `<`, `>=`, `>`, `==`, `!=` (linear comparisons, composable inside `&&`, `||`, `=>`, `<=>`, `!`)
 
@@ -63,6 +69,7 @@ Example:
 constraints:
   - "lang == cpp => state_store == rocksdb"
   - "(lang == python || lang == java) => packaging != single_static_binary"
+  - "replicas * 2.5 <= 15"
   - "lang.cost + state_store.cost <= 35"
   - "sum(cost) <= 50"
 ```
@@ -75,8 +82,8 @@ Each entry has required `id`, `target` (`"general"` or a decision ID), `text`, a
 
 Tags inside fenced code blocks (```` ``` ````, `~~~`) and inline backtick spans are ignored so code snippets containing angle brackets (such as C++ templates or Java generics) never interfere with parsing.
 
-- `<Decision id="<decisionId>" />` — Self-closing tag rendered as an interactive dropdown pill in the viewer/editor, or `**<Option Label>**` when compiled.
-- `<Choice id="<decisionId>" />` — Self-closing reactive label substitution that renders the selected option's `label`. Use `<When expr="...">...</When>` for conditional fields or derived values.
+- `<Decision id="<decisionId>" />` — Self-closing tag rendered as an interactive dropdown pill (`"choice"`), tri-state checkbox (`"boolean"`), or stepper/slider pill showing feasible `[min, max]` bounds (`"integer"` / `"number"`), and materialized to `**<Option Label>**` or a plain scalar number (`4`) when compiled to `.md`.
+- `<Choice id="<decisionId>" />` — Self-closing reactive substitution that renders the selected option's `label` or the resolved numeric scalar. Use `<When expr="...">...</When>` for conditional fields or derived values.
 - `<When expr="<booleanExpr>">...</When>` — Conditional block sharing the same boolean formula grammar (`==`, `!=`, `!`, `&&`, `||`, `=>`, `<=>`, `(...)`) and DPLL SAT graph as frontmatter `constraints:` and `<Constraint expr="..." />`:
   - **Entailed `true` (`canBeTrue && !canBeFalse`):** Rendered directly in the preview; unwrapped cleanly during partial or full materialization.
   - **Impossible `false` (`!canBeTrue`):** Hidden in the preview; stripped cleanly during partial or full materialization.

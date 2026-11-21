@@ -6,11 +6,16 @@
 
 const LINEAR_NODE_TYPES = new Set([
   "number",
+  "num_var",
   "linear_add",
   "linear_sub",
   "linear_mul",
   "linear_neg",
 ]);
+
+const ONE_HOT_DOMAIN_LIMIT = 32;
+const BIT_AUX_PREFIX = "__bit:";
+const POW2 = Array.from({ length: 32 }, (_, k) => 2 ** k);
 
 const COMPARISON_TOKENS = {
   LTE: "<=",
@@ -231,17 +236,340 @@ export function tokenizeConstraintExpr(expr) {
 }
 
 /**
- * Expands `<decisionId>.<attrName>` into a weighted linear AST over `<decisionId>`'s options,
+ * Checks whether a decision config represents a bounded integer or discrete numeric decision.
+ * @param {unknown} decisionDef
+ * @returns {boolean}
+ */
+export function isNumericDecision(decisionDef) {
+  return (
+    satIsPlainObject(decisionDef) &&
+    (decisionDef.type === "integer" || decisionDef.type === "number")
+  );
+}
+
+/**
+ * Cleans tiny floating-point rounding noise and normalizes `-0` to `0`.
+ * @param {number} num
+ * @returns {number}
+ */
+function cleanNumericScalar(num) {
+  const r = Math.round(num * 1e12) / 1e12;
+  return Object.is(r, -0) ? 0 : r;
+}
+
+/**
+ * Builds the auxiliary variable name for bit `bitIndex` of binary-encoded numeric decision `decisionId`.
+ * @param {string} decisionId
+ * @param {number} bitIndex
+ * @returns {string}
+ */
+function makeBitAuxVar(decisionId, bitIndex) {
+  return `${BIT_AUX_PREFIX}${decisionId}:${bitIndex}`;
+}
+
+/**
+ * Parses a `__bit:<decisionId>:<bitIndex>` auxiliary variable name, or returns `null`.
+ * @param {string} auxVar
+ * @returns {{ decisionId: string, bitIndex: number } | null}
+ */
+function parseBitAuxVar(auxVar) {
+  if (typeof auxVar !== "string" || !auxVar.startsWith(BIT_AUX_PREFIX)) {
+    return null;
+  }
+  const sep = auxVar.lastIndexOf(":");
+  if (sep <= BIT_AUX_PREFIX.length) {
+    return null;
+  }
+  const decisionId = auxVar.slice(BIT_AUX_PREFIX.length, sep);
+  const bitIndex = Number(auxVar.slice(sep + 1));
+  if (!decisionId || !Number.isInteger(bitIndex) || bitIndex < 0) {
+    return null;
+  }
+  return { decisionId, bitIndex };
+}
+
+/**
+ * Computes canonical domain & PB/SAT encoding metadata for a numeric decision (`one_hot` for `|D| <= 32`
+ * or non-uniform discrete lists; `binary` with `ceil(log2 |D|)` bits for large uniform ranges).
+ * @param {Record<string, any>} decisionDef
+ * @returns {{
+ *   type: "integer" | "number",
+ *   encoding: "one_hot" | "binary",
+ *   min: number,
+ *   max: number,
+ *   step: number | null,
+ *   count: number,
+ *   bitCount: number,
+ *   scale: number,
+ *   scaledMin: number,
+ *   scaledMax: number,
+ *   scaledStep: number | null,
+ *   values: number[] | null
+ * }}
+ */
+export function getNumericDomainInfo(decisionDef) {
+  if (!isNumericDecision(decisionDef)) {
+    throw new TypeError("CRITICAL: getNumericDomainInfo requires a numeric decision definition.");
+  }
+  const numType = decisionDef.type === "integer" ? "integer" : "number";
+
+  if (Array.isArray(decisionDef.values)) {
+    const sorted = [...decisionDef.values]
+      .map((v) => cleanNumericScalar(Number(v)))
+      .sort((a, b) => a - b);
+    const count = sorted.length;
+    if (count < 2) {
+      throw new Error("CRITICAL: Numeric decision 'values' must contain at least 2 distinct numbers.");
+    }
+    const min = sorted[0];
+    const max = sorted[count - 1];
+    const { scale, scaled } = scaleToExactIntegers(sorted);
+    if (count > ONE_HOT_DOMAIN_LIMIT) {
+      const stepScaled = scaled[1] - scaled[0];
+      const isUniform =
+        stepScaled > 0 &&
+        scaled.every((val, idx) => idx === 0 || val - scaled[idx - 1] === stepScaled);
+      if (isUniform) {
+        const bitCount = Math.ceil(Math.log2(count));
+        return {
+          type: numType,
+          encoding: "binary",
+          min,
+          max,
+          step: cleanNumericScalar(stepScaled / scale),
+          count,
+          bitCount,
+          scale,
+          scaledMin: scaled[0],
+          scaledMax: scaled[count - 1],
+          scaledStep: stepScaled,
+          values: sorted,
+        };
+      }
+    }
+    return {
+      type: numType,
+      encoding: "one_hot",
+      min,
+      max,
+      step: null,
+      count,
+      bitCount: 0,
+      scale,
+      scaledMin: scaled[0],
+      scaledMax: scaled[count - 1],
+      scaledStep: null,
+      values: sorted,
+    };
+  }
+
+  const rawMin = Number(decisionDef.min);
+  const rawMax = Number(decisionDef.max);
+  const rawStep = decisionDef.step !== undefined ? Number(decisionDef.step) : 1;
+  if (!Number.isFinite(rawMin) || !Number.isFinite(rawMax) || !Number.isFinite(rawStep) || rawStep <= 0 || rawMax <= rawMin) {
+    throw new Error("CRITICAL: Numeric decision requires finite min < max and positive step.");
+  }
+  const min = cleanNumericScalar(rawMin);
+  const max = cleanNumericScalar(rawMax);
+  const step = cleanNumericScalar(rawStep);
+  const { scale, scaled } = scaleToExactIntegers([min, max, step]);
+  const [scaledMin, scaledMax, scaledStep] = scaled;
+  const count = Math.floor((scaledMax - scaledMin) / scaledStep) + 1;
+  if (count < 2) {
+    throw new Error("CRITICAL: Numeric decision domain must contain at least 2 values.");
+  }
+  if (count > POW2[30]) {
+    throw new Error("CRITICAL: Numeric decision domain exceeds maximum supported cardinality (2^30).");
+  }
+
+  if (count <= ONE_HOT_DOMAIN_LIMIT) {
+    const values = Array.from({ length: count }, (_, idx) =>
+      cleanNumericScalar((scaledMin + idx * scaledStep) / scale)
+    );
+    return {
+      type: numType,
+      encoding: "one_hot",
+      min,
+      max: values[values.length - 1],
+      step,
+      count,
+      bitCount: 0,
+      scale,
+      scaledMin,
+      scaledMax: scaledMin + (count - 1) * scaledStep,
+      scaledStep,
+      values,
+    };
+  }
+
+  const bitCount = Math.ceil(Math.log2(count));
+  const effectiveScaledMax = scaledMin + (count - 1) * scaledStep;
+  return {
+    type: numType,
+    encoding: "binary",
+    min,
+    max: cleanNumericScalar(effectiveScaledMax / scale),
+    step,
+    count,
+    bitCount,
+    scale,
+    scaledMin,
+    scaledMax: effectiveScaledMax,
+    scaledStep,
+    values: null,
+  };
+}
+
+/**
+ * Returns the domain number at 0-based grid index `idx`.
+ * @param {ReturnType<typeof getNumericDomainInfo>} domain
+ * @param {number} idx
+ * @returns {number}
+ */
+export function getNumericValueAtIndex(domain, idx) {
+  if (domain.values) {
+    return domain.values[idx];
+  }
+  const scaledStep = /** @type {number} */ (domain.scaledStep);
+  return cleanNumericScalar((domain.scaledMin + idx * scaledStep) / domain.scale);
+}
+
+/**
+ * Returns the 0-based grid index of `rawVal` inside `domain`, or `-1` if `rawVal` is not in the domain.
+ * @param {ReturnType<typeof getNumericDomainInfo>} domain
+ * @param {unknown} rawVal
+ * @returns {number}
+ */
+export function getNumericIndexOfValue(domain, rawVal) {
+  if (typeof rawVal !== "number" || !Number.isFinite(rawVal)) {
+    return -1;
+  }
+  if (domain.type === "integer" && !Number.isSafeInteger(rawVal)) {
+    return -1;
+  }
+  const val = cleanNumericScalar(rawVal);
+  if (domain.values && domain.scaledStep === null) {
+    return domain.values.findIndex((v) => Math.abs(v - val) <= 1e-11);
+  }
+  const scaledStep = /** @type {number} */ (domain.scaledStep);
+  const scaledVal = Math.round(val * domain.scale);
+  if (!Number.isSafeInteger(scaledVal) || Math.abs(scaledVal / domain.scale - val) > 1e-9) {
+    return -1;
+  }
+  if (scaledVal < domain.scaledMin || scaledVal > domain.scaledMax) {
+    return -1;
+  }
+  const diff = scaledVal - domain.scaledMin;
+  if (diff % scaledStep !== 0) {
+    return -1;
+  }
+  const idx = diff / scaledStep;
+  return idx >= 0 && idx < domain.count ? idx : -1;
+}
+
+/**
+ * Checks whether `rawVal` is a valid member of a numeric decision's domain.
+ * @param {Record<string, any>} decisionDef
+ * @param {unknown} rawVal
+ * @returns {boolean}
+ */
+export function isNumericDecisionValueValid(decisionDef, rawVal) {
+  if (!isNumericDecision(decisionDef)) {
+    return false;
+  }
+  return getNumericIndexOfValue(getNumericDomainInfo(decisionDef), rawVal) >= 0;
+}
+
+/**
+ * Computes the next (`direction > 0`) or previous (`direction < 0`) feasible value for a numeric stepper,
+ * or `null` when already at the boundary.
+ * @param {Record<string, any>} decisionDef
+ * @param {number | null} currentVal
+ * @param {1 | -1} direction
+ * @param {{ min?: number, max?: number, viableValues?: number[] }} [bounds]
+ * @returns {number | null}
+ */
+export function getAdjacentNumericValue(decisionDef, currentVal, direction, bounds) {
+  const domain = getNumericDomainInfo(decisionDef);
+  if (bounds && Array.isArray(bounds.viableValues)) {
+    const viable = bounds.viableValues;
+    if (viable.length === 0) return null;
+    if (currentVal === null || currentVal === undefined) {
+      return direction > 0 ? viable[0] : viable[viable.length - 1];
+    }
+    if (direction > 0) {
+      const next = viable.find((v) => v > currentVal + 1e-11);
+      return next !== undefined ? next : null;
+    }
+    for (let i = viable.length - 1; i >= 0; i -= 1) {
+      if (viable[i] < currentVal - 1e-11) {
+        return viable[i];
+      }
+    }
+    return null;
+  }
+
+  const loVal = bounds && typeof bounds.min === "number" ? bounds.min : domain.min;
+  const hiVal = bounds && typeof bounds.max === "number" ? bounds.max : domain.max;
+  const rawLoIdx = getNumericIndexOfValue(domain, loVal);
+  const rawHiIdx = getNumericIndexOfValue(domain, hiVal);
+  const loIdx = rawLoIdx >= 0 ? rawLoIdx : 0;
+  const hiIdx = rawHiIdx >= 0 ? rawHiIdx : domain.count - 1;
+  if (loIdx > hiIdx) {
+    return null;
+  }
+  if (currentVal === null || currentVal === undefined) {
+    return getNumericValueAtIndex(domain, direction > 0 ? loIdx : hiIdx);
+  }
+  const curIdx = getNumericIndexOfValue(domain, currentVal);
+  if (curIdx < 0) {
+    return getNumericValueAtIndex(domain, direction > 0 ? loIdx : hiIdx);
+  }
+  const nextIdx = curIdx + (direction > 0 ? 1 : -1);
+  if (nextIdx < loIdx || nextIdx > hiIdx) {
+    return null;
+  }
+  return getNumericValueAtIndex(domain, nextIdx);
+}
+
+/**
+ * Expands `<decisionId>.<attrName>` into a weighted linear AST over `<decisionId>`'s options
+ * (or scales a numeric decision by its per-unit `attributes[attrName]`),
  * requiring every option on `<decisionId>` to define `attributes[attrName]` as a finite number.
  * @param {string} decisionId
  * @param {string} attrName
- * @param {Record<string, { options: Record<string, unknown> }>} decisions
+ * @param {Record<string, Record<string, unknown>>} decisions
  * @param {string} expr
  * @returns {Record<string, unknown>}
  */
 function buildDecisionAttributeAst(decisionId, attrName, decisions, expr) {
   const decisionDef = decisions[decisionId];
-  if (!satIsPlainObject(decisionDef) || !satIsPlainObject(decisionDef.options)) {
+  if (!satIsPlainObject(decisionDef)) {
+    throw new Error(
+      `CRITICAL: Constraint '${expr}' references unknown decision '${decisionId}'.`
+    );
+  }
+  if (isNumericDecision(decisionDef)) {
+    const attrs = satIsPlainObject(decisionDef.attributes) ? decisionDef.attributes : null;
+    if (!attrs || !Object.prototype.hasOwnProperty.call(attrs, attrName)) {
+      throw new Error(
+        `CRITICAL: Constraint '${expr}' references attribute '${decisionId}.${attrName}', which is missing on numeric decision '${decisionId}'.`
+      );
+    }
+    const val = attrs[attrName];
+    if (typeof val !== "number" || !Number.isFinite(val)) {
+      throw new TypeError(
+        `CRITICAL: Constraint '${expr}' requires numeric attribute '${decisionId}.${attrName}', but numeric decision '${decisionId}' has ${typeof val} value.`
+      );
+    }
+    return {
+      type: "linear_mul",
+      left: { type: "number", value: val, raw: String(val) },
+      right: { type: "num_var", decisionId, domain: getNumericDomainInfo(decisionDef) },
+      attrMeta: { kind: "attr_ref", decisionId, attribute: attrName },
+    };
+  }
+  if (!satIsPlainObject(decisionDef.options)) {
     throw new Error(
       `CRITICAL: Constraint '${expr}' references unknown decision '${decisionId}'.`
     );
@@ -293,7 +621,7 @@ function buildDecisionAttributeAst(decisionId, attrName, decisions, expr) {
  * Every decision defining `<attrName>` on any option must define it as a finite number on all its options,
  * and at least one decision in `decisions` must define `<attrName>`.
  * @param {string} attrName
- * @param {Record<string, { options: Record<string, unknown> }>} decisions
+ * @param {Record<string, Record<string, unknown>>} decisions
  * @param {string} expr
  * @returns {Record<string, unknown>}
  */
@@ -301,7 +629,19 @@ function buildAttributeSumAst(attrName, decisions, expr) {
   /** @type {Array<Record<string, unknown>>} */
   const decisionNodes = [];
   for (const [decisionId, decisionDef] of Object.entries(decisions)) {
-    if (!satIsPlainObject(decisionDef) || !satIsPlainObject(decisionDef.options)) {
+    if (!satIsPlainObject(decisionDef)) {
+      continue;
+    }
+    if (isNumericDecision(decisionDef)) {
+      if (
+        satIsPlainObject(decisionDef.attributes) &&
+        Object.prototype.hasOwnProperty.call(decisionDef.attributes, attrName)
+      ) {
+        decisionNodes.push(buildDecisionAttributeAst(decisionId, attrName, decisions, expr));
+      }
+      continue;
+    }
+    if (!satIsPlainObject(decisionDef.options)) {
       continue;
     }
     const anyDefinesAttr = Object.values(decisionDef.options).some(
@@ -335,7 +675,7 @@ function buildAttributeSumAst(attrName, decisions, expr) {
 /**
  * Internal recursive-descent parser supporting both boolean formulas and linear/PB expressions.
  * @param {string} expr
- * @param {Record<string, { options: Record<string, unknown> }>} decisions
+ * @param {Record<string, any>} decisions
  * @param {{ requireBoolean: boolean }} mode
  * @returns {Record<string, unknown>}
  */
@@ -570,10 +910,22 @@ function parseExprInternal(expr, decisions, mode) {
         }
         return buildDecisionAttributeAst(decTok.value, attrTok.value, decisions, expr);
       }
+      const decisionDef = decisions[decTok.value];
+      if (isNumericDecision(decisionDef)) {
+        return {
+          type: "num_var",
+          decisionId: decTok.value,
+          domain: getNumericDomainInfo(decisionDef),
+        };
+      }
       if (!opTok || (opTok.type !== "EQ" && opTok.type !== "NEQ")) {
-        const decisionDef = decisions[decTok.value];
         if (satIsPlainObject(decisionDef) && decisionDef.type === "boolean") {
           return { type: "atom", decisionId: decTok.value, optionId: "true" };
+        }
+        if (!decisionDef) {
+          throw new Error(
+            `CRITICAL: Constraint '${expr}' references unknown decision '${decTok.value}'.`
+          );
         }
         throw new Error(
           `CRITICAL: Expected '==' or '!=' after decision '${decTok.value}' in constraint '${expr}'.`
@@ -588,13 +940,12 @@ function parseExprInternal(expr, decisions, mode) {
       }
       consume();
 
-      const decisionDef = decisions[decTok.value];
       if (!decisionDef) {
         throw new Error(
           `CRITICAL: Constraint '${expr}' references unknown decision '${decTok.value}'.`
         );
       }
-      if (!Object.prototype.hasOwnProperty.call(decisionDef.options, optTok.value)) {
+      if (!satIsPlainObject(decisionDef.options) || !Object.prototype.hasOwnProperty.call(decisionDef.options, optTok.value)) {
         throw new Error(
           `CRITICAL: Constraint '${expr}' references unknown option '${optTok.value}' on decision '${decTok.value}'.`
         );
@@ -633,7 +984,7 @@ function parseExprInternal(expr, decisions, mode) {
 /**
  * Parses a boolean or Pseudo-Boolean constraint expression into an AST and validates references.
  * @param {string} expr
- * @param {Record<string, { options: Record<string, unknown> }>} decisions
+ * @param {Record<string, any>} decisions
  * @returns {Record<string, unknown>}
  */
 export function parseConstraintExpr(expr, decisions) {
@@ -644,7 +995,7 @@ export function parseConstraintExpr(expr, decisions) {
  * Parses a weighted linear objective expression (e.g. "10 * (lang == cpp) + 5 * (state_store == rocksdb)")
  * and returns its AST and normalized linear representation.
  * @param {string} expr
- * @param {Record<string, { options: Record<string, unknown> }>} decisions
+ * @param {Record<string, any>} decisions
  * @returns {{ ast: Record<string, unknown>, linear: { constant: number, terms: Array<{ coeff: number, expr: Record<string, unknown> }> } }}
  */
 export function parseLinearExpr(expr, decisions) {
@@ -673,7 +1024,7 @@ export function collectConstraintDecisionIds(astNode) {
     if (!satIsPlainObject(node)) {
       return;
     }
-    if (node.type === "atom" && typeof node.decisionId === "string") {
+    if ((node.type === "atom" || node.type === "num_var") && typeof node.decisionId === "string") {
       ids.add(node.decisionId);
       return;
     }
@@ -696,7 +1047,7 @@ export function collectConstraintDecisionIds(astNode) {
 /**
  * Formats a parsed boolean or PB AST into human-readable prose using decision and option labels.
  * @param {Record<string, unknown>} ast
- * @param {Record<string, { label?: string, options: Record<string, { label?: string }> }>} decisions
+ * @param {Record<string, any>} decisions
  * @returns {string}
  */
 export function formatConstraintAst(ast, decisions) {
@@ -738,6 +1089,11 @@ export function formatConstraintAst(ast, decisions) {
     if (node.type === "number") {
       return String(node.value);
     }
+    if (node.type === "num_var") {
+      const decId = /** @type {string} */ (node.decisionId);
+      const d = decisions[decId];
+      return d && typeof d.label === "string" && d.label.trim() ? d.label.trim() : decId;
+    }
     if (node.type === "atom") {
       const decId = /** @type {string} */ (node.decisionId);
       const optId = /** @type {string} */ (node.optionId);
@@ -764,6 +1120,7 @@ export function formatConstraintAst(ast, decisions) {
       const child = /** @type {Record<string, unknown>} */ (node.child);
       const needsParens =
         child.type !== "number" &&
+        child.type !== "num_var" &&
         !satIsPlainObject(child.attrMeta) &&
         child.type !== "linear_mul";
       const inner = fmt(child, "linear_neg");
@@ -772,8 +1129,10 @@ export function formatConstraintAst(ast, decisions) {
     if (node.type === "linear_mul") {
       const left = /** @type {Record<string, unknown>} */ (node.left);
       const right = /** @type {Record<string, unknown>} */ (node.right);
-      const lAtomic = left.type === "number" || satIsPlainObject(left.attrMeta);
-      const rAtomic = right.type === "number" || satIsPlainObject(right.attrMeta);
+      const lAtomic =
+        left.type === "number" || left.type === "num_var" || satIsPlainObject(left.attrMeta);
+      const rAtomic =
+        right.type === "number" || right.type === "num_var" || satIsPlainObject(right.attrMeta);
       const lStr = lAtomic ? fmt(left, "linear_mul") : `(${fmt(left, "linear_mul")})`;
       const rStr = rAtomic ? fmt(right, "linear_mul") : `(${fmt(right, "linear_mul")})`;
       return `${lStr} × ${rStr}`;
@@ -821,7 +1180,7 @@ export function formatConstraintAst(ast, decisions) {
 /**
  * Formats a boolean or PB constraint expression into human-readable prose using decision and option labels.
  * @param {string} expr
- * @param {Record<string, { label?: string, options: Record<string, { label?: string }> }>} decisions
+ * @param {Record<string, any>} decisions
  * @returns {string}
  */
 export function formatConstraintExpr(expr, decisions) {
@@ -975,7 +1334,15 @@ export function normalizeLinearAst(node) {
   for (const term of raw.terms) {
     if (term.coeff === 0) continue;
     const e = term.expr;
-    if (e.type === "atom") {
+    if (e.type === "num_var") {
+      const key = `num:${String(e.decisionId)}`;
+      const prev = simpleMap.get(key);
+      if (prev) {
+        prev.coeff += term.coeff;
+      } else {
+        simpleMap.set(key, { coeff: term.coeff, expr: e });
+      }
+    } else if (e.type === "atom") {
       const key = `pos:${String(e.decisionId)}:${String(e.optionId)}`;
       const prev = simpleMap.get(key);
       if (prev) {
@@ -1162,20 +1529,38 @@ export function astToCnfClauses(ast) {
 
 /**
  * Builds a canonical `pb_le` structure (`constant + sum(terms) <= 0`) from scaled integer coefficients.
+ * Groups one-hot decision atoms into `decisionGroups` and binary-encoded numeric bit terms into `binaryGroups`.
  * @param {number} constant
  * @param {Array<{ coeff: number, decisionId?: string, optionId?: string, auxVar?: string, negated: boolean }>} terms
- * @returns {{ kind: "pb_le", constant: number, terms: Array<{ coeff: number, decisionId?: string, optionId?: string, auxVar?: string, negated: boolean }>, decisionGroups: Array<{ decisionId: string, terms: Array<{ coeff: number, optionId: string, negated: boolean }> }>, auxTerms: Array<{ coeff: number, auxVar: string, negated: boolean }> }}
+ * @returns {{ kind: "pb_le", constant: number, terms: Array<{ coeff: number, decisionId?: string, optionId?: string, auxVar?: string, negated: boolean }>, decisionGroups: Array<{ decisionId: string, terms: Array<{ coeff: number, optionId: string, negated: boolean }> }>, binaryGroups: Array<{ decisionId: string, baseCoeff: number, bitCount: number }>, auxTerms: Array<{ coeff: number, auxVar: string, negated: boolean }> }}
  */
 function buildCompiledPbLe(constant, terms) {
   /** @type {Map<string, Array<{ coeff: number, optionId: string, negated: boolean }>>} */
   const groupMap = new Map();
+  /** @type {Map<string, Array<{ bitIndex: number, coeff: number, auxVar: string, negated: boolean }>>} */
+  const bitMap = new Map();
   /** @type {Array<{ coeff: number, auxVar: string, negated: boolean }>} */
   const auxTerms = [];
 
   for (const t of terms) {
     if (t.coeff === 0) continue;
     if (t.auxVar) {
-      auxTerms.push({ coeff: t.coeff, auxVar: t.auxVar, negated: t.negated });
+      const bitInfo = parseBitAuxVar(t.auxVar);
+      if (bitInfo) {
+        let bArr = bitMap.get(bitInfo.decisionId);
+        if (!bArr) {
+          bArr = [];
+          bitMap.set(bitInfo.decisionId, bArr);
+        }
+        bArr.push({
+          bitIndex: bitInfo.bitIndex,
+          coeff: t.coeff,
+          auxVar: t.auxVar,
+          negated: t.negated,
+        });
+      } else {
+        auxTerms.push({ coeff: t.coeff, auxVar: t.auxVar, negated: t.negated });
+      }
     } else if (t.decisionId && t.optionId) {
       let arr = groupMap.get(t.decisionId);
       if (!arr) {
@@ -1183,6 +1568,33 @@ function buildCompiledPbLe(constant, terms) {
         groupMap.set(t.decisionId, arr);
       }
       arr.push({ coeff: t.coeff, optionId: t.optionId, negated: t.negated });
+    }
+  }
+
+  /** @type {Array<{ decisionId: string, baseCoeff: number, bitCount: number }>} */
+  const binaryGroups = [];
+  for (const [decisionId, bTerms] of bitMap.entries()) {
+    const sorted = [...bTerms].sort((a, b) => a.bitIndex - b.bitIndex);
+    const baseEntry = sorted[0];
+    const isCanonical =
+      baseEntry.bitIndex === 0 &&
+      !baseEntry.negated &&
+      sorted.every(
+        (bt, idx) =>
+          bt.bitIndex === idx &&
+          !bt.negated &&
+          bt.coeff === baseEntry.coeff * POW2[idx]
+      );
+    if (isCanonical) {
+      binaryGroups.push({
+        decisionId,
+        baseCoeff: baseEntry.coeff,
+        bitCount: sorted.length,
+      });
+    } else {
+      for (const bt of bTerms) {
+        auxTerms.push({ coeff: bt.coeff, auxVar: bt.auxVar, negated: bt.negated });
+      }
     }
   }
 
@@ -1196,6 +1608,7 @@ function buildCompiledPbLe(constant, terms) {
     constant,
     terms: terms.filter((t) => t.coeff !== 0),
     decisionGroups,
+    binaryGroups,
     auxTerms,
   };
 }
@@ -1213,12 +1626,13 @@ function negateCompiledPbLe(pbLe) {
 
 /**
  * Compiles any boolean or Pseudo-Boolean AST into solver-ready CNF clauses, `pb_le` constraints,
- * and reified `pb_reified` constraints with auxiliary Tseitin variables as needed.
+ * and reified `pb_reified` constraints with auxiliary Tseitin variables (and binary bit variables) as needed.
  * @param {Record<string, unknown>} ast
  * @param {string} [auxPrefix="__aux"]
+ * @param {Record<string, any>} [decisions]
  * @returns {{ clauses: Array<Array<{ decisionId?: string, optionId?: string, auxVar?: string, negated: boolean }>>, pbConstraints: Array<ReturnType<typeof buildCompiledPbLe>>, pbReified: Array<{ kind: "pb_reified", auxVar: string, pos: ReturnType<typeof buildCompiledPbLe>, neg: ReturnType<typeof buildCompiledPbLe> }>, auxVars: string[] }}
  */
-export function compileAstConstraints(ast, auxPrefix = "__aux") {
+export function compileAstConstraints(ast, auxPrefix = "__aux", decisions) {
   if (!satIsPlainObject(ast)) {
     throw new TypeError("CRITICAL: compileAstConstraints requires a parsed AST object.");
   }
@@ -1241,16 +1655,25 @@ export function compileAstConstraints(ast, auxPrefix = "__aux") {
   const pbReified = [];
   /** @type {string[]} */
   const auxVars = [];
+  /** @type {Set<string>} */
+  const auxSet = new Set();
+
+  const registerAux = (/** @type {string} */ name) => {
+    if (!auxSet.has(name)) {
+      auxSet.add(name);
+      auxVars.push(name);
+    }
+  };
 
   const nextAux = () => {
     const name = `${auxPrefix}_${auxCounter}`;
     auxCounter += 1;
-    auxVars.push(name);
+    registerAux(name);
     return name;
   };
 
   /**
-   * Normalizes a linear AST and compiles any compound boolean subexpressions inside terms into aux vars.
+   * Normalizes a linear AST and compiles numeric `num_var` terms (one-hot or binary) and compound boolean terms.
    * @param {Record<string, unknown>} leftNode
    * @param {Record<string, unknown>} rightNode
    * @param {"<=" | "<" | ">=" | ">"} operator
@@ -1258,7 +1681,49 @@ export function compileAstConstraints(ast, auxPrefix = "__aux") {
    */
   function compileSinglePbInequality(leftNode, rightNode, operator) {
     const linear = normalizeLinearAst({ type: "linear_sub", left: leftNode, right: rightNode });
-    const rawValues = [linear.constant, ...linear.terms.map((t) => t.coeff)];
+    let floatConst = linear.constant;
+    /** @type {Array<{ coeff: number, kind: "atom", decisionId: string, optionId: string } | { coeff: number, kind: "binary_num", decisionId: string, bitCount: number } | { coeff: number, kind: "expr", expr: Record<string, unknown> }>} */
+    const expandedTerms = [];
+
+    for (const term of linear.terms) {
+      if (term.coeff === 0) continue;
+      if (term.expr.type === "num_var") {
+        const decId = String(term.expr.decisionId);
+        const dom = satIsPlainObject(term.expr.domain)
+          ? /** @type {ReturnType<typeof getNumericDomainInfo>} */ (term.expr.domain)
+          : satIsPlainObject(decisions) && satIsPlainObject(decisions[decId])
+            ? getNumericDomainInfo(decisions[decId])
+            : null;
+        if (!dom) {
+          throw new Error(`CRITICAL: Missing numeric domain metadata for decision '${decId}'.`);
+        }
+        if (dom.encoding === "one_hot" && Array.isArray(dom.values)) {
+          for (const v of dom.values) {
+            if (v !== 0) {
+              expandedTerms.push({
+                coeff: term.coeff * v,
+                kind: "atom",
+                decisionId: decId,
+                optionId: String(v),
+              });
+            }
+          }
+        } else {
+          floatConst += term.coeff * dom.min;
+          const stepVal = /** @type {number} */ (dom.step);
+          expandedTerms.push({
+            coeff: term.coeff * stepVal,
+            kind: "binary_num",
+            decisionId: decId,
+            bitCount: dom.bitCount,
+          });
+        }
+      } else {
+        expandedTerms.push({ coeff: term.coeff, kind: "expr", expr: term.expr });
+      }
+    }
+
+    const rawValues = [floatConst, ...expandedTerms.map((t) => t.coeff)];
     const { scaled } = scaleToExactIntegers(rawValues);
     let intConst = scaled[0];
     const intCoeffs = scaled.slice(1);
@@ -1273,35 +1738,61 @@ export function compileAstConstraints(ast, auxPrefix = "__aux") {
 
     /** @type {Array<{ coeff: number, decisionId?: string, optionId?: string, auxVar?: string, negated: boolean }>} */
     const compiledTerms = [];
-    for (let idx = 0; idx < linear.terms.length; idx += 1) {
-      const expr = linear.terms[idx].expr;
+    for (let idx = 0; idx < expandedTerms.length; idx += 1) {
+      const item = expandedTerms[idx];
       const coeff = flipSign ? -intCoeffs[idx] : intCoeffs[idx];
       if (coeff === 0) continue;
 
-      if (expr.type === "atom") {
+      if (item.kind === "atom") {
         compiledTerms.push({
           coeff,
-          decisionId: String(expr.decisionId),
-          optionId: String(expr.optionId),
+          decisionId: item.decisionId,
+          optionId: item.optionId,
           negated: false,
         });
-      } else if (
-        expr.type === "not" &&
-        satIsPlainObject(expr.child) &&
-        expr.child.type === "atom"
-      ) {
-        compiledTerms.push({
-          coeff,
-          decisionId: String(expr.child.decisionId),
-          optionId: String(expr.child.optionId),
-          negated: true,
-        });
+      } else if (item.kind === "binary_num") {
+        for (let k = 0; k < item.bitCount; k += 1) {
+          const bitCoeff = coeff * POW2[k];
+          if (!Number.isSafeInteger(bitCoeff)) {
+            throw new Error(
+              `CRITICAL: Binary Pseudo-Boolean coefficient overflow on decision '${item.decisionId}'.`
+            );
+          }
+          const bitVar = makeBitAuxVar(item.decisionId, k);
+          registerAux(bitVar);
+          compiledTerms.push({
+            coeff: bitCoeff,
+            auxVar: bitVar,
+            negated: false,
+          });
+        }
       } else {
-        const z = nextAux();
-        const skeleton = replacePbsWithAux(expr);
-        const equivAst = { type: "iff", left: { type: "aux", auxVar: z }, right: skeleton };
-        clauses.push(...astToCnfClauses(equivAst));
-        compiledTerms.push({ coeff, auxVar: z, negated: false });
+        const expr = item.expr;
+        if (expr.type === "atom") {
+          compiledTerms.push({
+            coeff,
+            decisionId: String(expr.decisionId),
+            optionId: String(expr.optionId),
+            negated: false,
+          });
+        } else if (
+          expr.type === "not" &&
+          satIsPlainObject(expr.child) &&
+          expr.child.type === "atom"
+        ) {
+          compiledTerms.push({
+            coeff,
+            decisionId: String(expr.child.decisionId),
+            optionId: String(expr.child.optionId),
+            negated: true,
+          });
+        } else {
+          const z = nextAux();
+          const skeleton = replacePbsWithAux(expr);
+          const equivAst = { type: "iff", left: { type: "aux", auxVar: z }, right: skeleton };
+          clauses.push(...astToCnfClauses(equivAst));
+          compiledTerms.push({ coeff, auxVar: z, negated: false });
+        }
       }
     }
 
@@ -1429,7 +1920,7 @@ export function compileAstConstraints(ast, auxPrefix = "__aux") {
 /**
  * Compiles top-level `constraints` and per-decision domain axioms into CNF clauses and PB rules.
  * @param {{ decisions: Record<string, any>, constraints?: string[] }} metadata
- * @returns {{ domainClauses: Array<Array<{ decisionId: string, optionId: string, negated: boolean }>>, constraintRules: Array<{ id: string, kind: "constraint", message: string, literals: Array<{ decisionId: string, optionId: string, negated: boolean }> }>, pbRules: Array<{ id: string, kind: "pb", message: string, expression: string, ast: Record<string, unknown>, involvedDecisions: string[], compiled: ReturnType<typeof compileAstConstraints> }> }}
+ * @returns {{ domainClauses: Array<Array<{ decisionId?: string, optionId?: string, auxVar?: string, negated: boolean }>>, constraintRules: Array<{ id: string, kind: "constraint", message: string, literals: Array<{ decisionId?: string, optionId?: string, auxVar?: string, negated: boolean }> }>, pbRules: Array<{ id: string, kind: "pb", message: string, expression: string, ast: Record<string, unknown>, involvedDecisions: string[], compiled: ReturnType<typeof compileAstConstraints> }> }}
  */
 export function compileMdoClauses(metadata) {
   if (!satIsPlainObject(metadata) || !satIsPlainObject(metadata.decisions)) {
@@ -1437,14 +1928,49 @@ export function compileMdoClauses(metadata) {
   }
 
   const decisions = metadata.decisions;
-  /** @type {Array<Array<{ decisionId: string, optionId: string, negated: boolean }>>} */
+  /** @type {Array<Array<{ decisionId?: string, optionId?: string, auxVar?: string, negated: boolean }>>} */
   const domainClauses = [];
-  /** @type {Array<{ id: string, kind: "constraint", message: string, literals: Array<{ decisionId: string, optionId: string, negated: boolean }> }>} */
+  /** @type {Array<{ id: string, kind: "constraint", message: string, literals: Array<{ decisionId?: string, optionId?: string, auxVar?: string, negated: boolean }> }>} */
   const constraintRules = [];
   /** @type {Array<{ id: string, kind: "pb", message: string, expression: string, ast: Record<string, unknown>, involvedDecisions: string[], compiled: ReturnType<typeof compileAstConstraints> }>} */
   const pbRules = [];
 
   for (const [decisionId, decision] of Object.entries(decisions)) {
+    if (isNumericDecision(decision)) {
+      const dom = getNumericDomainInfo(decision);
+      if (dom.encoding === "one_hot" && Array.isArray(dom.values)) {
+        const optIds = dom.values.map(String);
+        domainClauses.push(
+          optIds.map((optionId) => ({ decisionId, optionId, negated: false }))
+        );
+        for (let i = 0; i < optIds.length; i += 1) {
+          for (let j = i + 1; j < optIds.length; j += 1) {
+            domainClauses.push([
+              { decisionId, optionId: optIds[i], negated: true },
+              { decisionId, optionId: optIds[j], negated: true },
+            ]);
+          }
+        }
+      } else {
+        // Binary encoding x = min + step * sum_{k=0}^{b-1} 2^k b_k, enforcing sum_{k=0}^{b-1} 2^k b_k <= count - 1
+        const maxIdx = dom.count - 1;
+        for (let k = 0; k < dom.bitCount; k += 1) {
+          const mBit = Math.floor(maxIdx / POW2[k]) % 2;
+          if (mBit === 0) {
+            /** @type {Array<{ auxVar: string, negated: boolean }>} */
+            const upperClause = [{ auxVar: makeBitAuxVar(decisionId, k), negated: true }];
+            for (let j = k + 1; j < dom.bitCount; j += 1) {
+              if (Math.floor(maxIdx / POW2[j]) % 2 === 1) {
+                upperClause.push({ auxVar: makeBitAuxVar(decisionId, j), negated: true });
+              }
+            }
+            domainClauses.push(upperClause);
+          }
+        }
+      }
+      continue;
+    }
+
     const optIds = Object.keys(decision.options);
     // At least one option per decision
     domainClauses.push(
@@ -1477,7 +2003,7 @@ export function compileMdoClauses(metadata) {
         });
       }
     } else {
-      const compiled = compileAstConstraints(ast, `__pb_${idx}`);
+      const compiled = compileAstConstraints(ast, `__pb_${idx}`, decisions);
       pbRules.push({
         id: `pb:${idx}`,
         kind: "pb",
@@ -1496,7 +2022,7 @@ export function compileMdoClauses(metadata) {
 /**
  * Evaluates a literal (decision atom or auxiliary boolean) under partial assignments + viable domain masks.
  * @param {{ decisionId?: string, optionId?: string, auxVar?: string, negated: boolean }} lit
- * @param {Record<string, string | null>} selections
+ * @param {Record<string, string | number | null>} selections
  * @param {Record<string, boolean | null>} [aux={}]
  * @param {Record<string, string[]>} [viable]
  * @returns {boolean | null}
@@ -1513,7 +2039,7 @@ function evalSolverLiteral(lit, selections, aux = {}, viable) {
   const optId = /** @type {string} */ (lit.optionId);
   const assigned = selections[decId];
   if (assigned !== null && assigned !== undefined) {
-    const isTrue = assigned === optId;
+    const isTrue = String(assigned) === optId;
     return lit.negated ? !isTrue : isTrue;
   }
   if (viable && viable[decId] && !viable[decId].includes(optId)) {
@@ -1523,25 +2049,30 @@ function evalSolverLiteral(lit, selections, aux = {}, viable) {
 }
 
 /**
- * Evaluates a single `pb_le` constraint's `[minSum, maxSum]` bounds under current assignments + viable masks.
+ * Evaluates a single `pb_le` constraint's `[minSum, maxSum]` bounds under current assignments,
+ * viable one-hot option masks, and binary numeric `[loIdx, hiIdx]` intervals.
  * @param {ReturnType<typeof buildCompiledPbLe>} pbLe
- * @param {Record<string, string | null>} assigned
+ * @param {Record<string, string | number | null>} assigned
  * @param {Record<string, boolean | null>} aux
  * @param {Record<string, string[]>} viable
- * @returns {{ minSum: number, maxSum: number, groupInfo: Array<{ decisionId: string, minOpt: number, optDeltas: Map<string, number> }> }}
+ * @param {Record<string, { loIdx: number, hiIdx: number }>} [numBounds={}]
+ * @returns {{ minSum: number, maxSum: number, groupInfo: Array<{ decisionId: string, minOpt: number, optDeltas: Map<string, number> }>, binaryInfo: Array<{ decisionId: string, baseCoeff: number, minContrib: number }> }}
  */
-function computePbLeBounds(pbLe, assigned, aux, viable) {
+function computePbLeBounds(pbLe, assigned, aux, viable, numBounds = {}) {
   let minSum = pbLe.constant;
   let maxSum = pbLe.constant;
   /** @type {Array<{ decisionId: string, minOpt: number, optDeltas: Map<string, number> }>} */
   const groupInfo = [];
+  /** @type {Array<{ decisionId: string, baseCoeff: number, minContrib: number }>} */
+  const binaryInfo = [];
 
   for (const grp of pbLe.decisionGroups) {
     const fixedOpt = assigned[grp.decisionId];
     if (fixedOpt !== null && fixedOpt !== undefined) {
+      const fixedKey = String(fixedOpt);
       let delta = 0;
       for (const t of grp.terms) {
-        const isTrue = fixedOpt === t.optionId;
+        const isTrue = fixedKey === t.optionId;
         const val = t.negated ? !isTrue : isTrue;
         if (val) delta += t.coeff;
       }
@@ -1552,7 +2083,7 @@ function computePbLeBounds(pbLe, assigned, aux, viable) {
 
     const opts = viable[grp.decisionId] || [];
     if (opts.length === 0) {
-      return { minSum: Infinity, maxSum: -Infinity, groupInfo: [] };
+      return { minSum: Infinity, maxSum: -Infinity, groupInfo: [], binaryInfo: [] };
     }
     let minOpt = Infinity;
     let maxOpt = -Infinity;
@@ -1574,6 +2105,39 @@ function computePbLeBounds(pbLe, assigned, aux, viable) {
     groupInfo.push({ decisionId: grp.decisionId, minOpt, optDeltas });
   }
 
+  for (const binGrp of pbLe.binaryGroups || []) {
+    const bounds = numBounds[binGrp.decisionId];
+    if (bounds) {
+      if (bounds.loIdx > bounds.hiIdx) {
+        return { minSum: Infinity, maxSum: -Infinity, groupInfo: [], binaryInfo: [] };
+      }
+      const cLo = binGrp.baseCoeff * bounds.loIdx;
+      const cHi = binGrp.baseCoeff * bounds.hiIdx;
+      const minContrib = Math.min(cLo, cHi);
+      const maxContrib = Math.max(cLo, cHi);
+      minSum += minContrib;
+      maxSum += maxContrib;
+      binaryInfo.push({
+        decisionId: binGrp.decisionId,
+        baseCoeff: binGrp.baseCoeff,
+        minContrib,
+      });
+    } else {
+      for (let k = 0; k < binGrp.bitCount; k += 1) {
+        const bitVar = makeBitAuxVar(binGrp.decisionId, k);
+        const bitCoeff = binGrp.baseCoeff * POW2[k];
+        const val = aux[bitVar];
+        if (val === true) {
+          minSum += bitCoeff;
+          maxSum += bitCoeff;
+        } else if (val === null || val === undefined) {
+          minSum += Math.min(0, bitCoeff);
+          maxSum += Math.max(0, bitCoeff);
+        }
+      }
+    }
+  }
+
   for (const t of pbLe.auxTerms) {
     const val = aux[t.auxVar];
     if (val !== null && val !== undefined) {
@@ -1588,15 +2152,144 @@ function computePbLeBounds(pbLe, assigned, aux, viable) {
     }
   }
 
-  return { minSum, maxSum, groupInfo };
+  return { minSum, maxSum, groupInfo, binaryInfo };
+}
+
+/**
+ * Computes the tightest `[loIdx, hiIdx]` sub-interval consistent with assigned binary bit variables in `aux`.
+ * Runs in `O(bitCount)` time.
+ * @param {number} loIdx
+ * @param {number} hiIdx
+ * @param {number} bitCount
+ * @param {string} decId
+ * @param {Record<string, boolean | null>} aux
+ * @returns {{ loIdx: number, hiIdx: number } | null}
+ */
+function tightenBoundsFromBits(loIdx, hiIdx, bitCount, decId, aux) {
+  if (loIdx > hiIdx) {
+    return null;
+  }
+
+  /**
+   * @param {number} maxK
+   * @returns {number}
+   */
+  function minSuffix(maxK) {
+    let acc = 0;
+    for (let j = maxK; j >= 0; j -= 1) {
+      if (aux[makeBitAuxVar(decId, j)] === true) {
+        acc += POW2[j];
+      }
+    }
+    return acc;
+  }
+
+  /**
+   * @param {number} maxK
+   * @returns {number}
+   */
+  function maxSuffix(maxK) {
+    let acc = 0;
+    for (let j = maxK; j >= 0; j -= 1) {
+      if (aux[makeBitAuxVar(decId, j)] !== false) {
+        acc += POW2[j];
+      }
+    }
+    return acc;
+  }
+
+  /**
+   * @param {number} k
+   * @returns {number | null}
+   */
+  function findMin(k) {
+    if (k < 0) return 0;
+    const lBit = Math.floor(loIdx / POW2[k]) % 2;
+    const fixed = aux[makeBitAuxVar(decId, k)];
+    if (lBit === 0) {
+      if (fixed !== true) {
+        const sub = findMin(k - 1);
+        if (sub !== null) return sub;
+      }
+      if (fixed !== false) {
+        return POW2[k] + minSuffix(k - 1);
+      }
+      return null;
+    }
+    if (fixed === false) return null;
+    const sub = findMin(k - 1);
+    return sub !== null ? POW2[k] + sub : null;
+  }
+
+  /**
+   * @param {number} k
+   * @returns {number | null}
+   */
+  function findMax(k) {
+    if (k < 0) return 0;
+    const hBit = Math.floor(hiIdx / POW2[k]) % 2;
+    const fixed = aux[makeBitAuxVar(decId, k)];
+    if (hBit === 1) {
+      if (fixed !== false) {
+        const sub = findMax(k - 1);
+        if (sub !== null) return POW2[k] + sub;
+      }
+      if (fixed !== true) {
+        return maxSuffix(k - 1);
+      }
+      return null;
+    }
+    if (fixed === true) return null;
+    return findMax(k - 1);
+  }
+
+  const nextLo = findMin(bitCount - 1);
+  if (nextLo === null || nextLo > hiIdx) {
+    return null;
+  }
+  const nextHi = findMax(bitCount - 1);
+  if (nextHi === null || nextHi < nextLo) {
+    return null;
+  }
+  return { loIdx: nextLo, hiIdx: nextHi };
+}
+
+/**
+ * Forces shared MSB prefix bits of `[loIdx, hiIdx]` into `aux`. Returns `{ ok: false }` on bit conflict.
+ * @param {number} loIdx
+ * @param {number} hiIdx
+ * @param {number} bitCount
+ * @param {string} decId
+ * @param {Record<string, boolean | null>} aux
+ * @returns {{ ok: boolean, changed: boolean }}
+ */
+function syncBitsFromBounds(loIdx, hiIdx, bitCount, decId, aux) {
+  let changed = false;
+  for (let k = bitCount - 1; k >= 0; k -= 1) {
+    const lBit = Math.floor(loIdx / POW2[k]) % 2;
+    const hBit = Math.floor(hiIdx / POW2[k]) % 2;
+    if (lBit !== hBit) {
+      break;
+    }
+    const bitVar = makeBitAuxVar(decId, k);
+    const expected = lBit === 1;
+    const cur = aux[bitVar];
+    if (cur === null || cur === undefined) {
+      aux[bitVar] = expected;
+      changed = true;
+    } else if (cur !== expected) {
+      return { ok: false, changed };
+    }
+  }
+  return { ok: true, changed };
 }
 
 /**
  * Evaluates a compiled PB/boolean AST (`pb`, `not`, `and`, `or`, `implies`, `iff`, `atom`)
  * under a partial decision assignment using 3-valued PB interval bounds (`true | false | null`).
  * @param {Record<string, unknown>} ast
- * @param {Record<string, { options: Record<string, unknown> }>} decisions
- * @param {Record<string, string | null>} selections
+ * @param {Record<string, any>} decisions
+ * @param {Record<string, string | number | null>} selections
  * @returns {boolean | null}
  */
 export function evaluateConstraintAstKleene(ast, decisions, selections) {
@@ -1612,13 +2305,38 @@ export function evaluateConstraintAstKleene(ast, decisions, selections) {
 
   /** @type {Record<string, string[]>} */
   const viable = {};
-  /** @type {Record<string, string | null>} */
+  /** @type {Record<string, string | number | null>} */
   const normalizedSel = {};
+  /** @type {Record<string, { loIdx: number, hiIdx: number }>} */
+  const numBounds = {};
+
   for (const [id, d] of Object.entries(decisions)) {
     const sel = selections[id];
-    normalizedSel[id] = typeof sel === "string" ? sel : null;
-    viable[id] = typeof sel === "string" ? [sel] : Object.keys(d.options);
+    if (isNumericDecision(d)) {
+      const dom = getNumericDomainInfo(d);
+      const parsedNum =
+        typeof sel === "number"
+          ? cleanNumericScalar(sel)
+          : typeof sel === "string" && sel.trim() !== ""
+            ? cleanNumericScalar(Number(sel))
+            : null;
+      const idx = parsedNum !== null ? getNumericIndexOfValue(dom, parsedNum) : -1;
+      normalizedSel[id] = idx >= 0 ? getNumericValueAtIndex(dom, idx) : null;
+      if (dom.encoding === "one_hot" && Array.isArray(dom.values)) {
+        viable[id] =
+          normalizedSel[id] !== null ? [String(normalizedSel[id])] : dom.values.map(String);
+      } else {
+        viable[id] = [];
+        numBounds[id] =
+          idx >= 0 ? { loIdx: idx, hiIdx: idx } : { loIdx: 0, hiIdx: dom.count - 1 };
+      }
+    } else {
+      normalizedSel[id] = typeof sel === "string" ? sel : null;
+      viable[id] = typeof sel === "string" ? [sel] : Object.keys(/** @type {Record<string, unknown>} */ (d.options));
+    }
   }
+
+  const domainOnly = compileMdoClauses({ decisions, constraints: [] }).domainClauses;
 
   /**
    * @param {Record<string, unknown>} node
@@ -1627,7 +2345,7 @@ export function evaluateConstraintAstKleene(ast, decisions, selections) {
   function evalNode(node) {
     if (node.type === "atom") {
       const sel = normalizedSel[String(node.decisionId)];
-      return sel === null ? null : sel === String(node.optionId);
+      return sel === null ? null : String(sel) === String(node.optionId);
     }
     if (node.type === "not") {
       const c = evalNode(/** @type {Record<string, unknown>} */ (node.child));
@@ -1662,33 +2380,25 @@ export function evaluateConstraintAstKleene(ast, decisions, selections) {
       return l === r;
     }
     if (node.type === "pb") {
-      const compiledPos = compileAstConstraints(node, "__eval_pos");
-      const compiledNeg = compileAstConstraints({ type: "not", child: node }, "__eval_neg");
+      const compiledPos = compileAstConstraints(node, "__eval_pos", decisions);
+      const compiledNeg = compileAstConstraints({ type: "not", child: node }, "__eval_neg", decisions);
 
-      // Fast bound check when PB reduces directly to pbConstraints with no auxVars
+      // Fast bound check when PB reduces directly to pbConstraints with no Tseitin auxVars
       if (
-        compiledPos.auxVars.length === 0 &&
+        compiledPos.auxVars.every((v) => parseBitAuxVar(v) !== null) &&
         compiledPos.clauses.length === 0 &&
         compiledPos.pbReified.length === 0 &&
         compiledPos.pbConstraints.length > 0
       ) {
         let allTrue = true;
         for (const pbLe of compiledPos.pbConstraints) {
-          const b = computePbLeBounds(pbLe, normalizedSel, {}, viable);
+          const b = computePbLeBounds(pbLe, normalizedSel, {}, viable, numBounds);
           if (b.minSum > 0) return false;
           if (b.maxSum > 0) allTrue = false;
         }
         if (allTrue) return true;
       }
 
-      // General check: can all extensions violate or satisfy?
-      // Wait: for Kleene 3-valued check (ignoring global constraints), check against domain clauses only
-      /** @type {Array<Array<{ decisionId: string, optionId: string, negated: boolean }>>} */
-      const domainOnly = [];
-      for (const [decId, dec] of Object.entries(decisions)) {
-        const opts = Object.keys(dec.options);
-        domainOnly.push(opts.map((optionId) => ({ decisionId: decId, optionId, negated: false })));
-      }
       const canBeTrue = solveSatAssignment(
         decisions,
         [...domainOnly, compiledPos],
@@ -1752,13 +2462,20 @@ function unpackConstraints(allConstraints) {
       return;
     }
     if (item.kind === "pb_le") {
-      pbConstraints.push(/** @type {ReturnType<typeof buildCompiledPbLe>} */ (item));
+      const pbItem = /** @type {ReturnType<typeof buildCompiledPbLe>} */ (item);
+      pbConstraints.push(pbItem);
+      for (const t of pbItem.terms || []) {
+        if (typeof t.auxVar === "string") auxSet.add(t.auxVar);
+      }
       return;
     }
     if (item.kind === "pb_reified") {
       const r = /** @type {{ kind: "pb_reified", auxVar: string, pos: ReturnType<typeof buildCompiledPbLe>, neg: ReturnType<typeof buildCompiledPbLe> }} */ (item);
       pbReified.push(r);
       auxSet.add(r.auxVar);
+      for (const t of r.pos.terms || []) {
+        if (typeof t.auxVar === "string") auxSet.add(t.auxVar);
+      }
       return;
     }
     if (
@@ -1793,67 +2510,174 @@ function unpackConstraints(allConstraints) {
 }
 
 /**
- * Core domain-consistent DPLL + Pseudo-Boolean feasibility solver.
- * @param {Record<string, { options: Record<string, unknown> }>} decisions
+ * Builds the solver state initializer & propagation kernel over `decisions` and `allConstraints`.
+ * @param {Record<string, Record<string, unknown>>} decisions
  * @param {Array<unknown>} allConstraints
- * @param {Record<string, string | null>} fixedSelections
- * @returns {{ satisfiable: boolean, assignment: Record<string, string> | null }}
+ * @param {Record<string, string | number | null>} fixedSelections
  */
-function runPbDpllSolver(decisions, allConstraints, fixedSelections) {
-  if (!satIsPlainObject(decisions)) {
-    throw new TypeError("CRITICAL: decisions must be a plain object.");
-  }
-  if (!Array.isArray(allConstraints)) {
-    throw new TypeError("CRITICAL: allConstraints must be an array.");
-  }
-  if (!satIsPlainObject(fixedSelections)) {
-    throw new TypeError("CRITICAL: fixedSelections must be a plain object.");
-  }
-
+function preparePbSolverState(decisions, allConstraints, fixedSelections) {
   const decisionIds = Object.keys(decisions);
-  const { clauses, pbConstraints, pbReified, auxVars } = unpackConstraints(allConstraints);
+  const { clauses, pbConstraints, pbReified, auxVars: rawAuxVars } = unpackConstraints(allConstraints);
+  /** @type {Set<string>} */
+  const auxVarSet = new Set(rawAuxVars);
+
+  /** @type {Record<string, ReturnType<typeof getNumericDomainInfo>>} */
+  const numericDomains = {};
+  /** @type {string[]} */
+  const binaryDecisionIds = [];
 
   /** @type {Record<string, string | null>} */
   const initAssigned = {};
   /** @type {Record<string, string[]>} */
   const initViable = {};
+  /** @type {Record<string, { loIdx: number, hiIdx: number }>} */
+  const initNumBounds = {};
+  /** @type {Record<string, boolean | null>} */
+  const initAux = {};
+
   for (const id of decisionIds) {
-    const optIds = Object.keys(decisions[id].options);
+    const dec = decisions[id];
     const fixed = fixedSelections[id];
+
+    if (isNumericDecision(dec)) {
+      const dom = getNumericDomainInfo(dec);
+      numericDomains[id] = dom;
+
+      let parsedFixed = null;
+      if (fixed !== null && fixed !== undefined) {
+        if (typeof fixed === "number" && Number.isFinite(fixed)) {
+          parsedFixed = cleanNumericScalar(fixed);
+        } else if (typeof fixed === "string" && fixed.trim() !== "") {
+          const asNum = Number(fixed);
+          if (!Number.isFinite(asNum)) {
+            return null;
+          }
+          parsedFixed = cleanNumericScalar(asNum);
+        } else {
+          return null;
+        }
+      }
+
+      if (dom.encoding === "one_hot" && Array.isArray(dom.values)) {
+        const optIds = dom.values.map(String);
+        if (parsedFixed !== null) {
+          if (getNumericIndexOfValue(dom, parsedFixed) < 0) {
+            return null;
+          }
+          const key = String(parsedFixed);
+          initAssigned[id] = key;
+          initViable[id] = [key];
+        } else {
+          initAssigned[id] = null;
+          initViable[id] = optIds;
+        }
+      } else {
+        binaryDecisionIds.push(id);
+        for (let k = 0; k < dom.bitCount; k += 1) {
+          auxVarSet.add(makeBitAuxVar(id, k));
+        }
+        initViable[id] = [];
+        if (parsedFixed !== null) {
+          const idx = getNumericIndexOfValue(dom, parsedFixed);
+          if (idx < 0) {
+            return null;
+          }
+          initAssigned[id] = String(getNumericValueAtIndex(dom, idx));
+          initNumBounds[id] = { loIdx: idx, hiIdx: idx };
+          for (let k = 0; k < dom.bitCount; k += 1) {
+            initAux[makeBitAuxVar(id, k)] = Math.floor(idx / POW2[k]) % 2 === 1;
+          }
+        } else {
+          initAssigned[id] = null;
+          initNumBounds[id] = { loIdx: 0, hiIdx: dom.count - 1 };
+        }
+      }
+      continue;
+    }
+
+    const optIds = Object.keys(/** @type {Record<string, unknown>} */ (dec.options));
     if (typeof fixed === "string") {
-      if (!Object.prototype.hasOwnProperty.call(decisions[id].options, fixed)) {
-        return { satisfiable: false, assignment: null };
+      if (!Object.prototype.hasOwnProperty.call(dec.options, fixed)) {
+        return null;
       }
       initAssigned[id] = fixed;
       initViable[id] = [fixed];
+    } else if (fixed !== null && fixed !== undefined) {
+      return null;
     } else {
       initAssigned[id] = null;
       initViable[id] = [...optIds];
     }
   }
 
-  /** @type {Record<string, boolean | null>} */
-  const initAux = {};
+  const auxVars = Array.from(auxVarSet);
   for (const v of auxVars) {
-    initAux[v] = null;
+    if (!Object.prototype.hasOwnProperty.call(initAux, v)) {
+      initAux[v] = null;
+    }
   }
 
-  /** @type {Record<string, string> | null} */
-  let bestAssignment = null;
+  /**
+   * Synchronizes binary bit variables and `[loIdx, hiIdx]` interval bounds for all binary decisions.
+   * @param {Record<string, string | null>} assigned
+   * @param {Record<string, boolean | null>} aux
+   * @param {Record<string, { loIdx: number, hiIdx: number }>} numBounds
+   * @returns {{ ok: boolean, changed: boolean }}
+   */
+  function syncAllBinaryBounds(assigned, aux, numBounds) {
+    let anyChanged = false;
+    for (const id of binaryDecisionIds) {
+      const dom = numericDomains[id];
+      const b = numBounds[id];
+      const tightened = tightenBoundsFromBits(b.loIdx, b.hiIdx, dom.bitCount, id, aux);
+      if (!tightened) {
+        return { ok: false, changed: anyChanged };
+      }
+      if (tightened.loIdx !== b.loIdx || tightened.hiIdx !== b.hiIdx) {
+        b.loIdx = tightened.loIdx;
+        b.hiIdx = tightened.hiIdx;
+        anyChanged = true;
+      }
+      const synced = syncBitsFromBounds(b.loIdx, b.hiIdx, dom.bitCount, id, aux);
+      if (!synced.ok) {
+        return { ok: false, changed: anyChanged };
+      }
+      if (synced.changed) {
+        anyChanged = true;
+      }
+      if (b.loIdx === b.hiIdx) {
+        const valStr = String(getNumericValueAtIndex(dom, b.loIdx));
+        if (assigned[id] === null) {
+          assigned[id] = valStr;
+          anyChanged = true;
+        } else if (assigned[id] !== valStr) {
+          return { ok: false, changed: anyChanged };
+        }
+      }
+    }
+    return { ok: true, changed: anyChanged };
+  }
 
   /**
-   * Propagates CNF clauses, `pb_le` bounds, and `pb_reified` links.
+   * Propagates CNF clauses, `pb_le` bounds, `pb_reified` links, and binary `[loIdx, hiIdx]` intervals.
    * @param {Record<string, string | null>} assigned
    * @param {Record<string, string[]>} viable
    * @param {Record<string, boolean | null>} aux
+   * @param {Record<string, { loIdx: number, hiIdx: number }>} numBounds
    * @returns {boolean} false on conflict
    */
-  function propagate(assigned, viable, aux) {
+  function propagate(assigned, viable, aux, numBounds) {
     const activePb = pbConstraints;
 
     let changed = true;
     while (changed) {
       changed = false;
+
+      if (binaryDecisionIds.length > 0) {
+        const initSync = syncAllBinaryBounds(assigned, aux, numBounds);
+        if (!initSync.ok) return false;
+        if (initSync.changed) changed = true;
+      }
 
       // 1. CNF clause unit propagation
       for (const clause of clauses) {
@@ -1909,6 +2733,12 @@ function runPbDpllSolver(decisions, allConstraints, fixedSelections) {
         }
       }
 
+      if (binaryDecisionIds.length > 0) {
+        const midSync = syncAllBinaryBounds(assigned, aux, numBounds);
+        if (!midSync.ok) return false;
+        if (midSync.changed) changed = true;
+      }
+
       // 2. Reified PB bidirectional propagation
       /** @type {Array<ReturnType<typeof buildCompiledPbLe>>} */
       const enforcedList = [...activePb];
@@ -1919,7 +2749,7 @@ function runPbDpllSolver(decisions, allConstraints, fixedSelections) {
         } else if (flag === false) {
           enforcedList.push(r.neg);
         } else {
-          const b = computePbLeBounds(r.pos, assigned, aux, viable);
+          const b = computePbLeBounds(r.pos, assigned, aux, viable, numBounds);
           if (b.maxSum <= 0) {
             aux[r.auxVar] = true;
             changed = true;
@@ -1930,9 +2760,15 @@ function runPbDpllSolver(decisions, allConstraints, fixedSelections) {
         }
       }
 
-      // 3. Domain-consistent PB-LE bounds propagation
+      // 3. Domain-consistent PB-LE + binary interval bounds propagation
       for (const pbLe of enforcedList) {
-        const { minSum, maxSum, groupInfo } = computePbLeBounds(pbLe, assigned, aux, viable);
+        const { minSum, maxSum, groupInfo, binaryInfo } = computePbLeBounds(
+          pbLe,
+          assigned,
+          aux,
+          viable,
+          numBounds
+        );
         if (minSum > 0) {
           return false;
         }
@@ -1963,6 +2799,27 @@ function runPbDpllSolver(decisions, allConstraints, fixedSelections) {
           }
         }
 
+        for (const bin of binaryInfo) {
+          const b = numBounds[bin.decisionId];
+          if (!b || b.loIdx === b.hiIdx) continue;
+          const restMin = minSum - bin.minContrib;
+          if (bin.baseCoeff > 0) {
+            const maxAllowedIdx = Math.floor(-restMin / bin.baseCoeff);
+            if (maxAllowedIdx < b.hiIdx) {
+              b.hiIdx = maxAllowedIdx;
+              if (b.hiIdx < b.loIdx) return false;
+              changed = true;
+            }
+          } else if (bin.baseCoeff < 0) {
+            const minAllowedIdx = Math.ceil(restMin / -bin.baseCoeff);
+            if (minAllowedIdx > b.loIdx) {
+              b.loIdx = minAllowedIdx;
+              if (b.loIdx > b.hiIdx) return false;
+              changed = true;
+            }
+          }
+        }
+
         for (const t of pbLe.auxTerms) {
           if (aux[t.auxVar] !== null) continue;
           if (t.coeff > 0 && minSum + t.coeff > 0) {
@@ -1974,36 +2831,103 @@ function runPbDpllSolver(decisions, allConstraints, fixedSelections) {
           }
         }
       }
+
+      if (binaryDecisionIds.length > 0) {
+        const endSync = syncAllBinaryBounds(assigned, aux, numBounds);
+        if (!endSync.ok) return false;
+        if (endSync.changed) changed = true;
+      }
     }
 
     return true;
   }
 
+  return {
+    decisionIds,
+    numericDomains,
+    binaryDecisionIds,
+    auxVars,
+    initAssigned,
+    initViable,
+    initNumBounds,
+    initAux,
+    propagate,
+  };
+}
+
+/**
+ * Core domain-consistent DPLL + Pseudo-Boolean feasibility solver.
+ * @param {Record<string, Record<string, unknown>>} decisions
+ * @param {Array<unknown>} allConstraints
+ * @param {Record<string, string | number | null>} fixedSelections
+ * @returns {{ satisfiable: boolean, assignment: Record<string, string | number> | null }}
+ */
+function runPbDpllSolver(decisions, allConstraints, fixedSelections) {
+  if (!satIsPlainObject(decisions)) {
+    throw new TypeError("CRITICAL: decisions must be a plain object.");
+  }
+  if (!Array.isArray(allConstraints)) {
+    throw new TypeError("CRITICAL: allConstraints must be an array.");
+  }
+  if (!satIsPlainObject(fixedSelections)) {
+    throw new TypeError("CRITICAL: fixedSelections must be a plain object.");
+  }
+
+  const prepared = preparePbSolverState(decisions, allConstraints, fixedSelections);
+  if (!prepared) {
+    return { satisfiable: false, assignment: null };
+  }
+
+  const {
+    decisionIds,
+    numericDomains,
+    binaryDecisionIds,
+    auxVars,
+    initAssigned,
+    initViable,
+    initNumBounds,
+    initAux,
+    propagate,
+  } = prepared;
+
+  /** @type {Record<string, string | number> | null} */
+  let bestAssignment = null;
+
   /**
    * @param {Record<string, string | null>} assigned
    * @param {Record<string, string[]>} viable
    * @param {Record<string, boolean | null>} aux
+   * @param {Record<string, { loIdx: number, hiIdx: number }>} numBounds
    * @returns {boolean} true when search should terminate early (feasibility mode)
    */
-  function search(assigned, viable, aux) {
+  function search(assigned, viable, aux, numBounds) {
     const localAssigned = { ...assigned };
     /** @type {Record<string, string[]>} */
     const localViable = {};
     for (const id of decisionIds) {
       localViable[id] = [...viable[id]];
     }
+    /** @type {Record<string, { loIdx: number, hiIdx: number }>} */
+    const localBounds = {};
+    for (const id of binaryDecisionIds) {
+      localBounds[id] = { loIdx: numBounds[id].loIdx, hiIdx: numBounds[id].hiIdx };
+    }
     const localAux = { ...aux };
 
-    if (!propagate(localAssigned, localViable, localAux)) {
+    if (!propagate(localAssigned, localViable, localAux, localBounds)) {
       return false;
     }
 
-    // Pick next unassigned decision (MRV when optimizing or PB present, preserving declaration order on ties)
+    // Pick next unassigned decision (MRV, preserving declaration order on ties)
     let nextId = null;
     let bestDomainSize = Infinity;
     for (const id of decisionIds) {
       if (localAssigned[id] === null) {
-        const len = localViable[id].length;
+        const dom = numericDomains[id];
+        const len =
+          dom && dom.encoding === "binary"
+            ? localBounds[id].hiIdx - localBounds[id].loIdx + 1
+            : localViable[id].length;
         if (len < bestDomainSize) {
           bestDomainSize = len;
           nextId = id;
@@ -2013,34 +2937,61 @@ function runPbDpllSolver(decisions, allConstraints, fixedSelections) {
     }
 
     if (nextId === null) {
-      // Branch on any remaining unassigned aux variables (e.g. disconnected compound subterms)
-      const nextAux = auxVars.find((v) => localAux[v] === null);
-      if (nextAux) {
+      // Branch on any remaining unassigned aux variables
+      const nextAuxVar = auxVars.find((v) => localAux[v] === null);
+      if (nextAuxVar) {
         for (const val of [false, true]) {
-          localAux[nextAux] = val;
-          if (search(localAssigned, localViable, localAux)) {
+          localAux[nextAuxVar] = val;
+          if (search(localAssigned, localViable, localAux, localBounds)) {
             return true;
           }
         }
         return false;
       }
 
-      const complete = /** @type {Record<string, string>} */ (localAssigned);
+      /** @type {Record<string, string | number>} */
+      const complete = {};
+      for (const id of decisionIds) {
+        const rawVal = /** @type {string} */ (localAssigned[id]);
+        complete[id] = numericDomains[id] ? cleanNumericScalar(Number(rawVal)) : rawVal;
+      }
       bestAssignment = complete;
       return true;
+    }
+
+    const nextDom = numericDomains[nextId];
+    if (nextDom && nextDom.encoding === "binary") {
+      // Bisect interval by branching MSB-first on the highest unassigned bit of `nextId`
+      let splitBit = -1;
+      for (let k = nextDom.bitCount - 1; k >= 0; k -= 1) {
+        if (localAux[makeBitAuxVar(nextId, k)] === null) {
+          splitBit = k;
+          break;
+        }
+      }
+      if (splitBit >= 0) {
+        const bitVar = makeBitAuxVar(nextId, splitBit);
+        for (const bitVal of [false, true]) {
+          const nextAuxMap = { ...localAux, [bitVar]: bitVal };
+          if (search(localAssigned, localViable, nextAuxMap, localBounds)) {
+            return true;
+          }
+        }
+        return false;
+      }
     }
 
     for (const optId of localViable[nextId]) {
       const nextAssigned = { ...localAssigned, [nextId]: optId };
       const nextViable = { ...localViable, [nextId]: [optId] };
-      if (search(nextAssigned, nextViable, localAux)) {
+      if (search(nextAssigned, nextViable, localAux, localBounds)) {
         return true;
       }
     }
     return false;
   }
 
-  search(initAssigned, initViable, initAux);
+  search(initAssigned, initViable, initAux, initNumBounds);
 
   if (!bestAssignment) {
     return { satisfiable: false, assignment: null };
@@ -2053,23 +3004,147 @@ function runPbDpllSolver(decisions, allConstraints, fixedSelections) {
 }
 
 /**
- * DPLL + PB constraint solver over decision-option assignments.
+ * DPLL + PB constraint solver over decision-option and numeric assignments.
  * Accepts CNF clauses (`SatLiteral[]`), `compileAstConstraints()` bundles, `pbRules`, `pb_le`, and `pb_reified`.
- * @param {Record<string, { options: Record<string, unknown> }>} decisions
+ * @param {Record<string, any>} decisions
  * @param {Array<unknown>} allClauses
- * @param {Record<string, string | null>} fixedSelections
- * @returns {{ satisfiable: boolean, assignment: Record<string, string> | null }}
+ * @param {Record<string, string | number | null>} fixedSelections
+ * @returns {{ satisfiable: boolean, assignment: Record<string, string | number> | null }}
  */
 export function solveSatAssignment(decisions, allClauses, fixedSelections) {
   return runPbDpllSolver(decisions, allClauses, fixedSelections);
 }
 
 /**
- * Resolves effective selections, unit/PB-propagated implications, symmetric lock-aware conflicts,
- * and option-level lookahead warnings using the unified PB + SAT model.
+ * Computes exact feasible `[min, max]` bounds (and `viableValues` for one-hot sets) for a numeric decision
+ * given all global constraints and current selections on OTHER decisions.
+ * @param {Record<string, Record<string, unknown>>} decisions
+ * @param {Array<unknown>} allConstraints
+ * @param {string} decisionId
+ * @param {Record<string, string | number | null>} otherSelections
+ * @returns {{ min: number, max: number, viableValues?: number[] } | null}
+ */
+function computeFeasibleNumericBounds(decisions, allConstraints, decisionId, otherSelections) {
+  const dom = getNumericDomainInfo(decisions[decisionId]);
+  const prepared = preparePbSolverState(decisions, allConstraints, otherSelections);
+  if (!prepared) {
+    return null;
+  }
+  const propAssigned = { ...prepared.initAssigned };
+  /** @type {Record<string, string[]>} */
+  const propViable = {};
+  for (const id of prepared.decisionIds) {
+    propViable[id] = [...prepared.initViable[id]];
+  }
+  /** @type {Record<string, { loIdx: number, hiIdx: number }>} */
+  const propBounds = {};
+  for (const id of prepared.binaryDecisionIds) {
+    propBounds[id] = { loIdx: prepared.initNumBounds[id].loIdx, hiIdx: prepared.initNumBounds[id].hiIdx };
+  }
+  const propAux = { ...prepared.initAux };
+
+  if (!prepared.propagate(propAssigned, propViable, propAux, propBounds)) {
+    return null;
+  }
+
+  if (dom.encoding === "one_hot") {
+    const candidates = propViable[decisionId].map((s) => cleanNumericScalar(Number(s)));
+    /** @type {number[]} */
+    const viableValues = [];
+    for (const val of candidates) {
+      if (solveSatAssignment(decisions, allConstraints, { ...otherSelections, [decisionId]: val }).satisfiable) {
+        viableValues.push(val);
+      }
+    }
+    if (viableValues.length === 0) {
+      return null;
+    }
+    return {
+      min: viableValues[0],
+      max: viableValues[viableValues.length - 1],
+      viableValues,
+    };
+  }
+
+  let lo = propBounds[decisionId].loIdx;
+  let hi = propBounds[decisionId].hiIdx;
+  if (lo > hi) {
+    return null;
+  }
+
+  // Fast endpoint check: if propagated `lo` is already satisfiable, `minIdx = lo` in 1 call
+  let minIdx = -1;
+  const loVal = getNumericValueAtIndex(dom, lo);
+  if (solveSatAssignment(decisions, allConstraints, { ...otherSelections, [decisionId]: loVal }).satisfiable) {
+    minIdx = lo;
+  } else {
+    let left = lo + 1;
+    let right = hi;
+    while (left <= right) {
+      const mid = Math.floor((left + right) / 2);
+      const ubConstraint = buildCompiledPbLe(-mid, [
+        ...Array.from({ length: dom.bitCount }, (_, k) => ({
+          coeff: POW2[k],
+          auxVar: makeBitAuxVar(decisionId, k),
+          negated: false,
+        })),
+      ]);
+      const probe = solveSatAssignment(decisions, [...allConstraints, ubConstraint], otherSelections);
+      if (probe.satisfiable && probe.assignment) {
+        const foundIdx = getNumericIndexOfValue(dom, probe.assignment[decisionId]);
+        minIdx = foundIdx >= 0 ? foundIdx : mid;
+        right = (foundIdx >= 0 ? foundIdx : mid) - 1;
+      } else {
+        left = mid + 1;
+      }
+    }
+  }
+
+  if (minIdx < 0) {
+    return null;
+  }
+
+  let maxIdx = minIdx;
+  if (hi > minIdx) {
+    const hiVal = getNumericValueAtIndex(dom, hi);
+    if (solveSatAssignment(decisions, allConstraints, { ...otherSelections, [decisionId]: hiVal }).satisfiable) {
+      maxIdx = hi;
+    } else {
+      let left = minIdx + 1;
+      let right = hi - 1;
+      while (left <= right) {
+        const mid = Math.ceil((left + right) / 2);
+        const lbConstraint = buildCompiledPbLe(mid, [
+          ...Array.from({ length: dom.bitCount }, (_, k) => ({
+            coeff: -POW2[k],
+            auxVar: makeBitAuxVar(decisionId, k),
+            negated: false,
+          })),
+        ]);
+        const probe = solveSatAssignment(decisions, [...allConstraints, lbConstraint], otherSelections);
+        if (probe.satisfiable && probe.assignment) {
+          const foundIdx = getNumericIndexOfValue(dom, probe.assignment[decisionId]);
+          maxIdx = foundIdx >= 0 ? foundIdx : mid;
+          left = (foundIdx >= 0 ? foundIdx : mid) + 1;
+        } else {
+          right = mid - 1;
+        }
+      }
+    }
+  }
+
+  return {
+    min: getNumericValueAtIndex(dom, minIdx),
+    max: getNumericValueAtIndex(dom, maxIdx),
+  };
+}
+
+/**
+ * Resolves effective selections, unit/PB/interval-propagated implications, feasible numeric bounds,
+ * symmetric lock-aware conflicts, and option-level lookahead warnings using the unified PB + SAT model.
  * @param {{ decisions: Record<string, any>, constraints?: string[] }} metadata
- * @param {Record<string, string | null>} [overrides={}]
- * @returns {{ effectiveSelections: Record<string, string | null>, impliedSelections: Record<string, string | null>, impliedBy: Record<string, Array<{ sourceDecisionId: string, sourceOptionId: string, targetOptionId: string }>>, disabledOptions: Record<string, Record<string, Array<{ sourceDecisionId: string, sourceOptionId: string }>>>, conflicts: string[], decisionConflicts: Record<string, string[]>, isSatisfiable: boolean, validCompletion: Record<string, string> | null }}
+ * @param {Record<string, string | number | null>} [overrides={}]
+ * @returns {{ effectiveSelections: Record<string, string | number | null>, impliedSelections: Record<string, string | number | null>, impliedBy: Record<string, Array<{ sourceDecisionId: string, sourceOptionId: string, targetOptionId: string }>>, disabledOptions: Record<string, Record<string, Array<{ sourceDecisionId: string, sourceOptionId: string }>>>, numericBounds: Record<string, { min: number, max: number, viableValues?: number[] }>, conflicts: string[], decisionConflicts: Record<string, string[]>, isSatisfiable: boolean, validCompletion: Record<string, string | number> | null }}
  */
 export function resolveMdoSatState(metadata, overrides = {}) {
   const { domainClauses, constraintRules, pbRules } = compileMdoClauses(metadata);
@@ -2081,31 +3156,55 @@ export function resolveMdoSatState(metadata, overrides = {}) {
     ...pbRules,
   ];
 
-  /** @type {Record<string, string | null>} */
+  /** @type {Record<string, string | number | null>} */
   const effectiveSelections = {};
-  /** @type {Record<string, string | null>} */
+  /** @type {Record<string, string | number | null>} */
   const impliedSelections = {};
   for (const id of decisionIds) {
-    effectiveSelections[id] = Object.prototype.hasOwnProperty.call(overrides, id)
+    const raw = Object.prototype.hasOwnProperty.call(overrides, id)
       ? overrides[id]
       : decisions[id].selected;
+    if (isNumericDecision(decisions[id]) && raw !== null && raw !== undefined) {
+      effectiveSelections[id] = cleanNumericScalar(Number(raw));
+    } else {
+      effectiveSelections[id] = raw ?? null;
+    }
     impliedSelections[id] = null;
   }
 
-  // Unit-propagate positive implications & single-viable-option PB bounds onto unselected open decisions
+  // Conflict-tolerant per-rule propagation for one-hot decisions (works even when other rules conflict)
   /** @type {Record<string, string[]>} */
   const propViable = {};
   for (const id of decisionIds) {
     const sel = effectiveSelections[id];
-    propViable[id] = typeof sel === "string" ? [sel] : Object.keys(decisions[id].options);
+    if (isNumericDecision(decisions[id])) {
+      const dom = getNumericDomainInfo(decisions[id]);
+      propViable[id] =
+        dom.encoding === "one_hot" && Array.isArray(dom.values)
+          ? sel !== null
+            ? [String(sel)]
+            : dom.values.map(String)
+          : [];
+    } else {
+      propViable[id] = typeof sel === "string" ? [sel] : Object.keys(decisions[id].options);
+    }
   }
+
+  const commitImpliedOneHot = (/** @type {string} */ targetId, /** @type {string} */ optKey) => {
+    const val = isNumericDecision(decisions[targetId])
+      ? cleanNumericScalar(Number(optKey))
+      : optKey;
+    effectiveSelections[targetId] = val;
+    impliedSelections[targetId] = val;
+    propViable[targetId] = [optKey];
+  };
 
   for (let pass = 0; pass < Math.max(1, decisionIds.length * 2); pass += 1) {
     let changed = false;
 
     for (const rule of constraintRules) {
       let satisfied = false;
-      /** @type {Array<{ decisionId: string, optionId: string, negated: boolean }>} */
+      /** @type {Array<{ decisionId?: string, optionId?: string, auxVar?: string, negated: boolean }>} */
       const unassigned = [];
       for (const lit of rule.literals) {
         const val = evalSolverLiteral(lit, effectiveSelections);
@@ -2117,27 +3216,26 @@ export function resolveMdoSatState(metadata, overrides = {}) {
           unassigned.push(lit);
         }
       }
-      if (!satisfied && unassigned.length === 1 && unassigned[0].decisionId) {
+      if (!satisfied && unassigned.length === 1 && unassigned[0].decisionId && unassigned[0].optionId) {
         const targetLit = unassigned[0];
         const targetId = targetLit.decisionId;
+        const targetOpt = targetLit.optionId;
         const hasOverride = Object.prototype.hasOwnProperty.call(overrides, targetId);
         if (
           decisions[targetId].status === "open" &&
           !hasOverride &&
-          effectiveSelections[targetId] === null
+          effectiveSelections[targetId] === null &&
+          propViable[targetId].length > 0
         ) {
           if (!targetLit.negated) {
-            effectiveSelections[targetId] = targetLit.optionId;
-            impliedSelections[targetId] = targetLit.optionId;
-            propViable[targetId] = [targetLit.optionId];
+            commitImpliedOneHot(targetId, targetOpt);
             changed = true;
           } else {
-            const kept = propViable[targetId].filter((optId) => optId !== targetLit.optionId);
+            const kept = propViable[targetId].filter((optId) => optId !== targetOpt);
             if (kept.length > 0 && kept.length < propViable[targetId].length) {
               propViable[targetId] = kept;
               if (kept.length === 1) {
-                effectiveSelections[targetId] = kept[0];
-                impliedSelections[targetId] = kept[0];
+                commitImpliedOneHot(targetId, kept[0]);
                 changed = true;
               }
             }
@@ -2147,10 +3245,14 @@ export function resolveMdoSatState(metadata, overrides = {}) {
     }
 
     for (const pbRule of pbRules) {
-      if (pbRule.compiled.auxVars.length > 0 || pbRule.compiled.pbReified.length > 0) {
+      if (
+        pbRule.compiled.auxVars.some((v) => parseBitAuxVar(v) === null) ||
+        pbRule.compiled.pbReified.length > 0
+      ) {
         continue;
       }
       for (const pbLe of pbRule.compiled.pbConstraints) {
+        if ((pbLe.binaryGroups || []).length > 0) continue;
         const { minSum, maxSum, groupInfo } = computePbLeBounds(
           pbLe,
           effectiveSelections,
@@ -2174,8 +3276,7 @@ export function resolveMdoSatState(metadata, overrides = {}) {
           if (kept.length > 0 && kept.length < propViable[targetId].length) {
             propViable[targetId] = kept;
             if (kept.length === 1) {
-              effectiveSelections[targetId] = kept[0];
-              impliedSelections[targetId] = kept[0];
+              commitImpliedOneHot(targetId, kept[0]);
               changed = true;
             }
           }
@@ -2185,6 +3286,43 @@ export function resolveMdoSatState(metadata, overrides = {}) {
 
     if (!changed) {
       break;
+    }
+  }
+
+  // Full unified CNF + Reified PB + Binary Interval propagation when consistent
+  const fullPrepared = preparePbSolverState(decisions, allConstraints, effectiveSelections);
+  if (fullPrepared) {
+    const pAssigned = { ...fullPrepared.initAssigned };
+    /** @type {Record<string, string[]>} */
+    const pViable = {};
+    for (const id of fullPrepared.decisionIds) {
+      pViable[id] = [...fullPrepared.initViable[id]];
+    }
+    /** @type {Record<string, { loIdx: number, hiIdx: number }>} */
+    const pBounds = {};
+    for (const id of fullPrepared.binaryDecisionIds) {
+      pBounds[id] = {
+        loIdx: fullPrepared.initNumBounds[id].loIdx,
+        hiIdx: fullPrepared.initNumBounds[id].hiIdx,
+      };
+    }
+    const pAux = { ...fullPrepared.initAux };
+    if (fullPrepared.propagate(pAssigned, pViable, pAux, pBounds)) {
+      for (const id of decisionIds) {
+        const hasOverride = Object.prototype.hasOwnProperty.call(overrides, id);
+        if (
+          decisions[id].status === "open" &&
+          !hasOverride &&
+          effectiveSelections[id] === null &&
+          pAssigned[id] !== null
+        ) {
+          const impliedVal = fullPrepared.numericDomains[id]
+            ? cleanNumericScalar(Number(pAssigned[id]))
+            : pAssigned[id];
+          effectiveSelections[id] = impliedVal;
+          impliedSelections[id] = impliedVal;
+        }
+      }
     }
   }
 
@@ -2216,7 +3354,9 @@ export function resolveMdoSatState(metadata, overrides = {}) {
     }
     conflicts.push(rule.message);
 
-    const involvedIds = Array.from(new Set(rule.literals.map((l) => l.decisionId)));
+    const involvedIds = Array.from(
+      new Set(rule.literals.map((l) => l.decisionId).filter((id) => typeof id === "string"))
+    );
     const openInvolved = involvedIds.filter((id) => decisions[id].status === "open");
     const blameIds = openInvolved.length > 0 ? openInvolved : involvedIds;
     for (const id of blameIds) {
@@ -2244,7 +3384,7 @@ export function resolveMdoSatState(metadata, overrides = {}) {
   }
 
   // Also check if current selections have no valid PB+SAT completion (multi-way deadlock)
-  const satCheck = solveSatAssignment(decisions, allConstraints, effectiveSelections);
+  let satCheck = solveSatAssignment(decisions, allConstraints, effectiveSelections);
   if (!satCheck.satisfiable && conflicts.length === 0) {
     const deadlockMsg = "Current combination of selections leaves no valid completion for remaining open decisions.";
     conflicts.push(deadlockMsg);
@@ -2252,6 +3392,41 @@ export function resolveMdoSatState(metadata, overrides = {}) {
       if (decisions[id].status === "open" && effectiveSelections[id] !== null) {
         conflictSets[id].add(deadlockMsg);
       }
+    }
+  }
+
+  // Compute exact feasible `[min, max]` bounds for every numeric decision
+  /** @type {Record<string, { min: number, max: number, viableValues?: number[] }>} */
+  const numericBounds = {};
+  for (const id of decisionIds) {
+    if (!isNumericDecision(decisions[id])) continue;
+    const dom = getNumericDomainInfo(decisions[id]);
+    const otherSelections = {
+      ...effectiveSelections,
+      [id]: decisions[id].status === "locked" ? effectiveSelections[id] : null,
+    };
+    const feasible = satCheck.satisfiable
+      ? computeFeasibleNumericBounds(decisions, allConstraints, id, otherSelections)
+      : computeFeasibleNumericBounds(decisions, allConstraints, id, otherSelections);
+    if (feasible) {
+      numericBounds[id] = feasible;
+      const hasOverride = Object.prototype.hasOwnProperty.call(overrides, id);
+      if (
+        satCheck.satisfiable &&
+        decisions[id].status === "open" &&
+        !hasOverride &&
+        effectiveSelections[id] === null &&
+        feasible.min === feasible.max
+      ) {
+        effectiveSelections[id] = feasible.min;
+        impliedSelections[id] = feasible.min;
+      }
+    } else {
+      numericBounds[id] = {
+        min: dom.min,
+        max: dom.max,
+        ...(dom.values ? { viableValues: [...dom.values] } : {}),
+      };
     }
   }
 
@@ -2264,6 +3439,7 @@ export function resolveMdoSatState(metadata, overrides = {}) {
     impliedSelections,
     impliedBy,
     disabledOptions,
+    numericBounds,
     conflicts,
     decisionConflicts,
     isSatisfiable: satCheck.satisfiable,
@@ -2272,12 +3448,12 @@ export function resolveMdoSatState(metadata, overrides = {}) {
 }
 
 /**
- * Checks whether picking `candidateOptionId` for `decisionId` would conflict with other
- * currently selected decisions or leave the document unsatisfiable under CNF + PB constraints.
+ * Checks whether picking `candidateOptionId` (or numeric candidate value) for `decisionId` would conflict
+ * with other currently selected decisions or leave the document unsatisfiable under CNF + PB constraints.
  * @param {{ decisions: Record<string, any>, constraints?: string[] }} metadata
- * @param {Record<string, string | null>} currentSelections
+ * @param {Record<string, string | number | null>} currentSelections
  * @param {string} decisionId
- * @param {string} candidateOptionId
+ * @param {string | number} candidateOptionId
  * @returns {{ wouldConflict: boolean, reasons: string[] }}
  */
 export function evaluateOptionCandidate(metadata, currentSelections, decisionId, candidateOptionId) {
@@ -2287,9 +3463,14 @@ export function evaluateOptionCandidate(metadata, currentSelections, decisionId,
     ...constraintRules.map((r) => r.literals),
     ...pbRules,
   ];
+  const decisionDef = metadata.decisions?.[decisionId];
+  const normalizedCandidate =
+    isNumericDecision(decisionDef) && typeof candidateOptionId === "string" && candidateOptionId.trim() !== ""
+      ? cleanNumericScalar(Number(candidateOptionId))
+      : candidateOptionId;
 
-  /** @type {Record<string, string | null>} */
-  const testSelections = { ...currentSelections, [decisionId]: candidateOptionId };
+  /** @type {Record<string, string | number | null>} */
+  const testSelections = { ...currentSelections, [decisionId]: normalizedCandidate };
   /** @type {string[]} */
   const reasons = [];
 
@@ -2328,11 +3509,11 @@ export function evaluateOptionCandidate(metadata, currentSelections, decisionId,
 }
 
 /**
- * Checks whether `decisionId` can be locked to `candidateOptionId` without making
+ * Checks whether `decisionId` can be locked to `candidateOptionId` (or numeric value) without making
  * the PB + SAT constraint system unsatisfiable together with all already-locked decisions.
  * @param {{ decisions: Record<string, any>, constraints?: string[] }} metadata
  * @param {string} decisionId
- * @param {string} candidateOptionId
+ * @param {string | number} candidateOptionId
  * @returns {{ canLock: boolean, reason: string | null }}
  */
 export function canLockDecision(metadata, decisionId, candidateOptionId) {
@@ -2341,7 +3522,26 @@ export function canLockDecision(metadata, decisionId, candidateOptionId) {
   if (!decisionDef) {
     throw new Error(`CRITICAL: Unknown decision '${decisionId}' in canLockDecision.`);
   }
-  if (typeof candidateOptionId !== "string" || !Object.prototype.hasOwnProperty.call(decisionDef.options, candidateOptionId)) {
+
+  /** @type {string | number} */
+  let normalizedCandidate = candidateOptionId;
+  if (isNumericDecision(decisionDef)) {
+    const parsedNum =
+      typeof candidateOptionId === "number"
+        ? candidateOptionId
+        : typeof candidateOptionId === "string" && candidateOptionId.trim() !== ""
+          ? Number(candidateOptionId)
+          : NaN;
+    if (!isNumericDecisionValueValid(decisionDef, parsedNum)) {
+      throw new Error(
+        `CRITICAL: Invalid numeric value '${String(candidateOptionId)}' for decision '${decisionId}' in canLockDecision.`
+      );
+    }
+    normalizedCandidate = cleanNumericScalar(parsedNum);
+  } else if (
+    typeof candidateOptionId !== "string" ||
+    !Object.prototype.hasOwnProperty.call(decisionDef.options, candidateOptionId)
+  ) {
     throw new Error(
       `CRITICAL: Unknown option '${String(candidateOptionId)}' for decision '${decisionId}' in canLockDecision.`
     );
@@ -2353,14 +3553,14 @@ export function canLockDecision(metadata, decisionId, candidateOptionId) {
     ...pbRules,
   ];
 
-  /** @type {Record<string, string>} */
+  /** @type {Record<string, string | number>} */
   const lockedFixed = {};
   for (const [id, d] of Object.entries(metadata.decisions)) {
-    if (d.status === "locked" && typeof d.selected === "string") {
+    if (d.status === "locked" && d.selected !== null && d.selected !== undefined) {
       lockedFixed[id] = d.selected;
     }
   }
-  lockedFixed[decisionId] = candidateOptionId;
+  lockedFixed[decisionId] = normalizedCandidate;
 
   const sat = solveSatAssignment(metadata.decisions, allConstraints, lockedFixed);
   if (!sat.satisfiable) {

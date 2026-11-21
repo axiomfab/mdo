@@ -535,7 +535,9 @@ export function renderViewerStylesheet(options) {
       background: color-mix(in srgb, var(--error) 18%, color-mix(in srgb, var(--foreground) 7%, var(--card)));
     }
     .mdo-pill-active-trigger { position: relative; z-index: 45; }
-    .mdo-decision-pill.mdo-decision-hover-target {
+    .mdo-decision-pill.mdo-decision-hover-target,
+    .mdo-numeric-pill:has(.mdo-decision-hover-target),
+    .mdo-numeric-trigger.mdo-decision-hover-target {
       outline: 2px solid var(--accent);
       outline-offset: 2px;
       box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 24%, transparent);
@@ -622,6 +624,79 @@ export function renderViewerStylesheet(options) {
     .mdo-boolean-menu-btn:hover {
       background: color-mix(in srgb, var(--foreground) 10%, var(--card));
       color: var(--foreground);
+    }
+    .mdo-decision-numeric {
+      display: inline-flex;
+      align-items: baseline;
+      vertical-align: baseline;
+    }
+    .mdo-numeric-pill {
+      padding: 0;
+      gap: 0;
+      overflow: hidden;
+      cursor: default;
+    }
+    .mdo-numeric-trigger {
+      display: inline-flex;
+      align-items: baseline;
+      gap: 0.25rem;
+      padding: 1px 7px;
+      border: none;
+      background: transparent;
+      color: inherit;
+      font: inherit;
+      cursor: pointer;
+    }
+    .mdo-numeric-trigger:hover {
+      background: color-mix(in srgb, var(--foreground) 8%, transparent);
+    }
+    .mdo-numeric-value {
+      font-family: var(--monaco-monospace-font, var(--vscode-editor-font-family, ui-monospace, monospace));
+      font-variant-numeric: tabular-nums;
+    }
+    .mdo-numeric-bounds {
+      font-family: var(--monaco-monospace-font, var(--vscode-editor-font-family, ui-monospace, monospace));
+      font-size: 0.82em;
+      font-weight: 500;
+      opacity: 0.78;
+      margin-left: 2px;
+      font-variant-numeric: tabular-nums;
+    }
+    .mdo-stepper-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      padding: 1px 6px;
+      border: none;
+      background: transparent;
+      color: inherit;
+      font-family: var(--monaco-monospace-font, ui-monospace, monospace);
+      font-size: 0.92em;
+      font-weight: 700;
+      line-height: 1.35;
+      cursor: pointer;
+      user-select: none;
+    }
+    .mdo-stepper-dec {
+      border-right: 1px solid color-mix(in srgb, currentColor 25%, transparent);
+    }
+    .mdo-stepper-inc {
+      border-left: 1px solid color-mix(in srgb, currentColor 25%, transparent);
+    }
+    .mdo-stepper-btn:hover:not(:disabled) {
+      background: color-mix(in srgb, var(--foreground) 12%, transparent);
+    }
+    .mdo-stepper-btn:disabled {
+      opacity: 0.38;
+      cursor: not-allowed;
+    }
+    .mdo-numeric-slider {
+      cursor: pointer;
+      height: 6px;
+    }
+    .mdo-numeric-slider:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
     }
     .mdo-materialized-value {
       font-weight: 600;

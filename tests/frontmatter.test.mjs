@@ -269,3 +269,42 @@ Body.
     /Invalid inline mapping key/
   );
 });
+
+test("parseMdoDocument & serializeMdoDocument — supports numeric inline arrays for discrete decision values and rejects invalid inline array items", () => {
+  const raw = `---
+title: "Numeric Inline Arrays"
+decisions:
+  replicas:
+    label: "Replicas"
+    type: integer
+    status: open
+    selected: 4
+    values: [1, 2, 4, 8, 16]
+  voltage:
+    label: "Supply Voltage"
+    type: number
+    status: open
+    selected: null
+    values: [-2.5, 0, 3.3, 5.0]
+---
+
+Body.
+`;
+  const { metadata, body } = parseMdoDocument(raw);
+  assert.deepEqual(metadata.decisions.replicas.values, [1, 2, 4, 8, 16]);
+  assert.equal(metadata.decisions.replicas.selected, 4);
+  assert.deepEqual(metadata.decisions.voltage.values, [-2.5, 0, 3.3, 5]);
+  assert.equal(metadata.decisions.voltage.selected, null);
+
+  const roundtripped = parseMdoDocument(serializeMdoDocument(metadata, body));
+  assert.deepEqual(roundtripped.metadata, metadata);
+
+  assert.throws(
+    () => parseMdoDocument("---\ntitle: \"Bad\"\nvalues: [1, true]\n---\nBody"),
+    /Inline array elements must be strings or numbers/
+  );
+  assert.throws(
+    () => parseMdoDocument("---\ntitle: \"Bad\"\nvalues: [1, [2, 3]]\n---\nBody"),
+    /Inline array elements must be string or number scalars/
+  );
+});

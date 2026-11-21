@@ -11,7 +11,8 @@ import {
   resolveMdoSatState,
   evaluateOptionCandidate,
   canLockDecision,
-  formatConstraintExpr
+  formatConstraintExpr,
+  getNumericDomainInfo
 } from "../src/sat-solver.mjs";
 
 function makeBaseMetadata() {
@@ -540,4 +541,146 @@ test("parseConstraintExpr & resolveMdoSatState support bare boolean decisions, n
   assert.equal(resolved.isSatisfiable, true);
   assert.equal(resolved.impliedSelections.low_power, "false");
   assert.equal(resolved.impliedSelections.ota, "false");
+});
+
+test("numeric PB/SAT encoding — one-hot for |D| <= 32 and binary + [min, max] interval bounds for |D| > 32", () => {
+  // 1. Small discrete set (|D| = 10 <= 32) uses one-hot encoding and exact per-value pruning
+  const smallMeta = {
+    title: "Small One-Hot Numeric Spec",
+    version: "1.0.0",
+    decisions: {
+      replicas: {
+        label: "Replicas",
+        type: "integer",
+        min: 1,
+        max: 10,
+        step: 1,
+        status: "open",
+        selected: null,
+        attributes: { cost: 2.5 },
+      },
+      tier: {
+        label: "Tier",
+        status: "open",
+        selected: "ha",
+        options: {
+          single: { label: "Single", attributes: { cost: 2 } },
+          ha: { label: "HA", attributes: { cost: 5 } },
+        },
+      },
+    },
+    constraints: [
+      "tier == ha => replicas >= 3",
+      "tier == single => replicas == 1",
+      "replicas != 4",
+      "sum(cost) <= 20",
+    ],
+  };
+
+  const smallDom = getNumericDomainInfo(smallMeta.decisions.replicas);
+  assert.equal(smallDom.encoding, "one_hot");
+  assert.equal(smallDom.count, 10);
+
+  // Under tier=ha (cost=5): sum(cost) <= 20 => 2.5 * replicas <= 15 => replicas <= 6, >= 3, != 4 -> {3, 5, 6}
+  const smallResolved = resolveMdoSatState(smallMeta);
+  assert.equal(smallResolved.isSatisfiable, true);
+  assert.deepEqual(smallResolved.numericBounds.replicas, {
+    min: 3,
+    max: 6,
+    viableValues: [3, 5, 6],
+  });
+  assert.equal(evaluateOptionCandidate(smallMeta, smallResolved.effectiveSelections, "replicas", 4).wouldConflict, true);
+  assert.equal(evaluateOptionCandidate(smallMeta, smallResolved.effectiveSelections, "replicas", 5).wouldConflict, false);
+  assert.equal(canLockDecision(smallMeta, "replicas", 6).canLock, true);
+  assert.equal(canLockDecision(smallMeta, "replicas", 8).canLock, false);
+
+  // Under tier=single: replicas is implied 1
+  const impliedSingle = resolveMdoSatState(smallMeta, { tier: "single" });
+  assert.equal(impliedSingle.effectiveSelections.replicas, 1);
+  assert.equal(impliedSingle.impliedSelections.replicas, 1);
+  assert.equal(impliedSingle.numericBounds.replicas.min, 1);
+  assert.equal(impliedSingle.numericBounds.replicas.max, 1);
+
+  // 2. Large contiguous range (|D| = 201 > 32) uses ceil(log2 201) = 8 binary bit variables + interval bounds
+  const largeMeta = {
+    title: "Large Binary Numeric Spec",
+    version: "1.0.0",
+    decisions: {
+      workers: {
+        label: "Worker Pool",
+        type: "integer",
+        min: 0,
+        max: 200,
+        step: 1,
+        status: "open",
+        selected: null,
+      },
+      queue_shards: {
+        label: "Queue Shards",
+        type: "integer",
+        min: 1,
+        max: 100,
+        step: 1,
+        status: "open",
+        selected: null,
+      },
+      mode: {
+        label: "Run Mode",
+        status: "open",
+        selected: "burst",
+        options: {
+          idle: { label: "Idle" },
+          burst: { label: "Burst" },
+        },
+      },
+    },
+    constraints: [
+      "mode == idle => workers == 0",
+      "mode == burst => workers >= 12",
+      "workers * 2.5 <= 115",
+      "queue_shards <= workers",
+      "2 * queue_shards + workers <= 80",
+    ],
+  };
+
+  const workersDom = getNumericDomainInfo(largeMeta.decisions.workers);
+  assert.equal(workersDom.encoding, "binary");
+  assert.equal(workersDom.count, 201);
+  assert.equal(workersDom.bitCount, 8); // ceil(log2 201) = 8
+
+  const compiledIneq = compileAstConstraints(
+    parseConstraintExpr("workers * 2.5 <= 115", largeMeta.decisions),
+    "__test",
+    largeMeta.decisions
+  );
+  assert.equal(compiledIneq.auxVars.length, 8);
+
+  // Under mode=burst: workers >= 12, workers * 2.5 <= 115 => workers <= 46, and 2 * 1 + workers <= 80 => workers <= 46
+  // queue_shards >= 1, and max queue_shards occurs when 2 * q + w <= 80 & q <= w => 3 * q <= 80 => q <= 26!
+  const largeResolved = resolveMdoSatState(largeMeta);
+  assert.equal(largeResolved.isSatisfiable, true);
+  assert.deepEqual(largeResolved.numericBounds.workers, { min: 12, max: 46 });
+  assert.deepEqual(largeResolved.numericBounds.queue_shards, { min: 1, max: 26 });
+  assert.equal(typeof largeResolved.validCompletion?.workers, "number");
+  assert.equal(typeof largeResolved.validCompletion?.queue_shards, "number");
+
+  // Under mode=idle: workers == 0 => queue_shards <= 0, but queue_shards >= 1 => UNSAT conflict!
+  const idleConflict = resolveMdoSatState(largeMeta, { mode: "idle" });
+  assert.equal(idleConflict.isSatisfiable, false);
+  assert.ok(idleConflict.conflicts.length >= 1);
+
+  // Instant interval-bounds conflict detection on x <= 20 && x >= 21 over [0, 10000]
+  const bigUnsat = {
+    decisions: {
+      port: { label: "Port", type: "integer", min: 0, max: 10000, step: 1, status: "open", selected: null },
+    },
+    constraints: ["port <= 20", "port >= 21"],
+  };
+  const bigClauses = compileMdoClauses(bigUnsat);
+  const satRes = solveSatAssignment(
+    bigUnsat.decisions,
+    [...bigClauses.domainClauses, ...bigClauses.pbRules],
+    {}
+  );
+  assert.equal(satRes.satisfiable, false);
 });

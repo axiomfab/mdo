@@ -2,7 +2,13 @@
  * Strict schema validation and cross-decision boolean/SAT constraint solver for .mdo and .opt.md.
  */
 
-import { parseConstraintExpr, resolveMdoSatState } from "./sat-solver.mjs";
+import {
+  parseConstraintExpr,
+  resolveMdoSatState,
+  isNumericDecision,
+  getNumericDomainInfo,
+  isNumericDecisionValueValid,
+} from "./sat-solver.mjs";
 
 const ID_PATTERN = /^[a-z][a-z0-9_]*$/;
 
@@ -24,12 +30,24 @@ const ID_PATTERN = /^[a-z][a-z0-9_]*$/;
  * @typedef {Object} MdoDecisionConfig
  * @property {string} label
  * @property {string} category
- * @property {"choice" | "boolean"} [type]
+ * @property {"choice" | "boolean" | "integer" | "number"} [type]
  * @property {"open" | "locked"} status
- * @property {string | null} selected
+ * @property {string | number | null} selected
  * @property {string} rationale
  * @property {Record<string, number>} [confidence]
- * @property {Record<string, MdoOptionConfig>} options
+ * @property {Record<string, MdoOptionConfig>} [options]
+ * @property {number} [min]
+ * @property {number} [max]
+ * @property {number} [step]
+ * @property {number[]} [values]
+ * @property {Record<string, MdoAttributeValue>} [attributes]
+ */
+
+/**
+ * @typedef {Object} NumericDecisionBounds
+ * @property {number} min
+ * @property {number} max
+ * @property {number[]} [viableValues]
  */
 
 /**
@@ -38,18 +56,20 @@ const ID_PATTERN = /^[a-z][a-z0-9_]*$/;
  * @property {string} version
  * @property {Record<string, MdoDecisionConfig>} decisions
  * @property {string[]} constraints
+ * @property {Array<{ id: string, target: string, text: string, quote?: string, author?: string, resolved: boolean, created_at?: string }>} [comments]
  */
 
 /**
  * @typedef {Object} ResolvedDecisionState
- * @property {Record<string, string | null>} effectiveSelections
- * @property {Record<string, string | null>} impliedSelections
+ * @property {Record<string, string | number | null>} effectiveSelections
+ * @property {Record<string, string | number | null>} impliedSelections
  * @property {Record<string, Array<{ sourceDecisionId: string, sourceOptionId: string, targetOptionId: string }>>} impliedBy
  * @property {Record<string, Record<string, Array<{ sourceDecisionId: string, sourceOptionId: string }>>>} disabledOptions
+ * @property {Record<string, NumericDecisionBounds>} [numericBounds]
  * @property {string[]} conflicts
  * @property {Record<string, string[]>} decisionConflicts
  * @property {boolean} isSatisfiable
- * @property {Record<string, string> | null} validCompletion
+ * @property {Record<string, string | number> | null} validCompletion
  */
 
 /**
@@ -187,6 +207,9 @@ function validateDecisionConfidence(rawConfidence, options, decisionId) {
  * @returns {Record<string, number> | null}
  */
 export function computeConfidencePercentages(decision) {
+  if (isNumericDecision(decision) && decision.confidence === undefined) {
+    return null;
+  }
   if (!isPlainObject(decision) || !isPlainObject(decision.options)) {
     throw new TypeError(
       "CRITICAL: computeConfidencePercentages requires a decision object with an 'options' map."
@@ -354,14 +377,33 @@ export function validateMdoMetadata(rawMetadata) {
       );
     }
 
+    /** @type {"choice" | "boolean" | "integer" | "number"} */
     let decisionType = "choice";
     if (rawDecision.type !== undefined) {
-      if (rawDecision.type !== "choice" && rawDecision.type !== "boolean") {
+      if (
+        rawDecision.type !== "choice" &&
+        rawDecision.type !== "boolean" &&
+        rawDecision.type !== "integer" &&
+        rawDecision.type !== "number"
+      ) {
         throw new Error(
-          `CRITICAL: decisions.${decisionId}.type must be 'choice' or 'boolean' (got '${String(rawDecision.type)}').`
+          `CRITICAL: decisions.${decisionId}.type must be 'choice', 'boolean', 'integer', or 'number' (got '${String(rawDecision.type)}').`
         );
       }
       decisionType = rawDecision.type;
+    } else if (
+      rawDecision.options === undefined &&
+      (rawDecision.min !== undefined ||
+        rawDecision.max !== undefined ||
+        rawDecision.values !== undefined)
+    ) {
+      const candidateNums = Array.isArray(rawDecision.values)
+        ? rawDecision.values
+        : [rawDecision.min, rawDecision.max, rawDecision.step].filter((v) => v !== undefined);
+      const hasFloat = candidateNums.some(
+        (v) => typeof v === "number" && Number.isFinite(v) && !Number.isInteger(v)
+      );
+      decisionType = hasFloat ? "number" : "integer";
     }
 
     let rationale = "";
@@ -370,6 +412,183 @@ export function validateMdoMetadata(rawMetadata) {
         throw new TypeError(`CRITICAL: decisions.${decisionId}.rationale must be a string when provided.`);
       }
       rationale = rawDecision.rationale;
+    }
+
+    if (decisionType === "integer" || decisionType === "number") {
+      if (rawDecision.options !== undefined) {
+        throw new Error(
+          `CRITICAL: decisions.${decisionId} with type '${decisionType}' cannot define 'options'; use 'min'/'max' or 'values'.`
+        );
+      }
+      if (rawDecision.confidence !== undefined) {
+        throw new Error(
+          `CRITICAL: decisions.${decisionId}.confidence is not supported on '${decisionType}' decisions.`
+        );
+      }
+      const requireInt = decisionType === "integer";
+      const attributes = parseOptionalOptionAttributes(
+        rawDecision.attributes,
+        `decisions.${decisionId}.attributes`
+      );
+
+      /** @type {number} */
+      let minVal;
+      /** @type {number} */
+      let maxVal;
+      /** @type {number | undefined} */
+      let stepVal = undefined;
+      /** @type {number[] | undefined} */
+      let valuesList = undefined;
+
+      if (rawDecision.values !== undefined) {
+        if (
+          rawDecision.min !== undefined ||
+          rawDecision.max !== undefined ||
+          rawDecision.step !== undefined
+        ) {
+          throw new Error(
+            `CRITICAL: decisions.${decisionId} cannot combine 'values' with 'min', 'max', or 'step'.`
+          );
+        }
+        if (!Array.isArray(rawDecision.values)) {
+          throw new TypeError(
+            `CRITICAL: decisions.${decisionId}.values must be an array of numbers.`
+          );
+        }
+        if (rawDecision.values.length < 2) {
+          throw new Error(
+            `CRITICAL: decisions.${decisionId}.values must contain at least 2 distinct numbers (found ${rawDecision.values.length}).`
+          );
+        }
+        /** @type {number[]} */
+        const normalizedVals = [];
+        /** @type {Set<number>} */
+        const seenVals = new Set();
+        for (let idx = 0; idx < rawDecision.values.length; idx += 1) {
+          const v = rawDecision.values[idx];
+          if (typeof v !== "number" || !Number.isFinite(v)) {
+            throw new TypeError(
+              `CRITICAL: decisions.${decisionId}.values[${idx}] must be a finite number.`
+            );
+          }
+          if (requireInt && !Number.isSafeInteger(v)) {
+            throw new TypeError(
+              `CRITICAL: decisions.${decisionId}.values[${idx}] must be a safe integer when type is 'integer' (got ${v}).`
+            );
+          }
+          const cleanV = Object.is(v, -0) ? 0 : v;
+          if (seenVals.has(cleanV)) {
+            throw new Error(
+              `CRITICAL: decisions.${decisionId}.values contains duplicate value ${cleanV}.`
+            );
+          }
+          seenVals.add(cleanV);
+          normalizedVals.push(cleanV);
+        }
+        normalizedVals.sort((a, b) => a - b);
+        valuesList = normalizedVals;
+        minVal = normalizedVals[0];
+        maxVal = normalizedVals[normalizedVals.length - 1];
+      } else {
+        if (typeof rawDecision.min !== "number" || !Number.isFinite(rawDecision.min)) {
+          throw new TypeError(
+            `CRITICAL: decisions.${decisionId}.min must be a finite number.`
+          );
+        }
+        if (typeof rawDecision.max !== "number" || !Number.isFinite(rawDecision.max)) {
+          throw new TypeError(
+            `CRITICAL: decisions.${decisionId}.max must be a finite number.`
+          );
+        }
+        if (requireInt && !Number.isSafeInteger(rawDecision.min)) {
+          throw new TypeError(
+            `CRITICAL: decisions.${decisionId}.min must be a safe integer when type is 'integer' (got ${rawDecision.min}).`
+          );
+        }
+        if (requireInt && !Number.isSafeInteger(rawDecision.max)) {
+          throw new TypeError(
+            `CRITICAL: decisions.${decisionId}.max must be a safe integer when type is 'integer' (got ${rawDecision.max}).`
+          );
+        }
+        minVal = Object.is(rawDecision.min, -0) ? 0 : rawDecision.min;
+        maxVal = Object.is(rawDecision.max, -0) ? 0 : rawDecision.max;
+        if (maxVal <= minVal) {
+          throw new Error(
+            `CRITICAL: decisions.${decisionId}.max (${maxVal}) must be strictly greater than min (${minVal}).`
+          );
+        }
+        if (rawDecision.step !== undefined) {
+          if (
+            typeof rawDecision.step !== "number" ||
+            !Number.isFinite(rawDecision.step) ||
+            rawDecision.step <= 0
+          ) {
+            throw new TypeError(
+              `CRITICAL: decisions.${decisionId}.step must be a positive finite number.`
+            );
+          }
+          if (requireInt && !Number.isSafeInteger(rawDecision.step)) {
+            throw new TypeError(
+              `CRITICAL: decisions.${decisionId}.step must be a positive safe integer when type is 'integer' (got ${rawDecision.step}).`
+            );
+          }
+          stepVal = rawDecision.step;
+        } else {
+          stepVal = 1;
+        }
+      }
+
+      /** @type {MdoDecisionConfig} */
+      const numericConfig = {
+        label: rawDecision.label.trim(),
+        category,
+        type: decisionType,
+        status: rawDecision.status,
+        selected: null,
+        rationale,
+        ...(valuesList === undefined ? { min: minVal, max: maxVal } : {}),
+        ...(stepVal !== undefined ? { step: stepVal } : {}),
+        ...(valuesList !== undefined ? { values: valuesList } : {}),
+        ...(attributes !== undefined ? { attributes } : {}),
+      };
+
+      const domInfo = getNumericDomainInfo(numericConfig);
+      if (valuesList === undefined && domInfo.max !== maxVal) {
+        throw new Error(
+          `CRITICAL: decisions.${decisionId} range (${maxVal} - ${minVal}) must be an exact multiple of step (${stepVal}).`
+        );
+      }
+
+      /** @type {number | null} */
+      let selectedNum = null;
+      if (rawDecision.selected !== undefined && rawDecision.selected !== null) {
+        if (typeof rawDecision.selected !== "number" || !Number.isFinite(rawDecision.selected)) {
+          throw new TypeError(
+            `CRITICAL: decisions.${decisionId}.selected must be null or a finite number.`
+          );
+        }
+        if (requireInt && !Number.isSafeInteger(rawDecision.selected)) {
+          throw new TypeError(
+            `CRITICAL: decisions.${decisionId}.selected must be null or an integer when type is 'integer' (got ${rawDecision.selected}).`
+          );
+        }
+        if (!isNumericDecisionValueValid(numericConfig, rawDecision.selected)) {
+          throw new Error(
+            `CRITICAL: decisions.${decisionId}.selected (${rawDecision.selected}) is outside allowed domain for '${decisionId}'.`
+          );
+        }
+        selectedNum = Object.is(rawDecision.selected, -0) ? 0 : rawDecision.selected;
+      }
+
+      if (rawDecision.status === "locked" && selectedNum === null) {
+        throw new Error(
+          `CRITICAL: decisions.${decisionId} has status 'locked' but selected is null.`
+        );
+      }
+
+      numericConfig.selected = selectedNum;
+      decisions[decisionId] = numericConfig;
+      continue;
     }
 
     /** @type {Record<string, MdoOptionConfig>} */
@@ -515,7 +734,7 @@ export function validateMdoMetadata(rawMetadata) {
 /**
  * Resolves effective selections, SAT implications, symmetric lock-aware conflicts, and completions.
  * @param {ValidatedMdoMetadata} metadata
- * @param {Record<string, string | boolean | null>} [overrides={}]
+ * @param {Record<string, string | number | boolean | null>} [overrides={}]
  * @returns {ResolvedDecisionState}
  */
 export function resolveDecisionState(metadata, overrides = {}) {
@@ -524,12 +743,30 @@ export function resolveDecisionState(metadata, overrides = {}) {
     throw new TypeError("CRITICAL: overrides must be a plain object mapping decision IDs to option IDs or null.");
   }
 
-  /** @type {Record<string, string | null>} */
+  /** @type {Record<string, string | number | null>} */
   const normalizedOverrides = {};
   for (const [decisionId, overrideOption] of Object.entries(overrides)) {
     const decision = validated.decisions[decisionId];
     if (!decision) {
       throw new Error(`CRITICAL: Override references unknown decision '${decisionId}'.`);
+    }
+    if (isNumericDecision(decision)) {
+      if (overrideOption === null) {
+        normalizedOverrides[decisionId] = null;
+        continue;
+      }
+      if (typeof overrideOption !== "number" || !Number.isFinite(overrideOption)) {
+        throw new TypeError(
+          `CRITICAL: Override for '${decisionId}' must be a valid domain number or null.`
+        );
+      }
+      if (!isNumericDecisionValueValid(decision, overrideOption)) {
+        throw new Error(
+          `CRITICAL: Override for '${decisionId}' (${overrideOption}) is outside allowed numeric domain.`
+        );
+      }
+      normalizedOverrides[decisionId] = Object.is(overrideOption, -0) ? 0 : overrideOption;
+      continue;
     }
     if (decision.type === "boolean" && typeof overrideOption === "boolean") {
       normalizedOverrides[decisionId] = overrideOption ? "true" : "false";
@@ -542,7 +779,7 @@ export function resolveDecisionState(metadata, overrides = {}) {
     }
     if (
       typeof overrideOption === "string" &&
-      !Object.prototype.hasOwnProperty.call(decision.options, overrideOption)
+      (!decision.options || !Object.prototype.hasOwnProperty.call(decision.options, overrideOption))
     ) {
       throw new Error(
         `CRITICAL: Override for '${decisionId}' references unknown option '${overrideOption}'.`

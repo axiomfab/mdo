@@ -576,3 +576,63 @@ test("persistence round-trips type: boolean decisions with native YAML true/fals
   assert.match(mat.output, /Enabled/);
   assert.doesNotMatch(mat.output, /Disabled/);
 });
+
+test("persistence round-trips bounded integer/numeric selections (including 0) and materializes scalar numbers in plain .md", () => {
+  const numDoc = [
+    "---",
+    'title: "Numeric Persistence"',
+    'version: "1.0.0"',
+    "decisions:",
+    "  replicas:",
+    '    label: "Replicas"',
+    "    type: integer",
+    "    min: 0",
+    "    max: 10",
+    "    step: 1",
+    "    status: open",
+    "    selected: null # inline YAML comment preserved",
+    "    rationale: Controls horizontal pod scaling.",
+    "  workers:",
+    '    label: "Workers"',
+    "    values: [2, 4, 8]",
+    "    status: open",
+    "    selected: 4",
+    "constraints:",
+    '  - "replicas == 0 => workers == 2"',
+    "---",
+    "",
+    'Scale to <Decision id="replicas" /> replicas (<Choice id="replicas" />) with <Decision id="workers" /> workers (active threads: <Value>replicas * 4</Value>).',
+    "",
+    '<When expr="replicas == 0">',
+    "Scale-to-zero standby active.",
+    "</When>",
+    '<When expr="replicas >= 1">',
+    "Active serving pool.",
+    "</When>",
+    "",
+  ].join("\n");
+
+  // 1. Splice 0 onto replicas and preserve inline YAML comment
+  const ast1 = parseMdoAst(numDoc);
+  const sZero = spliceDecisionSelection(numDoc, "replicas", 0, ast1);
+  assert.match(sZero.output, /selected: 0 # inline YAML comment preserved/);
+
+  // 2. Lock replicas at 0 and workers at 2, then materialize to scalar .md
+  const sWorkers2 = spliceDecisionSelection(sZero.output, "workers", 2, parseMdoAst(sZero.output));
+  const astLockedReady = parseMdoAst(sWorkers2.output);
+  const sLock = spliceDecisionStatus(sWorkers2.output, "replicas", "locked", { parsedAst: astLockedReady });
+  assert.match(sLock.output, /status: locked/);
+
+  const fullAst = parseMdoAst(sLock.output);
+  const mat = spliceMaterializeDecisions(sLock.output, { parsedAst: fullAst, onlyLocked: false });
+  assert.equal(mat.isFullyMaterialized, true);
+  assert.match(mat.output, /Scale to 0 replicas \(0\) with 2 workers \(active threads: 0\)\./);
+  assert.match(mat.output, /Scale-to-zero standby active\./);
+  assert.doesNotMatch(mat.output, /Active serving pool\./);
+  assert.match(mat.output, /### Decision — Replicas: 0/);
+  assert.match(mat.output, /- \*\*Domain:\*\* \[0, 10\]/);
+
+  // 3. Rejects out-of-domain or non-numeric selection
+  assert.throws(() => spliceDecisionSelection(numDoc, "replicas", 99, ast1), /outside allowed domain/);
+  assert.throws(() => spliceDecisionSelection(numDoc, "replicas", "4", ast1), { name: "TypeError" });
+});

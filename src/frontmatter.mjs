@@ -138,7 +138,7 @@ function splitInlineArray(inner, lineNumber, innerBaseOffset) {
  * @param {string} rawValue
  * @param {number} lineNumber
  * @param {number} [valueStartOffset=0]
- * @returns {{ value: string | number | boolean | null | Array<string> | Record<string, unknown>, inlineItemSpans: OffsetSpan[] }}
+ * @returns {{ value: string | number | boolean | null | Array<string | number> | Record<string, unknown>, inlineItemSpans: OffsetSpan[] }}
  */
 function parseScalarWithSpans(rawValue, lineNumber, valueStartOffset = 0) {
   const trimmed = rawValue.trim();
@@ -220,15 +220,20 @@ function parseScalarWithSpans(rawValue, lineNumber, valueStartOffset = 0) {
       return { value: [], inlineItemSpans: [] };
     }
     const parts = splitInlineArray(innerRaw, lineNumber, trimmedStart + 1);
-    /** @type {string[]} */
+    /** @type {Array<string | number>} */
     const arr = [];
     /** @type {OffsetSpan[]} */
     const spans = [];
     for (const part of parts) {
-      const parsed = parseScalarWithSpans(part.text, lineNumber, part.startOffset);
-      if (typeof parsed.value !== "string") {
+      if (part.text.startsWith("[") || part.text.startsWith("{")) {
         throw new Error(
-          `CRITICAL: Frontmatter line ${lineNumber}: Inline array elements must be strings.`
+          `CRITICAL: Frontmatter line ${lineNumber}: Inline array elements must be string or number scalars.`
+        );
+      }
+      const parsed = parseScalarWithSpans(part.text, lineNumber, part.startOffset);
+      if (typeof parsed.value !== "string" && typeof parsed.value !== "number") {
+        throw new Error(
+          `CRITICAL: Frontmatter line ${lineNumber}: Inline array elements must be strings or numbers.`
         );
       }
       arr.push(parsed.value);

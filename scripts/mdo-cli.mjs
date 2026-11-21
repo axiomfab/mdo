@@ -117,12 +117,12 @@ export function runCli(argv, io = {}) {
   if (command === "solve") {
     const { metadata } = parseMdoAst(rawSource);
     const keepSelected = flags.includes("--keep-selected");
-    /** @type {Record<string, string | null>} */
+    /** @type {Record<string, string | number | null>} */
     const fixed = {};
     for (const [id, d] of Object.entries(metadata.decisions)) {
-      if (d.status === "locked" && typeof d.selected === "string") {
+      if (d.status === "locked" && d.selected !== null && d.selected !== undefined) {
         fixed[id] = d.selected;
-      } else if (keepSelected && typeof d.selected === "string") {
+      } else if (keepSelected && d.selected !== null && d.selected !== undefined) {
         fixed[id] = d.selected;
       } else {
         fixed[id] = null;
