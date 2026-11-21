@@ -532,3 +532,47 @@ Total BOM cost: $<Value>sum(cost_usd)</Value>
   assert.match(formattedMat.output, /Total BOM cost: \$6\.00/);
   assert.doesNotMatch(formattedMat.output, /<Value/);
 });
+
+test("persistence round-trips type: boolean decisions with native YAML true/false/null and materializes", () => {
+  const boolDoc = [
+    "---",
+    'title: "Boolean Persistence"',
+    'version: "1.0.0"',
+    "decisions:",
+    "  has_wifi:",
+    '    label: "Wi-Fi Module"',
+    "    type: boolean",
+    "    status: open",
+    "    selected: null",
+    "  ota:",
+    '    label: "OTA"',
+    "    type: boolean",
+    "    status: open",
+    "    selected: false",
+    "constraints:",
+    '  - "ota => has_wifi"',
+    "---",
+    "",
+    'Wi-Fi: <Decision id="has_wifi" />. <When expr="has_wifi">Enabled</When><When expr="!has_wifi">Disabled</When>',
+    "",
+  ].join("\n");
+
+  const ast1 = parseMdoAst(boolDoc);
+  const sTrue = spliceDecisionSelection(boolDoc, "has_wifi", true, ast1);
+  assert.match(sTrue.output, /has_wifi:[\s\S]*?selected: true\n/);
+
+  const ast2 = parseMdoAst(sTrue.output);
+  const sFalse = spliceDecisionSelection(sTrue.output, "has_wifi", "false", ast2);
+  assert.match(sFalse.output, /has_wifi:[\s\S]*?selected: false\n/);
+
+  const ast3 = parseMdoAst(sFalse.output);
+  const sNull = spliceDecisionSelection(sFalse.output, "has_wifi", null, ast3);
+  assert.match(sNull.output, /has_wifi:[\s\S]*?selected: null\n/);
+
+  // Materialize with true selected
+  const mat = spliceMaterializeDecisions(sTrue.output, { parsedAst: ast2, onlyLocked: false });
+  assert.equal(mat.isFullyMaterialized, true);
+  assert.match(mat.output, /Wi-Fi: \*\*True\*\*\./);
+  assert.match(mat.output, /Enabled/);
+  assert.doesNotMatch(mat.output, /Disabled/);
+});

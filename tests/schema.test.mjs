@@ -398,3 +398,87 @@ test("validateMdoMetadata & resolveDecisionState — supports arbitrary option a
     assert.throws(() => validateMdoMetadata(badVal), TypeError);
   }
 });
+
+test("validateMdoMetadata & resolveDecisionState — supports type: boolean decisions with optional options and boolean selected/overrides", () => {
+  const meta = {
+    title: "Boolean Decisions Spec",
+    version: "1.0.0",
+    decisions: {
+      has_wifi: {
+        label: "Wi-Fi Module",
+        type: "boolean",
+        status: "open",
+        selected: null,
+        rationale: "Optional wireless connectivity.",
+      },
+      ota_enabled: {
+        label: "OTA Updates",
+        type: "boolean",
+        status: "open",
+        selected: true,
+        options: {
+          true: {
+            label: "Enabled",
+            attributes: { cost: 5 },
+          },
+          false: {
+            attributes: { cost: 0 },
+          },
+        },
+      },
+    },
+    constraints: ["ota_enabled => has_wifi"],
+  };
+
+  const validated = validateMdoMetadata(meta);
+  assert.equal(validated.decisions.has_wifi.type, "boolean");
+  assert.equal(validated.decisions.has_wifi.selected, null);
+  assert.equal(validated.decisions.has_wifi.options.true.label, "True");
+  assert.equal(validated.decisions.has_wifi.options.false.label, "False");
+  assert.equal(validated.decisions.ota_enabled.selected, "true");
+  assert.equal(validated.decisions.ota_enabled.options.true.label, "Enabled");
+  assert.equal(validated.decisions.ota_enabled.options.false.label, "False");
+  assert.deepEqual(validated.decisions.ota_enabled.options.true.attributes, { cost: 5 });
+
+  // SAT implication propagates to undecided boolean decision
+  const resolved = resolveDecisionState(validated);
+  assert.equal(resolved.effectiveSelections.has_wifi, "true");
+  assert.equal(resolved.impliedSelections.has_wifi, "true");
+
+  // Boolean overrides (true/false/null) work cleanly
+  const overridden = resolveDecisionState(validated, { ota_enabled: false, has_wifi: false });
+  assert.equal(overridden.effectiveSelections.ota_enabled, "false");
+  assert.equal(overridden.effectiveSelections.has_wifi, "false");
+  assert.equal(overridden.impliedSelections.has_wifi, null);
+  assert.equal(overridden.isSatisfiable, true);
+
+  // Rejects invalid decision type
+  assert.throws(
+    () =>
+      validateMdoMetadata({
+        ...meta,
+        decisions: {
+          bad: { label: "Bad", type: "tristate", status: "open", selected: null },
+        },
+      }),
+    /must be 'choice' or 'boolean'/
+  );
+
+  // Rejects non-boolean option keys on boolean decision
+  assert.throws(
+    () =>
+      validateMdoMetadata({
+        ...meta,
+        decisions: {
+          has_wifi: {
+            label: "Wi-Fi",
+            type: "boolean",
+            status: "open",
+            selected: null,
+            options: { yes: { label: "Yes" } },
+          },
+        },
+      }),
+    /only allows 'true' and 'false' option keys/
+  );
+});

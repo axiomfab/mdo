@@ -571,6 +571,10 @@ function parseExprInternal(expr, decisions, mode) {
         return buildDecisionAttributeAst(decTok.value, attrTok.value, decisions, expr);
       }
       if (!opTok || (opTok.type !== "EQ" && opTok.type !== "NEQ")) {
+        const decisionDef = decisions[decTok.value];
+        if (satIsPlainObject(decisionDef) && decisionDef.type === "boolean") {
+          return { type: "atom", decisionId: decTok.value, optionId: "true" };
+        }
         throw new Error(
           `CRITICAL: Expected '==' or '!=' after decision '${decTok.value}' in constraint '${expr}'.`
         );
@@ -2113,18 +2117,31 @@ export function resolveMdoSatState(metadata, overrides = {}) {
           unassigned.push(lit);
         }
       }
-      if (!satisfied && unassigned.length === 1 && !unassigned[0].negated) {
-        const targetId = unassigned[0].decisionId;
+      if (!satisfied && unassigned.length === 1 && unassigned[0].decisionId) {
+        const targetLit = unassigned[0];
+        const targetId = targetLit.decisionId;
         const hasOverride = Object.prototype.hasOwnProperty.call(overrides, targetId);
         if (
           decisions[targetId].status === "open" &&
           !hasOverride &&
           effectiveSelections[targetId] === null
         ) {
-          effectiveSelections[targetId] = unassigned[0].optionId;
-          impliedSelections[targetId] = unassigned[0].optionId;
-          propViable[targetId] = [unassigned[0].optionId];
-          changed = true;
+          if (!targetLit.negated) {
+            effectiveSelections[targetId] = targetLit.optionId;
+            impliedSelections[targetId] = targetLit.optionId;
+            propViable[targetId] = [targetLit.optionId];
+            changed = true;
+          } else {
+            const kept = propViable[targetId].filter((optId) => optId !== targetLit.optionId);
+            if (kept.length > 0 && kept.length < propViable[targetId].length) {
+              propViable[targetId] = kept;
+              if (kept.length === 1) {
+                effectiveSelections[targetId] = kept[0];
+                impliedSelections[targetId] = kept[0];
+                changed = true;
+              }
+            }
+          }
         }
       }
     }

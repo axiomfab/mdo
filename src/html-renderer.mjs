@@ -867,9 +867,37 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
     });
 
     document.addEventListener("click", (e) => {
+      const boolMenuBtn = e.target.closest("[data-decision-menu-trigger]");
+      if (boolMenuBtn) {
+        const id = boolMenuBtn.getAttribute("data-decision-menu-trigger");
+        if (id) {
+          if (state.openMenuDecisionId === id && state.openTriggerEl === boolMenuBtn) {
+            closeDecisionMenu();
+            renderAll();
+          } else {
+            renderAll();
+            const freshTarget = document.querySelector('[data-decision-menu-trigger="' + id + '"]') || boolMenuBtn;
+            openDecisionMenu(id, freshTarget);
+          }
+        }
+        return;
+      }
+
       const triggerBtn = e.target.closest("[data-decision-trigger], [data-choice-id] button[data-decision-id], [data-when-inline-group-trigger]");
       if (triggerBtn) {
         const id = triggerBtn.getAttribute("data-decision-trigger") || triggerBtn.getAttribute("data-when-inline-group-trigger") || triggerBtn.getAttribute("data-decision-id");
+        if (id && triggerBtn.getAttribute("data-decision-type") === "boolean") {
+          const d = parsedAst.metadata.decisions[id];
+          if (d && d.status !== "locked") {
+            const currentExplicit = d.selected;
+            const nextValue = currentExplicit === null ? "true" : currentExplicit === "true" ? "false" : null;
+            const { baseSource, edits } = applySourceMutation(spliceDecisionSelection(liveSource, id, nextValue, parsedAst));
+            closeDecisionMenu();
+            renderAll();
+            notifyHostSync(baseSource, edits);
+            return;
+          }
+        }
         const inlineGroupTarget = triggerBtn.getAttribute("data-when-inline-group-target");
         if (state.openMenuDecisionId === id && state.openTriggerEl === triggerBtn) {
           closeDecisionMenu();

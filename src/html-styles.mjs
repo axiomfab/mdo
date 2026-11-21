@@ -555,6 +555,74 @@ export function renderViewerStylesheet(options) {
       transition: background 120ms ease, border-color 120ms ease;
       vertical-align: baseline;
     }
+    .mdo-decision-boolean {
+      display: inline-flex;
+      align-items: baseline;
+      vertical-align: baseline;
+    }
+    .mdo-pill-boolean-false {
+      background: color-mix(in srgb, var(--muted-foreground) 9%, var(--card));
+      border: 1.5px solid color-mix(in srgb, var(--muted-foreground) 48%, var(--border));
+      color: color-mix(in srgb, var(--foreground) 85%, var(--muted-foreground));
+    }
+    .mdo-pill-boolean-false:hover {
+      background: color-mix(in srgb, var(--muted-foreground) 15%, var(--card));
+    }
+    .mdo-checkbox-box {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 14px;
+      height: 14px;
+      border-radius: 3px;
+      flex-shrink: 0;
+      align-self: center;
+    }
+    .mdo-checkbox-true {
+      background: color-mix(in srgb, var(--success) 20%, var(--card));
+      border: 1.5px solid var(--success);
+      color: var(--success);
+    }
+    .mdo-checkbox-false {
+      background: color-mix(in srgb, var(--muted-foreground) 16%, var(--card));
+      border: 1.5px solid color-mix(in srgb, var(--muted-foreground) 72%, var(--border));
+      color: var(--foreground);
+    }
+    .mdo-checkbox-undecided {
+      background: color-mix(in srgb, var(--warning) 10%, var(--card));
+      border: 1.5px dashed color-mix(in srgb, var(--warning) 65%, var(--muted-foreground));
+      color: var(--warning);
+    }
+    .mdo-checkbox-box.mdo-checkbox-implied {
+      background: color-mix(in srgb, var(--implied, #14b8a6) 14%, var(--card));
+      border: 1.5px dashed var(--implied, #14b8a6);
+      color: var(--implied, #14b8a6);
+    }
+    .mdo-pill-implied-tag {
+      font-size: 0.85em;
+      font-weight: 500;
+      color: var(--implied, #14b8a6);
+    }
+    .mdo-boolean-menu-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 0.75em;
+      line-height: 1.35;
+      padding: 1px 4px;
+      margin-left: -1px;
+      margin-right: 2px;
+      border-radius: 4px;
+      border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
+      background: transparent;
+      color: var(--muted-foreground);
+      cursor: pointer;
+      vertical-align: baseline;
+    }
+    .mdo-boolean-menu-btn:hover {
+      background: color-mix(in srgb, var(--foreground) 10%, var(--card));
+      color: var(--foreground);
+    }
     .mdo-materialized-value {
       font-weight: 600;
       color: var(--foreground);

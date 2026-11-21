@@ -489,3 +489,55 @@ test("decision.attr and sum(attr) — PB constraints, human-readable formatting,
     /missing on option 'state_store\.duckdb'/
   );
 });
+
+test("parseConstraintExpr & resolveMdoSatState support bare boolean decisions, negation, == true/false, and PB weights", () => {
+  const meta = {
+    title: "Boolean SAT/PB Spec",
+    version: "1.0.0",
+    decisions: {
+      has_wifi: {
+        label: "Wi-Fi",
+        type: "boolean",
+        status: "open",
+        selected: "true",
+        options: {
+          true: { label: "True", summary: "", details: [], pros: [], cons: [], attributes: { cost: 4 } },
+          false: { label: "False", summary: "", details: [], pros: [], cons: [], attributes: { cost: 0 } },
+        },
+      },
+      low_power: {
+        label: "Low Power",
+        type: "boolean",
+        status: "open",
+        selected: null,
+        options: {
+          true: { label: "True", summary: "", details: [], pros: [], cons: [], attributes: { cost: 1 } },
+          false: { label: "False", summary: "", details: [], pros: [], cons: [], attributes: { cost: 0 } },
+        },
+      },
+      ota: {
+        label: "OTA",
+        type: "boolean",
+        status: "open",
+        selected: null,
+        options: {
+          true: { label: "True", summary: "", details: [], pros: [], cons: [], attributes: { cost: 2 } },
+          false: { label: "False", summary: "", details: [], pros: [], cons: [], attributes: { cost: 0 } },
+        },
+      },
+    },
+    constraints: [
+      "has_wifi => !low_power",
+      "ota == true => has_wifi",
+      "4 * has_wifi + 2 * ota <= 5",
+    ],
+  };
+
+  const bareAst = parseConstraintExpr("has_wifi && !low_power", meta.decisions);
+  assert.equal(bareAst.type, "and");
+
+  const resolved = resolveMdoSatState(meta);
+  assert.equal(resolved.isSatisfiable, true);
+  assert.equal(resolved.impliedSelections.low_power, "false");
+  assert.equal(resolved.impliedSelections.ota, "false");
+});

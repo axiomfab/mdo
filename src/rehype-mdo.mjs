@@ -519,6 +519,88 @@ export function resolveChoiceValue(node, metadata, resolved) {
 }
 
 /**
+ * Creates a pure-HAST tri-state checkbox box icon for boolean decisions (`true`, `false`, or `null`).
+ * @param {string | null} state
+ * @param {boolean} isImplied
+ * @returns {HastElement}
+ */
+function buildTriStateCheckboxElement(state, isImplied) {
+  const stateClass =
+    state === "true"
+      ? "mdo-checkbox-true"
+      : state === "false"
+        ? "mdo-checkbox-false"
+        : "mdo-checkbox-undecided";
+  const classes = ["mdo-checkbox-box", stateClass];
+  if (isImplied) {
+    classes.push("mdo-checkbox-implied");
+  }
+
+  /** @type {HastElementContent[]} */
+  const svgChildren =
+    state === "true"
+      ? [
+          {
+            type: "element",
+            tagName: "path",
+            properties: { d: "M5 12.5 L9.5 17 L19 7" },
+            children: [],
+          },
+        ]
+      : state === "false"
+        ? [
+            {
+              type: "element",
+              tagName: "path",
+              properties: { d: "M6 6 L18 18" },
+              children: [],
+            },
+            {
+              type: "element",
+              tagName: "path",
+              properties: { d: "M18 6 L6 18" },
+              children: [],
+            },
+          ]
+        : [
+            {
+              type: "element",
+              tagName: "path",
+              properties: { d: "M6 12 H18" },
+              children: [],
+            },
+          ];
+
+  return {
+    type: "element",
+    tagName: "span",
+    properties: {
+      className: classes,
+      ariaHidden: "true",
+    },
+    children: [
+      {
+        type: "element",
+        tagName: "svg",
+        properties: {
+          xmlns: "http://www.w3.org/2000/svg",
+          width: "10",
+          height: "10",
+          viewBox: "0 0 24 24",
+          fill: "none",
+          stroke: "currentColor",
+          strokeWidth: "3",
+          strokeLinecap: "round",
+          strokeLinejoin: "round",
+          ariaHidden: "true",
+        },
+        children: svgChildren,
+      },
+    ],
+  };
+}
+
+/**
  * Creates a pure-HAST padlock icon `<span class="mdo-lock-icon" aria-label="Locked">` without raw HTML strings.
  * @returns {HastElement}
  */
@@ -649,6 +731,114 @@ export function createMdoToHastHandlers(context) {
       return el;
     }
 
+    const displayName = decisionDef.label || node.id;
+    const isBoolean = decisionDef.type === "boolean";
+
+    if (isBoolean) {
+      const boolStateClass =
+        effectiveId === "true"
+          ? "mdo-boolean-true"
+          : effectiveId === "false"
+            ? "mdo-boolean-false"
+            : "mdo-boolean-undecided";
+      /** @type {string[]} */
+      const boolPillClasses = ["mdo-decision-pill", "mdo-boolean-pill", boolStateClass];
+      if (hasConflict) {
+        boolPillClasses.push("mdo-pill-conflict");
+      } else if (isLocked) {
+        boolPillClasses.push("mdo-pill-locked");
+      } else if (hasImplied) {
+        boolPillClasses.push("mdo-pill-implied");
+      } else if (effectiveId === "true") {
+        boolPillClasses.push("mdo-pill-open");
+      } else if (effectiveId === "false") {
+        boolPillClasses.push("mdo-pill-boolean-false");
+      } else {
+        boolPillClasses.push("mdo-pill-undecided");
+      }
+
+      const ariaChecked = effectiveId === "true" ? "true" : effectiveId === "false" ? "false" : "mixed";
+      /** @type {HastElementContent[]} */
+      const boolBtnChildren = [];
+      if (isLocked) {
+        boolBtnChildren.push(buildLockIconElement());
+      }
+      boolBtnChildren.push(buildTriStateCheckboxElement(effectiveId, hasImplied));
+      boolBtnChildren.push({
+        type: "element",
+        tagName: "span",
+        properties: { className: ["mdo-pill-title"] },
+        children: [{ type: "text", value: displayName }],
+      });
+      const defaultOptLabel = effectiveId === "true" ? "True" : effectiveId === "false" ? "False" : "";
+      const customOptLabel =
+        selectedOption && selectedOption.label !== defaultOptLabel ? selectedOption.label : "";
+      if (customOptLabel || hasImplied) {
+        const suffix = customOptLabel
+          ? `${customOptLabel}${hasImplied ? " · implied" : ""}`
+          : "implied";
+        boolBtnChildren.push({
+          type: "element",
+          tagName: "span",
+          properties: { className: ["mdo-pill-value", ...(hasImplied ? ["mdo-pill-implied-tag"] : [])] },
+          children: [{ type: "text", value: ` (${suffix})` }],
+        });
+      }
+
+      /** @type {HastElement} */
+      const boolEl = {
+        type: "element",
+        tagName: "mdo-decision",
+        properties: {
+          className: ["mdo-decision", "mdo-decision-boolean"],
+          dataDecisionId: node.id,
+          dataDecisionType: "boolean",
+          dataStatus: decisionDef.status,
+          dataSelected: effectiveId ?? "",
+          dataImplied: hasImplied ? "true" : "false",
+        },
+        children: [
+          {
+            type: "element",
+            tagName: "button",
+            properties: {
+              type: "button",
+              role: "checkbox",
+              ariaChecked,
+              className: boolPillClasses,
+              dataDecisionId: node.id,
+              dataDecisionTrigger: node.id,
+              dataDecisionType: "boolean",
+              dataStatus: decisionDef.status,
+              dataSelected: effectiveId ?? "",
+              dataImplied: hasImplied ? "true" : "false",
+              title: isLocked
+                ? "Locked boolean decision (click for options)"
+                : "Click to cycle: undecided → true → false",
+            },
+            children: boolBtnChildren,
+          },
+          {
+            type: "element",
+            tagName: "button",
+            properties: {
+              type: "button",
+              className: ["mdo-boolean-menu-btn"],
+              dataDecisionId: node.id,
+              dataDecisionMenuTrigger: node.id,
+              ariaHasPopup: "listbox",
+              ariaExpanded: "false",
+              ariaLabel: `More options for ${displayName}`,
+              title: "Options, lock, comment & details",
+            },
+            children: [{ type: "text", value: "▾" }],
+          },
+        ],
+      };
+      state.patch(node, boolEl);
+      return boolEl;
+    }
+
     /** @type {string[]} */
     const pillClasses = ["mdo-decision-pill"];
     if (hasConflict) {
@@ -663,7 +853,6 @@ export function createMdoToHastHandlers(context) {
       pillClasses.push("mdo-pill-undecided");
     }
 
-    const displayName = decisionDef.label || node.id;
     const displayValue = selectedOption
       ? `${selectedOption.label}${hasImplied ? " (implied)" : ""}`
       : "Choose...";

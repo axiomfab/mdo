@@ -104,6 +104,10 @@ function normalizeSelectionMap(metadata, selections, caller) {
       effective[id] = null;
       continue;
     }
+    if (decDef.type === "boolean" && typeof raw === "boolean") {
+      effective[id] = raw ? "true" : "false";
+      continue;
+    }
     if (typeof raw !== "string" || !Object.prototype.hasOwnProperty.call(decDef.options, raw)) {
       throw new Error(
         `CRITICAL: ${caller} selections has invalid option '${String(raw)}' for decision '${id}'.`
