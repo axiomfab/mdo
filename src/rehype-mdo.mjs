@@ -611,8 +611,10 @@ export function createMdoToHastHandlers(context) {
     const selectedOption = effectiveId ? decisionDef.options[effectiveId] : undefined;
     const isLocked = decisionDef.status === "locked";
     const isMaterialized = materializedSet.has(node.id);
-    const hasImplied =
-      Boolean(resolved?.impliedBy?.[node.id]?.length) && decisionDef.selected === null;
+    const hasImplied = Boolean(
+      resolved?.impliedSelections?.[node.id] ||
+        (resolved?.impliedBy?.[node.id]?.length && decisionDef.selected === null)
+    );
     const conflicts = resolved?.decisionConflicts?.[node.id] ?? [];
     const hasConflict = conflicts.length > 0;
 
@@ -653,13 +655,12 @@ export function createMdoToHastHandlers(context) {
       pillClasses.push("mdo-pill-conflict");
     } else if (isLocked) {
       pillClasses.push("mdo-pill-locked");
+    } else if (hasImplied) {
+      pillClasses.push("mdo-pill-implied");
     } else if (effectiveId) {
       pillClasses.push("mdo-pill-open");
     } else {
       pillClasses.push("mdo-pill-undecided");
-    }
-    if (hasImplied) {
-      pillClasses.push("mdo-pill-implied");
     }
 
     const displayName = decisionDef.label || node.id;
