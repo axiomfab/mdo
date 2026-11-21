@@ -10,7 +10,7 @@ import { parseMdoDocumentWithOffsets } from "./frontmatter.mjs";
 import { validateMdoMetadata, resolveDecisionState } from "./schema.mjs";
 import {
   parseConstraintExpr,
-  parseLinearExpr,
+  parseValueExpr,
   compileMdoClauses,
   collectConstraintDecisionIds,
 } from "./sat-solver.mjs";
@@ -137,7 +137,7 @@ export function remarkConstraintGraph(options = {}) {
         const valNode = /** @type {ValueNode} */ (node);
         let parsedValue;
         try {
-          parsedValue = parseLinearExpr(valNode.expression, validatedMeta.decisions);
+          parsedValue = parseValueExpr(valNode.expression, validatedMeta.decisions);
         } catch (err) {
           const msg = err instanceof Error ? err.message.replace(/^CRITICAL:\s*/, "") : String(err);
           throw new Error(

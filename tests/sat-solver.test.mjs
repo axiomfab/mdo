@@ -4,6 +4,7 @@ import {
   tokenizeConstraintExpr,
   parseConstraintExpr,
   parseLinearExpr,
+  parseValueExpr,
   collectConstraintDecisionIds,
   compileAstConstraints,
   compileMdoClauses,
@@ -308,6 +309,30 @@ test("tokenizeConstraintExpr & parseConstraintExpr support Pseudo-Boolean weight
   assert.throws(() => parseConstraintExpr("(lang == cpp) * (state_store == rocksdb) <= 1", meta.decisions), /Non-linear multiplication/);
   assert.throws(() => parseConstraintExpr("(lang == cpp) == (state_store == rocksdb)", meta.decisions), /use '<=>' for equivalence/);
   assert.throws(() => parseLinearExpr("2 * (lang == cpp) <= 3", meta.decisions), /must be a weighted linear sum/);
+
+  // Division by constant in linear expressions & constraints; non-linear division in parseValueExpr vs parseConstraintExpr
+  const divConst = parseLinearExpr("(10 * (lang == cpp) + 4) / 2", meta.decisions);
+  assert.equal(divConst.linear.constant, 2);
+  assert.equal(divConst.linear.terms[0].coeff, 5);
+
+  const astDivConstConstraint = parseConstraintExpr("10 * (lang == cpp) / 2 <= 5", meta.decisions);
+  assert.equal(astDivConstConstraint.type, "pb");
+
+  const numericMeta = {
+    ...meta,
+    decisions: {
+      ...meta.decisions,
+      people: { label: "People", type: "integer", min: 1, max: 6, selected: null },
+    },
+  };
+  const valDiv = parseValueExpr("(10 * (lang == cpp) + 6) / people", numericMeta.decisions);
+  assert.equal(valDiv.linear, null);
+  assert.equal(valDiv.ast.type, "linear_div");
+  assert.deepEqual(collectConstraintDecisionIds(valDiv.ast), ["lang", "people"]);
+
+  assert.throws(() => parseConstraintExpr("10 / people <= 5", numericMeta.decisions), /Non-linear division/);
+  assert.throws(() => parseValueExpr("10 / 0", numericMeta.decisions), /Division by zero/);
+  assert.throws(() => parseValueExpr("10 / (2 - 2)", numericMeta.decisions), /Division by zero/);
 });
 
 test("PB solver handles domain-aware PB propagation, reified PB disjunctions, compound terms, and decimal weights", () => {
