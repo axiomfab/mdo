@@ -687,27 +687,77 @@ Deploy <Decision id="replicas" /> replicas and <Decision id="shards" /> shards (
     resolved: parsed.constraintGraph.resolved,
   });
 
-  // Undecided replicas shows feasible [1, 6] bounds (narrowed from [1, 10] by replicas * 2.5 <= 15) and stepper buttons
+  // Undecided replicas retains label prefix ("Replicas: —"), omits inline [min, max] bounds, and preserves feasible bounds data/stepper buttons
   assert.match(html, /data-decision-id="replicas"[^>]*data-min="1"[^>]*data-max="10"[^>]*data-feasible-min="1"[^>]*data-feasible-max="6"/);
   assert.match(html, /class="mdo-decision-pill mdo-numeric-pill mdo-pill-undecided"[^>]*data-decision-id="replicas"/);
-  assert.match(html, /<span class="mdo-numeric-bounds"> \[1, 6\]<\/span>/);
+  assert.match(html, /<span class="mdo-pill-title">Replicas: <\/span><span class="mdo-pill-value mdo-numeric-value">—<\/span>/);
+  assert.doesNotMatch(html, /mdo-numeric-bounds/);
   assert.match(html, /data-decision-id="replicas"[^>]*data-numeric-step="dec"/);
   assert.match(html, /data-decision-id="replicas"[^>]*data-numeric-step="inc"/);
 
-  // Implied shards == 1 renders mdo-pill-implied with "(implied)" and disabled boundary steppers
+  // Implied shards == 1 omits label prefix and inline bounds, renders mdo-pill-implied with "(implied)" and disabled boundary steppers
   assert.match(html, /class="mdo-decision-pill mdo-numeric-pill mdo-pill-implied"[^>]*data-decision-id="shards"/);
-  assert.match(html, /1 \(implied\)/);
+  assert.match(html, /<span class="mdo-pill-value mdo-numeric-value mdo-pill-implied-tag">1 \(implied\)<\/span>/);
+  assert.doesNotMatch(html, /<span class="mdo-pill-title">Shards: <\/span>/);
   assert.match(html, /<mdo-choice[^>]*data-choice-id="shards"[^>]*data-resolved="true"/);
 
-  // Explicit selection renders mdo-pill-open while preserving feasible [1, 6] bounds
+  // Explicit selection omits label prefix and inline bounds while preserving feasible [1, 6] bounds in data attributes and stepper disabled states
   const parsedExplicit = parseMdoAst(numDoc, { overrides: { replicas: 6 } });
   const htmlExplicit = renderMdastToHtml(parsedExplicit.tree, {
     metadata: parsedExplicit.metadata,
     resolved: parsedExplicit.constraintGraph.resolved,
   });
   assert.match(htmlExplicit, /class="mdo-decision-pill mdo-numeric-pill mdo-pill-open"[^>]*data-decision-id="replicas"/);
-  assert.match(htmlExplicit, /<span class="mdo-pill-value mdo-numeric-value">6<\/span><span class="mdo-numeric-bounds"> \[1, 6\]<\/span>/);
+  assert.match(htmlExplicit, /<span class="mdo-pill-value mdo-numeric-value">6<\/span><\/button>/);
+  assert.doesNotMatch(htmlExplicit, /<span class="mdo-pill-title">Replicas: <\/span>/);
+  assert.doesNotMatch(htmlExplicit, /mdo-numeric-bounds/);
   assert.match(htmlExplicit, /data-decision-id="replicas" data-numeric-step="inc"[^>]*disabled/);
+
+  // Dropdown / enum pills: undecided keeps "Label: Choose...", selected omits "Label: " prefix
+  const parsedEnumUndecided = parseMdoAst(`---
+title: "Enum Pill Readability"
+decisions:
+  fat:
+    label: "Cooking Fat"
+    status: open
+    selected: null
+    options:
+      butter:
+        label: "Unsalted Butter (1 tbsp)"
+      oil:
+        label: "Olive Oil (1 tbsp)"
+---
+
+Cook with <Decision id="fat" />.
+`);
+  const htmlEnumUndecided = renderMdastToHtml(parsedEnumUndecided.tree, {
+    metadata: parsedEnumUndecided.metadata,
+    resolved: parsedEnumUndecided.constraintGraph.resolved,
+  });
+  assert.match(htmlEnumUndecided, /<span class="mdo-pill-title">Cooking Fat: <\/span><span class="mdo-pill-value">Choose\.\.\.<\/span>/);
+
+  const parsedEnumSelected = parseMdoAst(`---
+title: "Enum Pill Readability"
+decisions:
+  fat:
+    label: "Cooking Fat"
+    status: open
+    selected: butter
+    options:
+      butter:
+        label: "Unsalted Butter (1 tbsp)"
+      oil:
+        label: "Olive Oil (1 tbsp)"
+---
+
+Cook with <Decision id="fat" />.
+`);
+  const htmlEnumSelected = renderMdastToHtml(parsedEnumSelected.tree, {
+    metadata: parsedEnumSelected.metadata,
+    resolved: parsedEnumSelected.constraintGraph.resolved,
+  });
+  assert.match(htmlEnumSelected, /<span class="mdo-pill-value">Unsalted Butter \(1 tbsp\)<\/span>/);
+  assert.doesNotMatch(htmlEnumSelected, /<span class="mdo-pill-title">Cooking Fat: <\/span>/);
 
   // Formula rendering for numeric decision variable
   const fHtml = renderFormulaHtml("replicas * 2.5 <= 15", parsed.metadata.decisions);

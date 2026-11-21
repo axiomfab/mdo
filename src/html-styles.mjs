@@ -631,14 +631,6 @@ export function renderViewerStylesheet(options) {
       font-family: var(--monaco-monospace-font, var(--vscode-editor-font-family, ui-monospace, monospace));
       font-variant-numeric: tabular-nums;
     }
-    .mdo-numeric-bounds {
-      font-family: var(--monaco-monospace-font, var(--vscode-editor-font-family, ui-monospace, monospace));
-      font-size: 0.82em;
-      font-weight: 500;
-      opacity: 0.78;
-      margin-left: 2px;
-      font-variant-numeric: tabular-nums;
-    }
     .mdo-stepper-btn {
       display: inline-flex;
       align-items: center;
