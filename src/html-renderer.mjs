@@ -586,27 +586,41 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
         optionEntries.sort(([aId], [bId]) => (confidencePctMap[bId] ?? 0) - (confidencePctMap[aId] ?? 0));
       }
 
+      const impliedOptId = resolved.impliedSelections ? resolved.impliedSelections[decisionId] : null;
       const rowsHtml = optionEntries.map(([optId, opt]) => {
         const isSelected = activeOptId === optId;
-        const canDeselect = isSelected && !isLocked;
+        const isImpliedOpt = isSelected && (impliedOptId === optId || d.selected === null);
+        const isExplicitSelected = isSelected && !isImpliedOpt;
+        const canDeselect = isExplicitSelected && !isLocked;
         const candidateCheck = evaluateOptionCandidate(meta, resolved.effectiveSelections, decisionId, optId);
-        const rowBg = isSelected && hasConflict ? "mdo-option-conflict font-semibold text-[var(--error)]" : isSelected ? "mdo-option-selected font-semibold" : "";
+        const rowBg = isSelected && hasConflict
+          ? "mdo-option-conflict font-semibold text-[var(--error)]"
+          : isExplicitSelected
+            ? "mdo-option-selected font-semibold"
+            : isImpliedOpt
+              ? "mdo-option-implied font-semibold"
+              : "";
         const sym = isSelected && hasConflict
           ? (canDeselect ? '<span class="mdo-opt-sym-default">!</span><span class="mdo-opt-sym-hover">×</span>' : "!")
-          : isSelected
+          : isExplicitSelected
             ? (isLocked ? LOCK_ICON_SVG : '<span class="mdo-opt-sym-default">✓</span><span class="mdo-opt-sym-hover">×</span>')
-            : (candidateCheck.wouldConflict ? "!" : "");
+            : isImpliedOpt
+              ? '<span class="mdo-opt-implied-sym" aria-hidden="true">→</span>'
+              : (candidateCheck.wouldConflict ? "!" : "");
         const pct = confidencePctMap ? confidencePctMap[optId] : null;
         const starsHtml = typeof pct === "number" ? renderConfidenceStarsHtml(pct) : "";
         const statusHint = canDeselect
           ? '<span class="mdo-opt-deselect-hint text-[10px] font-normal shrink-0">Click to clear</span>'
-          : (impliedTargets.has(optId) && !isSelected ? '<span class="text-[10px] text-[var(--accent)] shrink-0">Implied</span>' : "");
+          : (isImpliedOpt || (impliedTargets.has(optId) && !isSelected)
+            ? '<span class="mdo-opt-implied-hint text-[10px] font-normal shrink-0">Implied</span>'
+            : "");
         const rightHint = starsHtml || statusHint
           ? '<span class="flex items-center gap-1.5 shrink-0">' + statusHint + starsHtml + "</span>"
           : "";
         return '<button type="button" data-pick-decision="' + escapeHtml(decisionId) + '" data-pick-option="' + escapeHtml(optId) + '" ' +
-          (isSelected ? 'data-selected-opt="true" ' : "") +
-          (canDeselect ? 'title="Click again to leave undecided" ' : "") +
+          (isExplicitSelected ? 'data-selected-opt="true" ' : "") +
+          (isImpliedOpt ? 'data-implied-opt="true" ' : "") +
+          (canDeselect ? 'title="Click again to leave undecided" ' : isImpliedOpt ? 'title="Implied by constraints (click to select explicitly)" ' : "") +
           (isLocked ? 'data-disabled-opt="true" ' : "") +
           'class="option-row mdo-option-row ' + (canDeselect ? "mdo-option-toggleable " : "") + 'w-full text-left px-3 py-2 flex items-center justify-between gap-2 ' + rowBg + '">' +
           '<span class="flex items-center gap-2 min-w-0"><span class="w-4 shrink-0 inline-flex items-center justify-center">' + sym + '</span><span class="truncate">' + escapeHtml(opt.label) + '</span></span>' +
@@ -846,8 +860,8 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
         const decId = pickBtn.getAttribute("data-pick-decision");
         const optId = pickBtn.getAttribute("data-pick-option");
         if (decId && optId) {
-          const currentEffective = parsedAst.constraintGraph.resolved.effectiveSelections[decId];
-          const nextValue = currentEffective === optId ? null : optId;
+          const currentExplicit = parsedAst.metadata.decisions[decId] ? parsedAst.metadata.decisions[decId].selected : null;
+          const nextValue = currentExplicit === optId ? null : optId;
           const { baseSource, edits } = applySourceMutation(spliceDecisionSelection(liveSource, decId, nextValue, parsedAst));
           closeDecisionMenu();
           renderAll();

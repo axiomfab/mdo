@@ -164,6 +164,7 @@ export interface ValidatedMdoMetadata {
 
 export interface ResolvedDecisionState {
   effectiveSelections: Record<string, string | null>;
+  impliedSelections: Record<string, string | null>;
   impliedBy: Record<
     string,
     Array<{ sourceDecisionId: string; sourceOptionId: string; targetOptionId: string }>
