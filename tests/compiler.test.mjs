@@ -1660,6 +1660,224 @@ Stack: <Decision id="lang" /> + <Decision id="store" />.
   assert.match(hoverCard.innerHTML, /mdo-constraint-conflict-row/);
 });
 
+test("renderInteractiveHtml collapsed inline <When> group VM — links hover/dropdown to Decision pill and toggles inline branch peek", () => {
+  const inlineGroupDoc = `---
+title: "Inline Group VM"
+version: "0.1.0"
+decisions:
+  potatoes:
+    label: "Potatoes"
+    status: "open"
+    selected: null
+    options:
+      none:
+        label: "None"
+      diced:
+        label: "Diced"
+      hashed:
+        label: "Hashed"
+---
+
+Potatoes (<Decision id="potatoes" />): <When expr="potatoes == none">No prep.</When><When expr="potatoes == diced">Pan-fry cubes.</When><When expr="potatoes == hashed">Crisp shredded.</When>
+`;
+  const html = renderInteractiveHtml(inlineGroupDoc);
+  const scriptMatch = html.match(/<script>([\s\S]*?)<\/script>/);
+  assert.ok(scriptMatch);
+
+  /** @type {Record<string, Array<(event: unknown) => void>>} */
+  const documentListeners = {};
+  const elements = new Map();
+  const makeClassList = (initial = []) => {
+    const set = new Set(initial);
+    return {
+      add: (...names) => names.forEach((n) => set.add(n)),
+      remove: (...names) => names.forEach((n) => set.delete(n)),
+      toggle: (name, force) => {
+        if (force === undefined) {
+          if (set.has(name)) {
+            set.delete(name);
+            return false;
+          }
+          set.add(name);
+          return true;
+        }
+        if (force) set.add(name);
+        else set.delete(name);
+        return Boolean(force);
+      },
+      contains: (name) => set.has(name),
+    };
+  };
+
+  const makeNode = (attrs, initialClasses = []) => {
+    const attrMap = { ...attrs };
+    const node = {
+      classList: makeClassList(initialClasses),
+      style: {},
+      getAttribute: (k) => (Object.prototype.hasOwnProperty.call(attrMap, k) ? attrMap[k] : null),
+      setAttribute: (k, v) => {
+        attrMap[k] = String(v);
+      },
+      hasAttribute: (k) => Object.prototype.hasOwnProperty.call(attrMap, k),
+      getBoundingClientRect: () => ({ left: 20, right: 140, top: 20, bottom: 42, width: 120, height: 22 }),
+      closest: (sel) => {
+        const selectors = sel.split(",").map((s) => s.trim());
+        for (const s of selectors) {
+          const m = s.match(/^\[([a-z0-9-]+)\]$/i);
+          if (m && Object.prototype.hasOwnProperty.call(attrMap, m[1])) return node;
+          const m2 = s.match(/^\.([a-z0-9_-]+)\[([a-z0-9-]+)\]$/i);
+          if (m2 && node.classList.contains(m2[1]) && Object.prototype.hasOwnProperty.call(attrMap, m2[2])) return node;
+        }
+        return null;
+      },
+    };
+    return node;
+  };
+
+  const decisionPill = makeNode({ "data-decision-trigger": "potatoes" }, ["mdo-decision-pill"]);
+  const groupTrigger = makeNode(
+    {
+      "data-decision-id": "potatoes",
+      "data-when-inline-group-trigger": "potatoes",
+      "data-when-inline-group-target": "when-inline-group-0",
+    },
+    ["mdo-when-inline-group-trigger"]
+  );
+  const peekBtn = makeNode(
+    { "data-when-inline-group-peek": "when-inline-group-0", "aria-expanded": "false" },
+    ["mdo-when-inline-group-peek"]
+  );
+  const drawer = makeNode({ "data-when-inline-group-drawer": "when-inline-group-0" }, [
+    "mdo-when-inline-group-drawer",
+    "hidden",
+  ]);
+  const tab0 = makeNode(
+    { "data-when-group": "when-inline-group-0", "data-when-branch": "when-inline-group-0:0" },
+    ["mdo-when-branch-btn"]
+  );
+  const tab1 = makeNode(
+    { "data-when-group": "when-inline-group-0", "data-when-branch": "when-inline-group-0:1" },
+    ["mdo-when-branch-btn"]
+  );
+  const panel0 = makeNode(
+    { "data-when-group-panel": "when-inline-group-0", "data-when-branch-panel": "when-inline-group-0:0" },
+    ["mdo-when-inline-preview", "hidden"]
+  );
+  const panel1 = makeNode(
+    { "data-when-group-panel": "when-inline-group-0", "data-when-branch-panel": "when-inline-group-0:1" },
+    ["mdo-when-inline-preview", "hidden"]
+  );
+
+  const paneInteractive = {
+    innerHTML: "",
+    classList: makeClassList(),
+    querySelectorAll: (sel) => {
+      if (sel === "[data-when-branch]") return [tab0, tab1];
+      if (sel === "[data-when-branch-panel]") return [panel0, panel1];
+      if (sel === "[data-when-peek-toggle]") return [];
+      if (sel === "[data-when-peek-panel]") return [];
+      if (sel === "[data-when-inline-group-peek]") return [peekBtn];
+      if (sel === "[data-when-inline-group-drawer]") return [drawer];
+      return [];
+    },
+  };
+
+  const getEl = (id) => {
+    if (id === "pane-interactive") return paneInteractive;
+    if (!elements.has(id)) {
+      elements.set(id, {
+        id,
+        innerHTML: "",
+        textContent: "",
+        checked: false,
+        classList: makeClassList(),
+        style: {},
+        addEventListener: () => {},
+        querySelectorAll: () => [],
+        getBoundingClientRect: () => ({ width: 200, height: 120 }),
+      });
+    }
+    return elements.get(id);
+  };
+
+  const ctx = vm.createContext({
+    URLSearchParams,
+    navigator: { clipboard: { writeText: async () => {} } },
+    setTimeout,
+    console,
+    document: {
+      title: "",
+      getElementById: getEl,
+      querySelector: (sel) => {
+        if (sel === '[data-when-inline-group-target="when-inline-group-0"]') return groupTrigger;
+        if (sel === '[data-decision-trigger="potatoes"]') return decisionPill;
+        return null;
+      },
+      querySelectorAll: (sel) => {
+        if (sel === '[data-decision-trigger="potatoes"]') return [decisionPill];
+        if (sel === '[data-when-inline-group-trigger="potatoes"]') return [groupTrigger];
+        if (sel === "[data-decision-trigger].mdo-decision-hover-target") {
+          return decisionPill.classList.contains("mdo-decision-hover-target") ? [decisionPill] : [];
+        }
+        if (sel === "[data-when-inline-group-trigger].mdo-decision-hover-target") {
+          return groupTrigger.classList.contains("mdo-decision-hover-target") ? [groupTrigger] : [];
+        }
+        return [];
+      },
+      addEventListener: (type, fn) => {
+        documentListeners[type] = documentListeners[type] || [];
+        documentListeners[type].push(fn);
+      },
+    },
+    window: {
+      innerWidth: 1024,
+      innerHeight: 768,
+      location: { search: "" },
+      addEventListener: () => {},
+    },
+  });
+
+  vm.runInContext(scriptMatch[1], ctx);
+
+  // 1. Hovering the collapsed inline group trigger highlights the linked <Decision> pill
+  for (const fn of documentListeners.mouseover || []) fn({ target: groupTrigger });
+  assert.equal(decisionPill.classList.contains("mdo-decision-hover-target"), true);
+  for (const fn of documentListeners.mouseout || []) fn({ target: groupTrigger, relatedTarget: null });
+  assert.equal(decisionPill.classList.contains("mdo-decision-hover-target"), false);
+
+  // 2. Clicking the collapsed inline group trigger opens the linked decision dropdown menu
+  for (const fn of documentListeners.click || []) fn({ target: groupTrigger });
+  const menu = getEl("decision-menu");
+  assert.equal(menu.classList.contains("hidden"), false);
+  assert.match(menu.innerHTML, /data-pick-decision="potatoes"/);
+
+  // 3. Clicking peek opens the inline drawer and previews branch 0
+  for (const fn of documentListeners.click || []) fn({ target: peekBtn });
+  assert.equal(peekBtn.getAttribute("aria-expanded"), "true");
+  assert.equal(drawer.classList.contains("hidden"), false);
+  assert.equal(tab0.classList.contains("mdo-when-branch-btn-active"), true);
+  assert.equal(panel0.classList.contains("hidden"), false);
+  assert.equal(panel1.classList.contains("hidden"), true);
+
+  // 4. Clicking branch 1 tab switches preview to branch 1
+  for (const fn of documentListeners.click || []) fn({ target: tab1 });
+  assert.equal(tab0.classList.contains("mdo-when-branch-btn-active"), false);
+  assert.equal(tab1.classList.contains("mdo-when-branch-btn-active"), true);
+  assert.equal(panel0.classList.contains("hidden"), true);
+  assert.equal(panel1.classList.contains("hidden"), false);
+
+  // 5. Clicking peek again collapses the inline drawer
+  for (const fn of documentListeners.click || []) fn({ target: peekBtn });
+  assert.equal(peekBtn.getAttribute("aria-expanded"), "false");
+  assert.equal(drawer.classList.contains("hidden"), true);
+
+  // 6. Selecting an option in the opened menu expands the active branch and removes the collapsed group
+  const pickDiced = makeNode({ "data-pick-decision": "potatoes", "data-pick-option": "diced" });
+  for (const fn of documentListeners.click || []) fn({ target: pickDiced });
+  assert.doesNotMatch(paneInteractive.innerHTML, /<mdo-when-inline-group\b/);
+  assert.match(paneInteractive.innerHTML, /Pan-fry cubes\./);
+});
+
 test("renderInteractiveHtml VM — visually distinguishes SAT/PB-implied options from user selections", () => {
   const impliedDoc = [
     "---",
