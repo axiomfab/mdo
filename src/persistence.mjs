@@ -77,17 +77,27 @@ function assertParsedAst(parsedAst, caller) {
 
 /**
  * Formats an option ID or nullable scalar for clean single-line YAML frontmatter replacement.
- * @param {string | null} value
+ * @param {string | boolean | null} value
+ * @param {boolean} [isBooleanDecision=false]
  * @returns {string}
  */
-function formatSelectedYamlScalar(value) {
+function formatSelectedYamlScalar(value, isBooleanDecision = false) {
   if (value === null) {
     return "null";
   }
-  if (/^[a-zA-Z0-9_-]+$/.test(value) && !RESERVED_YAML_WORDS.has(value.toLowerCase()) && !/^-?\d+(\.\d+)?$/.test(value)) {
-    return value;
+  if (isBooleanDecision) {
+    if (value === true || value === "true") {
+      return "true";
+    }
+    if (value === false || value === "false") {
+      return "false";
+    }
   }
-  return JSON.stringify(value);
+  const strValue = String(value);
+  if (/^[a-zA-Z0-9_-]+$/.test(strValue) && !RESERVED_YAML_WORDS.has(strValue.toLowerCase()) && !/^-?\d+(\.\d+)?$/.test(strValue)) {
+    return strValue;
+  }
+  return JSON.stringify(strValue);
 }
 
 /**
@@ -176,7 +186,7 @@ export function applyOffsetEdits(rawSource, edits) {
  * Splices an updated `selected` option (or `null`) into frontmatter via exact offsets.
  * @param {string} rawSource
  * @param {string} decisionId
- * @param {string | null} selectedOptionId
+ * @param {string | boolean | null} selectedOptionId
  * @param {ParsedMdoAstResult} parsedAst
  * @returns {{ output: string, edits: OffsetEdit[] }}
  */
@@ -187,24 +197,32 @@ export function spliceDecisionSelection(rawSource, decisionId, selectedOptionId,
   if (typeof decisionId !== "string" || !decisionId.trim()) {
     throw new TypeError("CRITICAL: spliceDecisionSelection requires a non-empty decisionId.");
   }
-  if (selectedOptionId !== null && (typeof selectedOptionId !== "string" || !selectedOptionId.trim())) {
-    throw new TypeError("CRITICAL: selectedOptionId must be null or a non-empty string.");
-  }
   const ast = assertParsedAst(parsedAst, "spliceDecisionSelection");
 
   const decisionDef = ast.metadata.decisions[decisionId];
   if (!decisionDef) {
     throw new Error(`CRITICAL: Unknown decision '${decisionId}' in spliceDecisionSelection.`);
   }
+  const isBoolean = decisionDef.type === "boolean";
+  const normalizedSelected =
+    isBoolean && typeof selectedOptionId === "boolean"
+      ? selectedOptionId
+        ? "true"
+        : "false"
+      : selectedOptionId;
+
+  if (normalizedSelected !== null && (typeof normalizedSelected !== "string" || !normalizedSelected.trim())) {
+    throw new TypeError("CRITICAL: selectedOptionId must be null or a non-empty string.");
+  }
   if (decisionDef.status === "locked") {
     throw new Error(`CRITICAL: Decision '${decisionId}' is locked and cannot change selection.`);
   }
   if (
-    selectedOptionId !== null &&
-    !Object.prototype.hasOwnProperty.call(decisionDef.options, selectedOptionId)
+    normalizedSelected !== null &&
+    !Object.prototype.hasOwnProperty.call(decisionDef.options, normalizedSelected)
   ) {
     throw new Error(
-      `CRITICAL: Option '${selectedOptionId}' does not exist on decision '${decisionId}'.`
+      `CRITICAL: Option '${normalizedSelected}' does not exist on decision '${decisionId}'.`
     );
   }
 
@@ -213,7 +231,7 @@ export function spliceDecisionSelection(rawSource, decisionId, selectedOptionId,
     throw new Error(`CRITICAL: Missing frontmatter offsets for decision '${decisionId}'.`);
   }
 
-  const formatted = formatSelectedYamlScalar(selectedOptionId);
+  const formatted = formatSelectedYamlScalar(normalizedSelected, isBoolean);
   const eol = ast.frontmatterOffsets.eol;
   /** @type {OffsetEdit} */
   const edit = decOffsets.selected
@@ -237,9 +255,10 @@ export function spliceDecisionSelection(rawSource, decisionId, selectedOptionId,
  * @param {DecisionFieldOffsets} decOffsets
  * @param {"\n" | "\r\n"} eol
  * @param {{ status?: "open" | "locked", selected?: string | null, rationale?: string }} fields
+ * @param {boolean} [isBooleanDecision=false]
  * @returns {OffsetEdit[]}
  */
-function buildDecisionFieldEdits(decOffsets, eol, fields) {
+function buildDecisionFieldEdits(decOffsets, eol, fields, isBooleanDecision = false) {
   /** @type {OffsetEdit[]} */
   const edits = [];
   /** @type {string[]} */
@@ -258,7 +277,7 @@ function buildDecisionFieldEdits(decOffsets, eol, fields) {
   }
 
   if (fields.selected !== undefined) {
-    const formatted = formatSelectedYamlScalar(fields.selected);
+    const formatted = formatSelectedYamlScalar(fields.selected, isBooleanDecision);
     if (decOffsets.selected) {
       edits.push({
         startOffset: decOffsets.selected.startOffset,
@@ -327,16 +346,25 @@ export function spliceDecisionStatus(rawSource, decisionId, nextStatus, options 
     throw new Error(`CRITICAL: Unknown decision '${decisionId}' in spliceDecisionStatus.`);
   }
 
+  const isBoolean = decisionDef.type === "boolean";
+  /** @type {string | null | undefined} */
+  let normalizedSelected = undefined;
   if (options.selected !== undefined) {
-    if (options.selected !== null && (typeof options.selected !== "string" || !options.selected.trim())) {
+    normalizedSelected =
+      isBoolean && typeof options.selected === "boolean"
+        ? options.selected
+          ? "true"
+          : "false"
+        : options.selected;
+    if (normalizedSelected !== null && (typeof normalizedSelected !== "string" || !normalizedSelected.trim())) {
       throw new TypeError("CRITICAL: options.selected must be null or a non-empty string.");
     }
     if (
-      options.selected !== null &&
-      !Object.prototype.hasOwnProperty.call(decisionDef.options, options.selected)
+      normalizedSelected !== null &&
+      !Object.prototype.hasOwnProperty.call(decisionDef.options, normalizedSelected)
     ) {
       throw new Error(
-        `CRITICAL: Option '${options.selected}' does not exist on decision '${decisionId}'.`
+        `CRITICAL: Option '${normalizedSelected}' does not exist on decision '${decisionId}'.`
       );
     }
   }
@@ -344,7 +372,7 @@ export function spliceDecisionStatus(rawSource, decisionId, nextStatus, options 
     throw new TypeError("CRITICAL: options.rationale must be a string.");
   }
 
-  const effectiveSelected = options.selected !== undefined ? options.selected : decisionDef.selected;
+  const effectiveSelected = normalizedSelected !== undefined ? normalizedSelected : decisionDef.selected;
   if (nextStatus === "locked" && effectiveSelected === null) {
     throw new Error(
       `CRITICAL: Cannot lock decision '${decisionId}' when no option is selected.`
@@ -356,11 +384,16 @@ export function spliceDecisionStatus(rawSource, decisionId, nextStatus, options 
     throw new Error(`CRITICAL: Missing frontmatter offsets for decision '${decisionId}'.`);
   }
 
-  const edits = buildDecisionFieldEdits(decOffsets, ast.frontmatterOffsets.eol, {
-    status: nextStatus,
-    selected: options.selected,
-    rationale: options.rationale,
-  });
+  const edits = buildDecisionFieldEdits(
+    decOffsets,
+    ast.frontmatterOffsets.eol,
+    {
+      status: nextStatus,
+      selected: normalizedSelected,
+      rationale: options.rationale,
+    },
+    isBoolean
+  );
 
   return { output: applyOffsetEdits(rawSource, edits), edits };
 }
@@ -1025,9 +1058,14 @@ export function spliceMaterializeDecisions(rawSource, options = {}) {
           throw new Error(`CRITICAL: Missing frontmatter offsets for remaining decision '${remId}'.`);
         }
         edits.push(
-          ...buildDecisionFieldEdits(remOffsets, eol, {
-            selected: impliedOpt,
-          })
+          ...buildDecisionFieldEdits(
+            remOffsets,
+            eol,
+            {
+              selected: impliedOpt,
+            },
+            remDef.type === "boolean"
+          )
         );
       }
     }

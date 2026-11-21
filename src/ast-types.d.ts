@@ -147,6 +147,7 @@ export interface MdoOptionConfig {
 export interface MdoDecisionConfig {
   label: string;
   category: string;
+  type?: "choice" | "boolean";
   status: "open" | "locked";
   selected: string | null;
   rationale: string;

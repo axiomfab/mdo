@@ -2051,3 +2051,151 @@ test("renderInteractiveHtml VM — visually distinguishes SAT/PB-implied options
   }
   assert.match(ctx.computeLiveOutput(), /battery:[\s\S]*?selected:\s*cr2032/);
 });
+
+test("renderInteractiveHtml VM — renders tri-state boolean checkboxes, cycles states on click, and distinguishes implied true/false", () => {
+  const boolDoc = [
+    "---",
+    'title: "Boolean Checkbox Spec"',
+    'version: "1.0.0"',
+    "decisions:",
+    "  enable_tls:",
+    '    label: "Enable TLS"',
+    "    type: boolean",
+    "    status: open",
+    "    selected: null",
+    "    rationale: Encrypts network traffic.",
+    "  require_mtls:",
+    '    label: "Require mTLS"',
+    "    type: boolean",
+    "    status: open",
+    "    selected: null",
+    "  allow_http:",
+    '    label: "Allow Plain HTTP"',
+    "    type: boolean",
+    "    status: open",
+    "    selected: null",
+    "constraints:",
+    '  - "enable_tls => !allow_http"',
+    '  - "require_mtls => enable_tls"',
+    "---",
+    "",
+    'Security: <Decision id="enable_tls" />, <Decision id="require_mtls" />, <Decision id="allow_http" />.',
+    "",
+  ].join("\n");
+
+  // 1. Initial undecided rendering uses tri-state checkbox pill with aria-checked="mixed"
+  const htmlUndecided = renderInteractiveHtml(boolDoc);
+  assert.match(htmlUndecided, /class="mdo-decision-pill mdo-boolean-pill mdo-boolean-undecided mdo-pill-undecided"/);
+  assert.match(htmlUndecided, /role="checkbox"[^>]*aria-checked="mixed"/);
+  assert.match(htmlUndecided, /mdo-checkbox-box mdo-checkbox-undecided/);
+  assert.match(htmlUndecided, /data-decision-menu-trigger="enable_tls"/);
+
+  // 2. When enable_tls=true, allow_http is implied false (distinct from user-selected false)
+  const htmlTlsTrue = renderInteractiveHtml(
+    boolDoc.replace("enable_tls:\n    label: \"Enable TLS\"\n    type: boolean\n    status: open\n    selected: null", "enable_tls:\n    label: \"Enable TLS\"\n    type: boolean\n    status: open\n    selected: true")
+  );
+  assert.match(
+    htmlTlsTrue,
+    /class="mdo-decision-pill mdo-boolean-pill mdo-boolean-true mdo-pill-open"[^>]*data-decision-id="enable_tls"/
+  );
+  assert.match(
+    htmlTlsTrue,
+    /class="mdo-decision-pill mdo-boolean-pill mdo-boolean-false mdo-pill-implied"[^>]*data-decision-id="allow_http"[^>]*data-implied="true"/
+  );
+  assert.match(htmlTlsTrue, /mdo-checkbox-box mdo-checkbox-false mdo-checkbox-implied/);
+  assert.match(htmlTlsTrue, /\(implied\)/);
+
+  // 3. VM click-cycling: undecided (null) -> true -> false -> undecided (null)
+  const scriptMatch = htmlUndecided.match(/<script>([\s\S]*?)<\/script>/);
+  assert.ok(scriptMatch);
+
+  const elements = new Map();
+  const makeClassList = () => {
+    const set = new Set();
+    return {
+      add: (...cls) => cls.forEach((c) => set.add(c)),
+      remove: (...cls) => cls.forEach((c) => set.delete(c)),
+      toggle: (c, force) => {
+        if (force === undefined) {
+          if (set.has(c)) { set.delete(c); return false; }
+          set.add(c); return true;
+        }
+        if (force) set.add(c); else set.delete(c);
+        return Boolean(force);
+      },
+      contains: (c) => set.has(c),
+    };
+  };
+  const getEl = (id) => {
+    if (!elements.has(id)) {
+      elements.set(id, {
+        id,
+        innerHTML: "",
+        textContent: "",
+        value: "",
+        disabled: false,
+        classList: makeClassList(),
+        style: {},
+        addEventListener() {},
+        querySelectorAll() { return []; },
+        querySelector() { return null; },
+        getBoundingClientRect: () => ({ left: 10, right: 110, top: 10, bottom: 30, width: 100, height: 20 }),
+      });
+    }
+    return elements.get(id);
+  };
+  const docStub = {
+    body: { classList: makeClassList() },
+    _listeners: {},
+    getElementById: getEl,
+    querySelectorAll: () => [],
+    querySelector: () => null,
+    addEventListener(type, fn) {
+      if (!docStub._listeners[type]) docStub._listeners[type] = [];
+      docStub._listeners[type].push(fn);
+    },
+  };
+  const ctx = vm.createContext({
+    window: { addEventListener() {}, innerWidth: 1200, innerHeight: 800, MDO_INTERACTIVE_CONFIG: {} },
+    document: docStub,
+    _listeners: docStub._listeners,
+    setTimeout,
+    clearTimeout,
+    console,
+  });
+  vm.runInContext(scriptMatch[1], ctx);
+
+  const boolTrigger = {
+    getAttribute(attr) {
+      if (attr === "data-decision-trigger") return "enable_tls";
+      if (attr === "data-decision-type") return "boolean";
+      return null;
+    },
+    classList: makeClassList(),
+    getBoundingClientRect: () => ({ left: 20, right: 140, top: 40, bottom: 60 }),
+  };
+
+  const clickBool = () => {
+    for (const handler of ctx._listeners.click || []) {
+      handler({
+        target: {
+          closest(sel) {
+            return sel.includes("[data-decision-trigger]") ? boolTrigger : null;
+          },
+        },
+      });
+    }
+  };
+
+  // null -> true
+  clickBool();
+  assert.match(ctx.computeLiveOutput(), /enable_tls:[\s\S]*?selected:\s*true\n/);
+
+  // true -> false
+  clickBool();
+  assert.match(ctx.computeLiveOutput(), /enable_tls:[\s\S]*?selected:\s*false\n/);
+
+  // false -> null
+  clickBool();
+  assert.match(ctx.computeLiveOutput(), /enable_tls:[\s\S]*?selected:\s*null\n/);
+});

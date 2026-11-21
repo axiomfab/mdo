@@ -24,6 +24,7 @@ const ID_PATTERN = /^[a-z][a-z0-9_]*$/;
  * @typedef {Object} MdoDecisionConfig
  * @property {string} label
  * @property {string} category
+ * @property {"choice" | "boolean"} [type]
  * @property {"open" | "locked"} status
  * @property {string | null} selected
  * @property {string} rationale
@@ -234,6 +235,68 @@ export function computeConfidencePercentages(decision) {
 }
 
 /**
+ * Validates and normalizes a single option configuration object.
+ * @param {unknown} rawOption
+ * @param {string} decisionId
+ * @param {string} optionId
+ * @param {string} [defaultLabel]
+ * @returns {MdoOptionConfig}
+ */
+function parseOptionConfig(rawOption, decisionId, optionId, defaultLabel) {
+  if (!isPlainObject(rawOption)) {
+    throw new TypeError(
+      `CRITICAL: decisions.${decisionId}.options.${optionId} must be a plain object.`
+    );
+  }
+  let label;
+  if (rawOption.label === undefined && defaultLabel !== undefined) {
+    label = defaultLabel;
+  } else if (typeof rawOption.label !== "string" || !rawOption.label.trim()) {
+    throw new TypeError(
+      `CRITICAL: decisions.${decisionId}.options.${optionId}.label must be a non-empty string.`
+    );
+  } else {
+    label = rawOption.label.trim();
+  }
+
+  let summary = "";
+  if (rawOption.summary !== undefined) {
+    if (typeof rawOption.summary !== "string") {
+      throw new TypeError(
+        `CRITICAL: decisions.${decisionId}.options.${optionId}.summary must be a string.`
+      );
+    }
+    summary = rawOption.summary.trim();
+  }
+
+  const details = parseOptionalStringList(
+    rawOption.details,
+    `decisions.${decisionId}.options.${optionId}.details`
+  );
+  const pros = parseOptionalStringList(
+    rawOption.pros,
+    `decisions.${decisionId}.options.${optionId}.pros`
+  );
+  const cons = parseOptionalStringList(
+    rawOption.cons,
+    `decisions.${decisionId}.options.${optionId}.cons`
+  );
+  const attributes = parseOptionalOptionAttributes(
+    rawOption.attributes,
+    `decisions.${decisionId}.options.${optionId}.attributes`
+  );
+
+  return {
+    label,
+    summary,
+    details,
+    pros,
+    cons,
+    ...(attributes !== undefined ? { attributes } : {}),
+  };
+}
+
+/**
  * Validates `.mdo` / `.opt.md` frontmatter metadata and cross-decision references.
  * @param {unknown} rawMetadata
  * @returns {ValidatedMdoMetadata}
@@ -291,6 +354,16 @@ export function validateMdoMetadata(rawMetadata) {
       );
     }
 
+    let decisionType = "choice";
+    if (rawDecision.type !== undefined) {
+      if (rawDecision.type !== "choice" && rawDecision.type !== "boolean") {
+        throw new Error(
+          `CRITICAL: decisions.${decisionId}.type must be 'choice' or 'boolean' (got '${String(rawDecision.type)}').`
+        );
+      }
+      decisionType = rawDecision.type;
+    }
+
     let rationale = "";
     if (rawDecision.rationale !== undefined) {
       if (typeof rawDecision.rationale !== "string") {
@@ -299,70 +372,44 @@ export function validateMdoMetadata(rawMetadata) {
       rationale = rawDecision.rationale;
     }
 
-    if (!isPlainObject(rawDecision.options)) {
-      throw new TypeError(`CRITICAL: decisions.${decisionId}.options must be a plain object.`);
-    }
-    const optionEntries = Object.entries(rawDecision.options);
-    if (optionEntries.length < 2) {
-      throw new Error(
-        `CRITICAL: decisions.${decisionId}.options must define at least 2 options (found ${optionEntries.length}).`
-      );
-    }
-
     /** @type {Record<string, MdoOptionConfig>} */
     const options = {};
-    for (const [optionId, rawOption] of optionEntries) {
-      if (!ID_PATTERN.test(optionId)) {
-        throw new Error(
-          `CRITICAL: Invalid option ID '${decisionId}.${optionId}'; must match ${ID_PATTERN}.`
-        );
+    if (decisionType === "boolean") {
+      if (rawDecision.options !== undefined && !isPlainObject(rawDecision.options)) {
+        throw new TypeError(`CRITICAL: decisions.${decisionId}.options must be a plain object when provided.`);
       }
-      if (!isPlainObject(rawOption)) {
-        throw new TypeError(
-          `CRITICAL: decisions.${decisionId}.options.${optionId} must be a plain object.`
-        );
-      }
-      if (typeof rawOption.label !== "string" || !rawOption.label.trim()) {
-        throw new TypeError(
-          `CRITICAL: decisions.${decisionId}.options.${optionId}.label must be a non-empty string.`
-        );
-      }
-
-      let summary = "";
-      if (rawOption.summary !== undefined) {
-        if (typeof rawOption.summary !== "string") {
-          throw new TypeError(
-            `CRITICAL: decisions.${decisionId}.options.${optionId}.summary must be a string.`
+      const rawOptionsMap = isPlainObject(rawDecision.options) ? rawDecision.options : {};
+      for (const optionId of Object.keys(rawOptionsMap)) {
+        if (optionId !== "true" && optionId !== "false") {
+          throw new Error(
+            `CRITICAL: Boolean decision '${decisionId}' only allows 'true' and 'false' option keys (got '${optionId}').`
           );
         }
-        summary = rawOption.summary.trim();
       }
-
-      const details = parseOptionalStringList(
-        rawOption.details,
-        `decisions.${decisionId}.options.${optionId}.details`
-      );
-      const pros = parseOptionalStringList(
-        rawOption.pros,
-        `decisions.${decisionId}.options.${optionId}.pros`
-      );
-      const cons = parseOptionalStringList(
-        rawOption.cons,
-        `decisions.${decisionId}.options.${optionId}.cons`
-      );
-      const attributes = parseOptionalOptionAttributes(
-        rawOption.attributes,
-        `decisions.${decisionId}.options.${optionId}.attributes`
-      );
-
-      options[optionId] = {
-        label: rawOption.label.trim(),
-        summary,
-        details,
-        pros,
-        cons,
-        ...(attributes !== undefined ? { attributes } : {}),
-      };
+      for (const boolKey of ["true", "false"]) {
+        const defaultLabel = boolKey === "true" ? "True" : "False";
+        options[boolKey] = Object.prototype.hasOwnProperty.call(rawOptionsMap, boolKey)
+          ? parseOptionConfig(rawOptionsMap[boolKey], decisionId, boolKey, defaultLabel)
+          : { label: defaultLabel, summary: "", details: [], pros: [], cons: [] };
+      }
+    } else {
+      if (!isPlainObject(rawDecision.options)) {
+        throw new TypeError(`CRITICAL: decisions.${decisionId}.options must be a plain object.`);
+      }
+      const optionEntries = Object.entries(rawDecision.options);
+      if (optionEntries.length < 2) {
+        throw new Error(
+          `CRITICAL: decisions.${decisionId}.options must define at least 2 options (found ${optionEntries.length}).`
+        );
+      }
+      for (const [optionId, rawOption] of optionEntries) {
+        if (!ID_PATTERN.test(optionId)) {
+          throw new Error(
+            `CRITICAL: Invalid option ID '${decisionId}.${optionId}'; must match ${ID_PATTERN}.`
+          );
+        }
+        options[optionId] = parseOptionConfig(rawOption, decisionId, optionId);
+      }
     }
 
     const confidence = validateDecisionConfidence(rawDecision.confidence, options, decisionId);
@@ -370,17 +417,23 @@ export function validateMdoMetadata(rawMetadata) {
     /** @type {string | null} */
     let selected = null;
     if (rawDecision.selected !== undefined && rawDecision.selected !== null) {
-      if (typeof rawDecision.selected !== "string" || !rawDecision.selected.trim()) {
-        throw new TypeError(
-          `CRITICAL: decisions.${decisionId}.selected must be null or a valid option ID string.`
-        );
+      if (decisionType === "boolean" && typeof rawDecision.selected === "boolean") {
+        selected = rawDecision.selected ? "true" : "false";
+      } else {
+        if (typeof rawDecision.selected !== "string" || !rawDecision.selected.trim()) {
+          throw new TypeError(
+            decisionType === "boolean"
+              ? `CRITICAL: decisions.${decisionId}.selected must be null, true, or false.`
+              : `CRITICAL: decisions.${decisionId}.selected must be null or a valid option ID string.`
+          );
+        }
+        if (!Object.prototype.hasOwnProperty.call(options, rawDecision.selected)) {
+          throw new Error(
+            `CRITICAL: decisions.${decisionId}.selected ('${rawDecision.selected}') is not a defined option in [${Object.keys(options).join(", ")}].`
+          );
+        }
+        selected = rawDecision.selected;
       }
-      if (!Object.prototype.hasOwnProperty.call(options, rawDecision.selected)) {
-        throw new Error(
-          `CRITICAL: decisions.${decisionId}.selected ('${rawDecision.selected}') is not a defined option in [${Object.keys(options).join(", ")}].`
-        );
-      }
-      selected = rawDecision.selected;
     }
 
     if (rawDecision.status === "locked" && selected === null) {
@@ -392,6 +445,7 @@ export function validateMdoMetadata(rawMetadata) {
     decisions[decisionId] = {
       label: rawDecision.label.trim(),
       category,
+      ...(decisionType === "boolean" ? { type: "boolean" } : {}),
       status: rawDecision.status,
       selected,
       rationale,
@@ -461,7 +515,7 @@ export function validateMdoMetadata(rawMetadata) {
 /**
  * Resolves effective selections, SAT implications, symmetric lock-aware conflicts, and completions.
  * @param {ValidatedMdoMetadata} metadata
- * @param {Record<string, string | null>} [overrides={}]
+ * @param {Record<string, string | boolean | null>} [overrides={}]
  * @returns {ResolvedDecisionState}
  */
 export function resolveDecisionState(metadata, overrides = {}) {
@@ -470,10 +524,16 @@ export function resolveDecisionState(metadata, overrides = {}) {
     throw new TypeError("CRITICAL: overrides must be a plain object mapping decision IDs to option IDs or null.");
   }
 
+  /** @type {Record<string, string | null>} */
+  const normalizedOverrides = {};
   for (const [decisionId, overrideOption] of Object.entries(overrides)) {
     const decision = validated.decisions[decisionId];
     if (!decision) {
       throw new Error(`CRITICAL: Override references unknown decision '${decisionId}'.`);
+    }
+    if (decision.type === "boolean" && typeof overrideOption === "boolean") {
+      normalizedOverrides[decisionId] = overrideOption ? "true" : "false";
+      continue;
     }
     if (overrideOption !== null && typeof overrideOption !== "string") {
       throw new TypeError(
@@ -488,7 +548,8 @@ export function resolveDecisionState(metadata, overrides = {}) {
         `CRITICAL: Override for '${decisionId}' references unknown option '${overrideOption}'.`
       );
     }
+    normalizedOverrides[decisionId] = overrideOption;
   }
 
-  return resolveMdoSatState(validated, overrides);
+  return resolveMdoSatState(validated, normalizedOverrides);
 }
