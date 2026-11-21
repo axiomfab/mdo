@@ -201,7 +201,8 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
       openTriggerEl: null,
       hoveredOptionId: null,
       openWhenBranches: {},
-      openInlineWhens: new Set()
+      openInlineWhens: new Set(),
+      openInlineWhenGroups: new Set()
     };
 
     function getActiveSourceExtLabel() {
@@ -255,6 +256,7 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
         state.materializedSet = new Set();
         state.openWhenBranches = {};
         state.openInlineWhens = new Set();
+        state.openInlineWhenGroups = new Set();
         state.showComments = Array.isArray(nextAst.metadata.comments) && nextAst.metadata.comments.length > 0;
         document.title = nextAst.metadata.title + " — MDO";
         hideViewerFileError();
@@ -704,6 +706,22 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
           panel.classList.toggle("hidden", !isOpen);
         }
       });
+
+      pane.querySelectorAll("[data-when-inline-group-peek]").forEach((btn) => {
+        const groupId = btn.getAttribute("data-when-inline-group-peek");
+        const isOpen = Boolean(groupId && state.openInlineWhenGroups.has(groupId));
+        if (typeof btn.setAttribute === "function") {
+          btn.setAttribute("aria-expanded", isOpen ? "true" : "false");
+        }
+      });
+
+      pane.querySelectorAll("[data-when-inline-group-drawer]").forEach((drawer) => {
+        const groupId = drawer.getAttribute("data-when-inline-group-drawer");
+        const isOpen = Boolean(groupId && state.openInlineWhenGroups.has(groupId));
+        if (drawer.classList && typeof drawer.classList.toggle === "function") {
+          drawer.classList.toggle("hidden", !isOpen);
+        }
+      });
     }
 
     function renderAll() {
@@ -797,8 +815,14 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
       document.querySelectorAll("[data-decision-trigger].mdo-decision-hover-target").forEach((el) => {
         if (el.classList) el.classList.remove("mdo-decision-hover-target");
       });
+      document.querySelectorAll("[data-when-inline-group-trigger].mdo-decision-hover-target").forEach((el) => {
+        if (el.classList) el.classList.remove("mdo-decision-hover-target");
+      });
       if (typeof decisionId === "string" && decisionId) {
         document.querySelectorAll('[data-decision-trigger="' + decisionId + '"]').forEach((el) => {
+          if (el.classList) el.classList.add("mdo-decision-hover-target");
+        });
+        document.querySelectorAll('[data-when-inline-group-trigger="' + decisionId + '"]').forEach((el) => {
           if (el.classList) el.classList.add("mdo-decision-hover-target");
         });
       }
@@ -806,36 +830,42 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
 
     document.addEventListener("mouseover", (e) => {
       const pill = e.target && typeof e.target.closest === "function"
-        ? e.target.closest(".mdo-formula-atom[data-decision-id], .mdo-when-branch-btn[data-decision-id]")
+        ? e.target.closest(".mdo-formula-atom[data-decision-id], .mdo-when-branch-btn[data-decision-id], .mdo-when-inline-group-trigger[data-decision-id], [data-decision-trigger]")
         : null;
       if (pill) {
-        setHighlightedDecisionTarget(pill.getAttribute("data-decision-id"));
+        const id = pill.getAttribute("data-decision-id") || pill.getAttribute("data-decision-trigger");
+        setHighlightedDecisionTarget(id);
       }
     });
 
     document.addEventListener("mouseout", (e) => {
       const pill = e.target && typeof e.target.closest === "function"
-        ? e.target.closest(".mdo-formula-atom[data-decision-id], .mdo-when-branch-btn[data-decision-id]")
+        ? e.target.closest(".mdo-formula-atom[data-decision-id], .mdo-when-branch-btn[data-decision-id], .mdo-when-inline-group-trigger[data-decision-id], [data-decision-trigger]")
         : null;
       if (!pill) return;
       const related = e.relatedTarget && typeof e.relatedTarget.closest === "function"
-        ? e.relatedTarget.closest(".mdo-formula-atom[data-decision-id], .mdo-when-branch-btn[data-decision-id]")
+        ? e.relatedTarget.closest(".mdo-formula-atom[data-decision-id], .mdo-when-branch-btn[data-decision-id], .mdo-when-inline-group-trigger[data-decision-id], [data-decision-trigger]")
         : null;
       if (related !== pill) {
-        setHighlightedDecisionTarget(related ? related.getAttribute("data-decision-id") : null);
+        const relatedId = related ? (related.getAttribute("data-decision-id") || related.getAttribute("data-decision-trigger")) : null;
+        setHighlightedDecisionTarget(relatedId);
       }
     });
 
     document.addEventListener("click", (e) => {
-      const triggerBtn = e.target.closest("[data-decision-trigger], [data-choice-id] button[data-decision-id]");
+      const triggerBtn = e.target.closest("[data-decision-trigger], [data-choice-id] button[data-decision-id], [data-when-inline-group-trigger]");
       if (triggerBtn) {
-        const id = triggerBtn.getAttribute("data-decision-trigger") || triggerBtn.getAttribute("data-decision-id");
-        if (state.openMenuDecisionId === id) {
+        const id = triggerBtn.getAttribute("data-decision-trigger") || triggerBtn.getAttribute("data-when-inline-group-trigger") || triggerBtn.getAttribute("data-decision-id");
+        const inlineGroupTarget = triggerBtn.getAttribute("data-when-inline-group-target");
+        if (state.openMenuDecisionId === id && state.openTriggerEl === triggerBtn) {
           closeDecisionMenu();
           renderAll();
         } else {
           renderAll();
-          openDecisionMenu(id, document.querySelector('[data-decision-trigger="' + id + '"]') || triggerBtn);
+          const freshTarget = inlineGroupTarget
+            ? (document.querySelector('[data-when-inline-group-target="' + inlineGroupTarget + '"]') || triggerBtn)
+            : (document.querySelector('[data-decision-trigger="' + id + '"]') || triggerBtn);
+          openDecisionMenu(id, freshTarget);
         }
         return;
       }
@@ -865,6 +895,23 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
             delete state.openWhenBranches[groupId];
           } else {
             state.openWhenBranches[groupId] = branchId;
+          }
+          syncWhenPeekDom();
+        }
+        return;
+      }
+
+      const whenInlineGroupPeekBtn = e.target.closest("[data-when-inline-group-peek]");
+      if (whenInlineGroupPeekBtn) {
+        const groupId = whenInlineGroupPeekBtn.getAttribute("data-when-inline-group-peek");
+        if (groupId) {
+          if (state.openInlineWhenGroups.has(groupId)) {
+            state.openInlineWhenGroups.delete(groupId);
+          } else {
+            state.openInlineWhenGroups.add(groupId);
+            if (!state.openWhenBranches[groupId]) {
+              state.openWhenBranches[groupId] = groupId + ":0";
+            }
           }
           syncWhenPeekDom();
         }
@@ -908,6 +955,7 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
           state.materializedSet = new Set();
           state.openWhenBranches = {};
           state.openInlineWhens = new Set();
+          state.openInlineWhenGroups = new Set();
           closeDecisionMenu();
           renderAll();
           notifyHostSync(baseSource, [{ startOffset: 0, endOffset: baseSource.length, newText: liveSource }]);

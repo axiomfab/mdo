@@ -571,3 +571,76 @@ test("starter-template.opt.md strips settled 0/1 clauses and narrows Section 3 w
   assert.doesNotMatch(sec3Html, /Ingress Exposure/);
   assert.doesNotMatch(sec3Html, /Mutual TLS/);
 });
+
+test("renderMdastToHtml collapses contiguous inline <When> groups matching a single decision into <mdo-when-inline-group>", () => {
+  const inlineGroupDoc = `---
+title: "Inline When Group Test"
+version: "0.1.0"
+decisions:
+  potatoes:
+    label: "Potatoes"
+    status: "open"
+    selected: null
+    options:
+      no_potatoes:
+        label: "No Potatoes"
+      diced_pan_fried:
+        label: "Diced Pan-Fried"
+      crispy_hashbrowns:
+        label: "Crispy Hashbrowns"
+  style:
+    label: "Omelette Style"
+    status: "open"
+    selected: null
+    options:
+      french:
+        label: "French Rolled"
+      country:
+        label: "Country Folded"
+---
+
+- **Potatoes (<Decision id="potatoes" />):** <When expr="potatoes == no_potatoes">No potato prep needed.</When><When expr="potatoes == diced_pan_fried">Pan-fry \`1 cm\` cubes.</When><When expr="potatoes == crispy_hashbrowns">Crisp grated russet.</When>
+- **Subset (<Decision id="potatoes" />):** <When expr="potatoes == diced_pan_fried">Diced</When> <When expr="potatoes == crispy_hashbrowns">Hashbrowns</When>
+- **Single:** <When expr="style == french">Smooth exterior</When>.
+- **Prose-separated:** <When expr="style == french">French</When> or <When expr="style == country">Country</When>.
+- **Compound:** <When expr="potatoes == diced_pan_fried && style == french">Pan-fried + French</When><When expr="potatoes == crispy_hashbrowns && style == country">Hashbrowns + Country</When>.
+`;
+
+  const parsed = parseMdoAst(inlineGroupDoc);
+  const html = renderMdastToHtml(parsed.tree, {
+    metadata: parsed.metadata,
+    resolved: parsed.constraintGraph.resolved,
+  });
+
+  // Two collapsed inline groups: 3-of-3 (exactly_one) and 2-of-3 subset (at_most_one)
+  const inlineGroups = Array.from(html.matchAll(/<mdo-when-inline-group\b[^>]*>/g)).map((m) => m[0]);
+  assert.equal(inlineGroups.length, 2);
+  assert.match(inlineGroups[0], /data-decision-id="potatoes"/);
+  assert.match(inlineGroups[0], /data-cardinality="exactly_one"/);
+  assert.match(inlineGroups[0], /data-branch-count="3"/);
+  assert.match(inlineGroups[1], /data-decision-id="potatoes"/);
+  assert.match(inlineGroups[1], /data-cardinality="at_most_one"/);
+  assert.match(inlineGroups[1], /data-branch-count="2"/);
+
+  // Compact placeholder chip linked to Potatoes with branch count and peek toggle
+  assert.match(html, /class="mdo-when-inline-group-trigger"[^>]*data-decision-id="potatoes"[^>]*data-when-inline-group-trigger="potatoes"/);
+  assert.match(html, /<span class="mdo-when-inline-group-label">Potatoes<\/span><span class="mdo-when-inline-group-count">\(3\)<\/span>/);
+  assert.match(html, /class="mdo-when-inline-group-peek"[^>]*data-when-inline-group-peek="when-inline-group-0"/);
+  assert.match(html, /<code class="mdo-inline-code">1 cm<\/code>/);
+
+  // Single, prose-separated, and compound inline <When>s remain uncollapsed .mdo-when-inline-badge
+  const singleBadges = Array.from(html.matchAll(/class="mdo-when-inline-badge"/g));
+  assert.equal(singleBadges.length, 5);
+
+  // Once an option is selected, the inline group collapses away into the active branch prose
+  const selectedParsed = parseMdoAst(inlineGroupDoc, {
+    overrides: { potatoes: "diced_pan_fried" },
+  });
+  const selectedHtml = renderMdastToHtml(selectedParsed.tree, {
+    metadata: selectedParsed.metadata,
+    resolved: selectedParsed.constraintGraph.resolved,
+  });
+  assert.doesNotMatch(selectedHtml, /<mdo-when-inline-group\b/);
+  assert.match(selectedHtml, /Pan-fry <code class="mdo-inline-code">1 cm<\/code> cubes\./);
+  assert.doesNotMatch(selectedHtml, /No potato prep needed\./);
+});

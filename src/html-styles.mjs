@@ -781,6 +781,85 @@ export function renderViewerStylesheet(options) {
       border-bottom: 1px dashed var(--warning);
       padding: 0 2px;
     }
+    mdo-when-inline-group {
+      display: inline;
+    }
+    .mdo-when-inline-group-chip {
+      display: inline-flex;
+      align-items: center;
+      vertical-align: baseline;
+      margin: 0 2px;
+      border-radius: 4px;
+      border: 1px dashed color-mix(in srgb, var(--accent) 55%, var(--vscode-widget-border, var(--border)));
+      background: color-mix(in srgb, var(--accent) 8%, var(--card));
+      overflow: hidden;
+    }
+    .mdo-when-inline-group-trigger {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 1px 6px;
+      border: none;
+      background: transparent;
+      color: var(--vscode-foreground, var(--foreground));
+      font-family: var(--vscode-font-family, inherit);
+      font-size: 0.84em;
+      line-height: 1.35;
+      cursor: pointer;
+    }
+    .mdo-when-inline-group-trigger:hover,
+    .mdo-when-inline-group-trigger.mdo-decision-hover-target {
+      background: color-mix(in srgb, var(--accent) 18%, var(--card));
+    }
+    .mdo-when-inline-group-icon {
+      color: var(--accent);
+      font-size: 0.9em;
+    }
+    .mdo-when-inline-group-label {
+      font-weight: 600;
+    }
+    .mdo-when-inline-group-count {
+      color: var(--vscode-descriptionForeground, var(--muted-foreground));
+      font-size: 0.9em;
+    }
+    .mdo-when-inline-group-peek {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      padding: 1px 5px;
+      border: none;
+      border-left: 1px dashed color-mix(in srgb, var(--accent) 40%, var(--vscode-widget-border, var(--border)));
+      background: transparent;
+      color: var(--vscode-descriptionForeground, var(--muted-foreground));
+      font-size: 0.84em;
+      line-height: 1.35;
+      cursor: pointer;
+    }
+    .mdo-when-inline-group-peek:hover {
+      background: color-mix(in srgb, var(--accent) 16%, var(--card));
+      color: var(--vscode-foreground, var(--foreground));
+    }
+    .mdo-when-inline-group-peek[aria-expanded="true"] .mdo-when-branch-chevron {
+      transform: rotate(90deg);
+      color: var(--vscode-foreground, var(--foreground));
+    }
+    .mdo-when-inline-group-drawer {
+      display: inline-flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      gap: 6px;
+      margin-left: 4px;
+      padding: 2px 6px;
+      border-radius: 4px;
+      border: 1px dashed color-mix(in srgb, var(--accent) 45%, var(--vscode-widget-border, var(--border)));
+      background: color-mix(in srgb, var(--card) 85%, transparent);
+    }
+    .mdo-when-inline-group-tabs {
+      display: inline-flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 4px;
+    }
     mdo-constraint[hidden] { display: none; }
     .mdo-popover-surface {
       background: color-mix(in srgb, var(--foreground) 9%, var(--card));

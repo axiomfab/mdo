@@ -1139,6 +1139,40 @@ function isContingentBlockWhenElement(node) {
 }
 
 /**
+ * Checks whether a HAST node is a contingent inline `<mdo-when>` element eligible for grouping.
+ * @param {unknown} node
+ * @returns {node is HastElement}
+ */
+function isContingentInlineWhenElement(node) {
+  return (
+    isPlainObject(node) &&
+    node.type === "element" &&
+    node.tagName === "mdo-when" &&
+    isPlainObject(node.properties) &&
+    node.properties.dataStatus === "unknown" &&
+    node.properties.dataLayout === "inline" &&
+    typeof node.properties.dataExpression === "string"
+  );
+}
+
+/**
+ * Checks whether every expression in a group is a simple `decisionId == optionId` atom for `sharedDecisionId`.
+ * @param {string[]} expressions
+ * @param {string | null} sharedDecisionId
+ * @param {ValidatedMdoMetadata} metadata
+ * @returns {boolean}
+ */
+function isAllSimpleSharedAtoms(expressions, sharedDecisionId, metadata) {
+  if (!sharedDecisionId) {
+    return false;
+  }
+  return expressions.every((expr) => {
+    const ast = parseConstraintExpr(expr, metadata.decisions);
+    return ast.type === "atom" && ast.decisionId === sharedDecisionId;
+  });
+}
+
+/**
  * Checks whether a HAST node is pure whitespace text between adjacent block `<mdo-when>` elements.
  * @param {unknown} node
  * @returns {boolean}
@@ -1258,14 +1292,11 @@ function buildWhenGroupElement(group, groupId, metadata, selections) {
     ? `◇ ${countPrefix} pending ${sharedLabel}:`
     : `◇ ${countPrefix} will render (undecided):`;
 
-  const parsedBranchAsts = expressions.map((expr) =>
-    parseConstraintExpr(expr, metadata.decisions)
+  const allSimpleSharedAtoms = isAllSimpleSharedAtoms(
+    expressions,
+    groupInfo.sharedDecisionId,
+    metadata
   );
-  const allSimpleSharedAtoms =
-    Boolean(groupInfo.sharedDecisionId) &&
-    parsedBranchAsts.every(
-      (ast) => ast.type === "atom" && ast.decisionId === groupInfo.sharedDecisionId
-    );
 
   /** @type {HastElement[]} */
   const tabButtons = [];
@@ -1387,7 +1418,207 @@ function buildWhenGroupElement(group, groupId, metadata, selections) {
 }
 
 /**
- * Groups consecutive contingent block `<mdo-when>` elements in a HAST tree using DPLL SAT
+ * Extracts the inline HAST content children from a contingent inline `<mdo-when>` element.
+ * @param {HastElement} branch
+ * @returns {HastElementContent[]}
+ */
+function extractInlineWhenPreviewChildren(branch) {
+  if (!Array.isArray(branch.children)) {
+    return [];
+  }
+  const previewSpan = branch.children.find(
+    (child) =>
+      child.type === "element" &&
+      Array.isArray(child.properties?.className) &&
+      child.properties.className.includes("mdo-when-inline-preview")
+  );
+  if (previewSpan && previewSpan.type === "element" && Array.isArray(previewSpan.children)) {
+    return /** @type {HastElementContent[]} */ (previewSpan.children);
+  }
+  return /** @type {HastElementContent[]} */ (branch.children);
+}
+
+/**
+ * Builds a compact collapsed `<mdo-when-inline-group>` HAST element for a mutually exclusive
+ * inline `<When>` group that maps directly to options of a single decision.
+ * @param {HastElement[]} group
+ * @param {string} groupId
+ * @param {import("./ast-types.d.ts").WhenBranchGroupAnalysis} groupInfo
+ * @param {ValidatedMdoMetadata} metadata
+ * @returns {HastElement}
+ */
+function buildInlineWhenGroupElement(group, groupId, groupInfo, metadata) {
+  const decisionId = /** @type {string} */ (groupInfo.sharedDecisionId);
+  const decisionLabel = metadata.decisions[decisionId]?.label || decisionId;
+
+  /** @type {HastElement[]} */
+  const tabButtons = [];
+  /** @type {HastElement[]} */
+  const previewPanels = [];
+
+  for (let bIdx = 0; bIdx < group.length; bIdx += 1) {
+    const branch = group[bIdx];
+    const expr = String(
+      branch.properties?.dataResidualExpression || branch.properties?.dataExpression || ""
+    );
+    const branchId = `${groupId}:${bIdx}`;
+    const compactLabel = formatCompactBranchLabel(expr, expr, decisionId, metadata);
+
+    tabButtons.push({
+      type: "element",
+      tagName: "button",
+      properties: {
+        type: "button",
+        className: ["mdo-when-branch-btn", "mdo-when-inline-branch-btn"],
+        title: `${decisionLabel} = ${compactLabel}`,
+        dataDecisionId: decisionId,
+        dataWhenGroup: groupId,
+        dataWhenBranch: branchId,
+        ariaExpanded: "false",
+      },
+      children: [{ type: "text", value: compactLabel }],
+    });
+
+    previewPanels.push({
+      type: "element",
+      tagName: "span",
+      properties: {
+        className: ["mdo-when-inline-preview", "hidden"],
+        dataWhenGroupPanel: groupId,
+        dataWhenBranchPanel: branchId,
+      },
+      children: extractInlineWhenPreviewChildren(branch),
+    });
+  }
+
+  return {
+    type: "element",
+    tagName: "mdo-when-inline-group",
+    properties: {
+      className: ["mdo-when-inline-group"],
+      dataGroupId: groupId,
+      dataWhenInlineGroupId: groupId,
+      dataDecisionId: decisionId,
+      dataCardinality: groupInfo.cardinality,
+      dataBranchCount: String(group.length),
+    },
+    children: [
+      {
+        type: "element",
+        tagName: "span",
+        properties: { className: ["mdo-when-inline-group-chip"] },
+        children: [
+          {
+            type: "element",
+            tagName: "button",
+            properties: {
+              type: "button",
+              className: ["mdo-when-inline-group-trigger"],
+              dataDecisionId: decisionId,
+              dataWhenInlineGroupTrigger: decisionId,
+              dataWhenInlineGroupTarget: groupId,
+              title: `Depends on ${decisionLabel} (${group.length} variants) — click to choose`,
+              ariaHasPopup: "listbox",
+            },
+            children: [
+              {
+                type: "element",
+                tagName: "span",
+                properties: { className: ["mdo-when-inline-group-icon"], ariaHidden: "true" },
+                children: [{ type: "text", value: "◇" }],
+              },
+              {
+                type: "element",
+                tagName: "span",
+                properties: { className: ["mdo-when-inline-group-label"] },
+                children: [{ type: "text", value: decisionLabel }],
+              },
+              {
+                type: "element",
+                tagName: "span",
+                properties: { className: ["mdo-when-inline-group-count"] },
+                children: [{ type: "text", value: `(${group.length})` }],
+              },
+            ],
+          },
+          {
+            type: "element",
+            tagName: "button",
+            properties: {
+              type: "button",
+              className: ["mdo-when-inline-group-peek"],
+              dataWhenInlineGroupPeek: groupId,
+              ariaExpanded: "false",
+              title: `Preview ${group.length} conditional variants`,
+            },
+            children: [
+              {
+                type: "element",
+                tagName: "span",
+                properties: { className: ["mdo-when-branch-chevron"], ariaHidden: "true" },
+                children: [{ type: "text", value: "▸" }],
+              },
+            ],
+          },
+        ],
+      },
+      {
+        type: "element",
+        tagName: "span",
+        properties: {
+          className: ["mdo-when-inline-group-drawer", "hidden"],
+          dataWhenInlineGroupDrawer: groupId,
+        },
+        children: [
+          {
+            type: "element",
+            tagName: "span",
+            properties: { className: ["mdo-when-inline-group-tabs"], role: "tablist" },
+            children: tabButtons,
+          },
+          ...previewPanels,
+        ],
+      },
+    ],
+  };
+}
+
+/**
+ * Partitions a contiguous run of contingent `<mdo-when>` elements into mutually exclusive groups.
+ * @param {Array<{ index: number, el: HastElement, hadLeadingSpace: boolean }>} run
+ * @param {ValidatedMdoMetadata} metadata
+ * @param {Record<string, string | null>} selections
+ * @returns {Array<Array<{ index: number, el: HastElement, hadLeadingSpace: boolean }>>}
+ */
+function partitionContingentWhenRun(run, metadata, selections) {
+  /** @type {Array<Array<{ index: number, el: HastElement, hadLeadingSpace: boolean }>>} */
+  const partitions = [];
+  /** @type {Array<{ index: number, el: HastElement, hadLeadingSpace: boolean }>} */
+  let activeGroup = [run[0]];
+
+  for (let r = 1; r < run.length; r += 1) {
+    const candidateExprs = [
+      ...activeGroup.map((item) =>
+        String(item.el.properties?.dataResidualExpression || item.el.properties?.dataExpression || "")
+      ),
+      String(
+        run[r].el.properties?.dataResidualExpression || run[r].el.properties?.dataExpression || ""
+      ),
+    ];
+    const check = analyzeWhenBranchGroup(candidateExprs, metadata, selections);
+    if (check.mutuallyExclusive) {
+      activeGroup.push(run[r]);
+    } else {
+      partitions.push(activeGroup);
+      activeGroup = [run[r]];
+    }
+  }
+  partitions.push(activeGroup);
+  return partitions;
+}
+
+/**
+ * Groups consecutive contingent block and inline `<mdo-when>` elements in a HAST tree using DPLL SAT
  * mutual-exclusion and exhaustiveness checks.
  * @param {HastRoot} hastTree
  * @param {ValidatedMdoMetadata} metadata
@@ -1396,6 +1627,39 @@ function buildWhenGroupElement(group, groupId, metadata, selections) {
  */
 function groupContingentWhenBlocks(hastTree, metadata, selections) {
   let groupSeq = 0;
+  let inlineGroupSeq = 0;
+
+  /**
+   * Collects a contiguous run of elements matching `predicate` separated only by whitespace text.
+   * @param {Array<HastElementContent | import("hast").RootContent>} items
+   * @param {number} startIndex
+   * @param {(node: unknown) => node is HastElement} predicate
+   * @returns {Array<{ index: number, el: HastElement, hadLeadingSpace: boolean }>}
+   */
+  function collectRun(items, startIndex, predicate) {
+    const first = /** @type {HastElement} */ (items[startIndex]);
+    const run = [{ index: startIndex, el: first, hadLeadingSpace: false }];
+    let lookahead = startIndex + 1;
+    while (lookahead < items.length) {
+      let peekIdx = lookahead;
+      let sawWhitespace = false;
+      while (peekIdx < items.length && isWhitespaceHastText(items[peekIdx])) {
+        sawWhitespace = true;
+        peekIdx += 1;
+      }
+      if (peekIdx < items.length && predicate(items[peekIdx])) {
+        run.push({
+          index: peekIdx,
+          el: /** @type {HastElement} */ (items[peekIdx]),
+          hadLeadingSpace: sawWhitespace,
+        });
+        lookahead = peekIdx + 1;
+      } else {
+        break;
+      }
+    }
+    return run;
+  }
 
   /**
    * @param {HastRoot | HastElement} container
@@ -1419,60 +1683,72 @@ function groupContingentWhenBlocks(hastTree, metadata, selections) {
 
     while (i < items.length) {
       const current = items[i];
-      if (!isContingentBlockWhenElement(current)) {
-        nextChildren.push(current);
-        i += 1;
+      if (isContingentBlockWhenElement(current)) {
+        const run = collectRun(items, i, isContingentBlockWhenElement);
+        const partitions = partitionContingentWhenRun(run, metadata, selections);
+        for (const group of partitions) {
+          const groupId = `when-group-${groupSeq++}`;
+          nextChildren.push(
+            buildWhenGroupElement(
+              group.map((item) => item.el),
+              groupId,
+              metadata,
+              selections
+            )
+          );
+        }
+        i = run[run.length - 1].index + 1;
         continue;
       }
 
-      /** @type {Array<{ index: number, el: HastElement }>} */
-      const run = [{ index: i, el: current }];
-      let lookahead = i + 1;
-      while (lookahead < items.length) {
-        let peekIdx = lookahead;
-        while (peekIdx < items.length && isWhitespaceHastText(items[peekIdx])) {
-          peekIdx += 1;
+      if (isContingentInlineWhenElement(current)) {
+        const run = collectRun(items, i, isContingentInlineWhenElement);
+        if (run.length < 2) {
+          nextChildren.push(current);
+          i += 1;
+          continue;
         }
-        if (peekIdx < items.length && isContingentBlockWhenElement(items[peekIdx])) {
-          run.push({ index: peekIdx, el: /** @type {HastElement} */ (items[peekIdx]) });
-          lookahead = peekIdx + 1;
-        } else {
-          break;
+        const partitions = partitionContingentWhenRun(run, metadata, selections);
+        for (let pIdx = 0; pIdx < partitions.length; pIdx += 1) {
+          const group = partitions[pIdx];
+          if (pIdx > 0 && group[0].hadLeadingSpace) {
+            nextChildren.push({ type: "text", value: " " });
+          }
+          if (group.length >= 2) {
+            const expressions = group.map((item) =>
+              String(
+                item.el.properties?.dataResidualExpression ||
+                  item.el.properties?.dataExpression ||
+                  ""
+              )
+            );
+            const groupInfo = analyzeWhenBranchGroup(expressions, metadata, selections);
+            if (isAllSimpleSharedAtoms(expressions, groupInfo.sharedDecisionId, metadata)) {
+              const groupId = `when-inline-group-${inlineGroupSeq++}`;
+              nextChildren.push(
+                buildInlineWhenGroupElement(
+                  group.map((item) => item.el),
+                  groupId,
+                  groupInfo,
+                  metadata
+                )
+              );
+              continue;
+            }
+          }
+          for (let gIdx = 0; gIdx < group.length; gIdx += 1) {
+            if (gIdx > 0 && group[gIdx].hadLeadingSpace) {
+              nextChildren.push({ type: "text", value: " " });
+            }
+            nextChildren.push(group[gIdx].el);
+          }
         }
+        i = run[run.length - 1].index + 1;
+        continue;
       }
 
-      /** @type {HastElement[][]} */
-      const partitions = [];
-      /** @type {HastElement[]} */
-      let activeGroup = [run[0].el];
-
-      for (let r = 1; r < run.length; r += 1) {
-        const candidateExprs = [
-          ...activeGroup.map((el) =>
-            String(el.properties?.dataResidualExpression || el.properties?.dataExpression || "")
-          ),
-          String(
-            run[r].el.properties?.dataResidualExpression ||
-              run[r].el.properties?.dataExpression ||
-              ""
-          ),
-        ];
-        const check = analyzeWhenBranchGroup(candidateExprs, metadata, selections);
-        if (check.mutuallyExclusive) {
-          activeGroup.push(run[r].el);
-        } else {
-          partitions.push(activeGroup);
-          activeGroup = [run[r].el];
-        }
-      }
-      partitions.push(activeGroup);
-
-      for (const group of partitions) {
-        const groupId = `when-group-${groupSeq++}`;
-        nextChildren.push(buildWhenGroupElement(group, groupId, metadata, selections));
-      }
-
-      i = run[run.length - 1].index + 1;
+      nextChildren.push(current);
+      i += 1;
     }
 
     container.children = /** @type {never} */ (nextChildren);
