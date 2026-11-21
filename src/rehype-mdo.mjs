@@ -735,6 +735,37 @@ export function createMdoToHastHandlers(context) {
         });
       }
 
+      /** @type {HastElementContent[]} */
+      const numBtnChildren = [];
+      if (isLocked) {
+        numBtnChildren.push(buildLockIconElement());
+      }
+      if (curNum === null) {
+        numBtnChildren.push({
+          type: "element",
+          tagName: "span",
+          properties: { className: ["mdo-pill-title"] },
+          children: [{ type: "text", value: `${displayName}: ` }],
+        });
+      }
+      numBtnChildren.push({
+        type: "element",
+        tagName: "span",
+        properties: {
+          className: [
+            "mdo-pill-value",
+            "mdo-numeric-value",
+            ...(hasImplied ? ["mdo-pill-implied-tag"] : []),
+          ],
+        },
+        children: [
+          {
+            type: "text",
+            value: curNum !== null ? `${String(curNum)}${hasImplied ? " (implied)" : ""}` : "—",
+          },
+        ],
+      });
+
       groupChildren.push({
         type: "element",
         tagName: "button",
@@ -755,38 +786,7 @@ export function createMdoToHastHandlers(context) {
             ? `Locked numeric decision (${curNum}) — click for options`
             : `Adjust ${displayName} via slider or stepper (feasible ${boundsLabel})`,
         },
-        children: [
-          ...(isLocked ? [buildLockIconElement()] : []),
-          {
-            type: "element",
-            tagName: "span",
-            properties: { className: ["mdo-pill-title"] },
-            children: [{ type: "text", value: `${displayName}: ` }],
-          },
-          {
-            type: "element",
-            tagName: "span",
-            properties: {
-              className: [
-                "mdo-pill-value",
-                "mdo-numeric-value",
-                ...(hasImplied ? ["mdo-pill-implied-tag"] : []),
-              ],
-            },
-            children: [
-              {
-                type: "text",
-                value: curNum !== null ? `${String(curNum)}${hasImplied ? " (implied)" : ""}` : "—",
-              },
-            ],
-          },
-          {
-            type: "element",
-            tagName: "span",
-            properties: { className: ["mdo-numeric-bounds"] },
-            children: [{ type: "text", value: ` ${boundsLabel}` }],
-          },
-        ],
+        children: numBtnChildren,
       });
 
       if (!isLocked) {
@@ -969,20 +969,20 @@ export function createMdoToHastHandlers(context) {
     if (isLocked) {
       buttonChildren.push(buildLockIconElement());
     }
-    buttonChildren.push(
-      {
+    if (!selectedOption) {
+      buttonChildren.push({
         type: "element",
         tagName: "span",
         properties: { className: ["mdo-pill-title"] },
         children: [{ type: "text", value: `${displayName}: ` }],
-      },
-      {
-        type: "element",
-        tagName: "span",
-        properties: { className: ["mdo-pill-value"] },
-        children: [{ type: "text", value: displayValue }],
-      }
-    );
+      });
+    }
+    buttonChildren.push({
+      type: "element",
+      tagName: "span",
+      properties: { className: ["mdo-pill-value"] },
+      children: [{ type: "text", value: displayValue }],
+    });
 
     /** @type {HastElement} */
     const el = {
