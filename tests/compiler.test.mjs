@@ -1659,3 +1659,177 @@ Stack: <Decision id="lang" /> + <Decision id="store" />.
   assert.match(hoverCard.innerHTML, /Runtime Language\.weight/);
   assert.match(hoverCard.innerHTML, /mdo-constraint-conflict-row/);
 });
+
+test("renderInteractiveHtml VM — visually distinguishes SAT/PB-implied options from user selections", () => {
+  const impliedDoc = [
+    "---",
+    'title: "Implied Styling Spec"',
+    'version: "1.0.0"',
+    "decisions:",
+    "  mcu:",
+    '    label: "MCU"',
+    "    status: open",
+    "    selected: nrf52840",
+    "    options:",
+    "      nrf52840:",
+    '        label: "nRF52840"',
+    "        attributes: { cost: 4 }",
+    "      stm32:",
+    '        label: "STM32"',
+    "        attributes: { cost: 6 }",
+    "  battery:",
+    '    label: "Battery"',
+    "    status: open",
+    "    selected: null",
+    "    options:",
+    "      cr2032:",
+    '        label: "CR2032 Coin Cell"',
+    "        attributes: { cost: 1 }",
+    "      lipo:",
+    '        label: "LiPo Pack"',
+    "        attributes: { cost: 8 }",
+    "  radio:",
+    '    label: "Radio"',
+    "    status: open",
+    "    selected: null",
+    "    options:",
+    "      ble:",
+    '        label: "BLE"',
+    "      wifi:",
+    '        label: "Wi-Fi"',
+    "constraints:",
+    '  - "sum(cost) <= 6"',
+    '  - "mcu == nrf52840 => radio == ble"',
+    "---",
+    "",
+    'Using <Decision id="mcu" />, <Decision id="battery" />, and <Decision id="radio" />.',
+    "",
+  ].join("\n");
+
+  // 1. AST & solver track impliedSelections for both PB (battery=cr2032) and SAT (radio=ble)
+  const parsed = parseMdoAst(impliedDoc);
+  assert.equal(parsed.constraintGraph.resolved.impliedSelections.mcu, null);
+  assert.equal(parsed.constraintGraph.resolved.impliedSelections.battery, "cr2032");
+  assert.equal(parsed.constraintGraph.resolved.impliedSelections.radio, "ble");
+
+  // Explicit overrides are NOT marked as implied
+  const overridden = parseMdoAst(impliedDoc, { overrides: { battery: "cr2032" } });
+  assert.equal(overridden.constraintGraph.resolved.impliedSelections.battery, null);
+
+  // 2. Rendered HTML & CSS distinguish implied pills from user-selected pills
+  const html = renderInteractiveHtml(impliedDoc);
+  assert.match(html, /\.mdo-pill-implied\s*\{/);
+  assert.match(html, /\.mdo-option-implied\s*\{/);
+  assert.match(
+    html,
+    /class="mdo-decision-pill mdo-pill-open"[^>]*data-decision-id="mcu"[^>]*>.*?>nRF52840</
+  );
+  assert.match(
+    html,
+    /class="mdo-decision-pill mdo-pill-implied"[^>]*data-decision-id="battery"[^>]*>.*?>CR2032 Coin Cell \(implied\)</
+  );
+  assert.match(
+    html,
+    /class="mdo-decision-pill mdo-pill-implied"[^>]*data-decision-id="radio"[^>]*>.*?>BLE \(implied\)</
+  );
+
+  // 3. VM dropdown omits checkmark and "Click to clear" for implied options, and clicking selects explicitly
+  const scriptMatch = html.match(/<script>([\s\S]*?)<\/script>/);
+  assert.ok(scriptMatch);
+
+  const elements = new Map();
+  const makeClassList = () => {
+    const set = new Set();
+    return {
+      add: (...c) => c.forEach((x) => set.add(x)),
+      remove: (...c) => c.forEach((x) => set.delete(x)),
+      toggle: (n, f) =>
+        f === undefined
+          ? set.has(n)
+            ? (set.delete(n), false)
+            : (set.add(n), true)
+          : (f ? set.add(n) : set.delete(n), Boolean(f)),
+      contains: (n) => set.has(n),
+    };
+  };
+  const getEl = (id) => {
+    if (!elements.has(id)) {
+      elements.set(id, {
+        id,
+        textContent: "",
+        innerHTML: "",
+        value: "",
+        checked: false,
+        style: {},
+        classList: makeClassList(),
+        addEventListener() {},
+        querySelectorAll: () => [],
+        getBoundingClientRect: () => ({ left: 10, right: 200, top: 10, bottom: 34 }),
+      });
+    }
+    return elements.get(id);
+  };
+
+  const ctx = vm.createContext({
+    URLSearchParams,
+    navigator: { clipboard: { writeText: async () => {} } },
+    setTimeout,
+    console,
+    document: {
+      title: "",
+      getElementById: getEl,
+      querySelector: () => null,
+      querySelectorAll: () => [],
+      addEventListener(type, fn) {
+        ctx._listeners = ctx._listeners || {};
+        ctx._listeners[type] = ctx._listeners[type] || [];
+        ctx._listeners[type].push(fn);
+      },
+    },
+    window: { innerWidth: 1024, innerHeight: 768, location: { search: "" }, addEventListener() {} },
+  });
+
+  vm.runInContext(scriptMatch[1], ctx);
+
+  const trigger = {
+    classList: makeClassList(),
+    getBoundingClientRect: () => ({ left: 20, right: 140, top: 40, bottom: 60 }),
+  };
+
+  // Explicit user-selected decision (`mcu`) has checkmark, Click to clear, and mdo-option-selected
+  ctx.openDecisionMenu("mcu", trigger);
+  const mcuMenu = getEl("decision-menu").innerHTML;
+  assert.match(mcuMenu, /mdo-option-selected/);
+  assert.match(mcuMenu, /✓/);
+  assert.match(mcuMenu, /Click to clear/);
+
+  // PB-implied decision (`battery`) has mdo-option-implied, implication symbol, Implied hint, NO checkmark, NO Click to clear
+  ctx.openDecisionMenu("battery", trigger);
+  const batteryMenu = getEl("decision-menu").innerHTML;
+  assert.match(batteryMenu, /mdo-option-implied/);
+  assert.doesNotMatch(batteryMenu, /mdo-option-selected/);
+  assert.doesNotMatch(batteryMenu, /✓/);
+  assert.doesNotMatch(batteryMenu, /Click to clear/);
+  assert.doesNotMatch(batteryMenu, /mdo-option-toggleable/);
+  assert.match(batteryMenu, /data-implied-opt="true"/);
+  assert.match(batteryMenu, />Implied</);
+
+  // Clicking the implied option (`cr2032`) explicitly selects it in the YAML frontmatter
+  const pickImpliedBtn = {
+    getAttribute(attr) {
+      if (attr === "data-pick-decision") return "battery";
+      if (attr === "data-pick-option") return "cr2032";
+      return null;
+    },
+  };
+  for (const handler of ctx._listeners.click || []) {
+    handler({
+      target: {
+        closest(sel) {
+          return sel === "[data-pick-option]" ? pickImpliedBtn : null;
+        },
+      },
+    });
+  }
+  assert.match(ctx.computeLiveOutput(), /battery:[\s\S]*?selected:\s*cr2032/);
+});

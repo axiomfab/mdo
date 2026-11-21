@@ -2065,7 +2065,7 @@ export function solveSatAssignment(decisions, allClauses, fixedSelections) {
  * and option-level lookahead warnings using the unified PB + SAT model.
  * @param {{ decisions: Record<string, any>, constraints?: string[] }} metadata
  * @param {Record<string, string | null>} [overrides={}]
- * @returns {{ effectiveSelections: Record<string, string | null>, impliedBy: Record<string, Array<{ sourceDecisionId: string, sourceOptionId: string, targetOptionId: string }>>, disabledOptions: Record<string, Record<string, Array<{ sourceDecisionId: string, sourceOptionId: string }>>>, conflicts: string[], decisionConflicts: Record<string, string[]>, isSatisfiable: boolean, validCompletion: Record<string, string> | null }}
+ * @returns {{ effectiveSelections: Record<string, string | null>, impliedSelections: Record<string, string | null>, impliedBy: Record<string, Array<{ sourceDecisionId: string, sourceOptionId: string, targetOptionId: string }>>, disabledOptions: Record<string, Record<string, Array<{ sourceDecisionId: string, sourceOptionId: string }>>>, conflicts: string[], decisionConflicts: Record<string, string[]>, isSatisfiable: boolean, validCompletion: Record<string, string> | null }}
  */
 export function resolveMdoSatState(metadata, overrides = {}) {
   const { domainClauses, constraintRules, pbRules } = compileMdoClauses(metadata);
@@ -2079,10 +2079,13 @@ export function resolveMdoSatState(metadata, overrides = {}) {
 
   /** @type {Record<string, string | null>} */
   const effectiveSelections = {};
+  /** @type {Record<string, string | null>} */
+  const impliedSelections = {};
   for (const id of decisionIds) {
     effectiveSelections[id] = Object.prototype.hasOwnProperty.call(overrides, id)
       ? overrides[id]
       : decisions[id].selected;
+    impliedSelections[id] = null;
   }
 
   // Unit-propagate positive implications & single-viable-option PB bounds onto unselected open decisions
@@ -2119,6 +2122,7 @@ export function resolveMdoSatState(metadata, overrides = {}) {
           effectiveSelections[targetId] === null
         ) {
           effectiveSelections[targetId] = unassigned[0].optionId;
+          impliedSelections[targetId] = unassigned[0].optionId;
           propViable[targetId] = [unassigned[0].optionId];
           changed = true;
         }
@@ -2154,6 +2158,7 @@ export function resolveMdoSatState(metadata, overrides = {}) {
             propViable[targetId] = kept;
             if (kept.length === 1) {
               effectiveSelections[targetId] = kept[0];
+              impliedSelections[targetId] = kept[0];
               changed = true;
             }
           }
@@ -2239,6 +2244,7 @@ export function resolveMdoSatState(metadata, overrides = {}) {
 
   return {
     effectiveSelections,
+    impliedSelections,
     impliedBy,
     disabledOptions,
     conflicts,

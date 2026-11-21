@@ -42,6 +42,7 @@ const ID_PATTERN = /^[a-z][a-z0-9_]*$/;
 /**
  * @typedef {Object} ResolvedDecisionState
  * @property {Record<string, string | null>} effectiveSelections
+ * @property {Record<string, string | null>} impliedSelections
  * @property {Record<string, Array<{ sourceDecisionId: string, sourceOptionId: string, targetOptionId: string }>>} impliedBy
  * @property {Record<string, Record<string, Array<{ sourceDecisionId: string, sourceOptionId: string }>>>} disabledOptions
  * @property {string[]} conflicts
