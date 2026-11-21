@@ -2052,7 +2052,7 @@ test("renderInteractiveHtml VM — visually distinguishes SAT/PB-implied options
   assert.match(ctx.computeLiveOutput(), /battery:[\s\S]*?selected:\s*cr2032/);
 });
 
-test("renderInteractiveHtml VM — renders tri-state boolean checkboxes, cycles states on click, and distinguishes implied true/false", () => {
+test("renderInteractiveHtml VM — renders simplified boolean pills (? for undecided, strikethrough for false, no checkbox box or option labels), cycles states on click, and distinguishes implied true/false", () => {
   const boolDoc = [
     "---",
     'title: "Boolean Checkbox Spec"',
@@ -2064,6 +2064,11 @@ test("renderInteractiveHtml VM — renders tri-state boolean checkboxes, cycles 
     "    status: open",
     "    selected: null",
     "    rationale: Encrypts network traffic.",
+    "    options:",
+    "      true:",
+    '        label: "Use TLS"',
+    "      false:",
+    '        label: "No TLS"',
     "  require_mtls:",
     '    label: "Require mTLS"',
     "    type: boolean",
@@ -2074,6 +2079,9 @@ test("renderInteractiveHtml VM — renders tri-state boolean checkboxes, cycles 
     "    type: boolean",
     "    status: open",
     "    selected: null",
+    "    options:",
+    "      false:",
+    '        label: "No HTTP"',
     "constraints:",
     '  - "enable_tls => !allow_http"',
     '  - "require_mtls => enable_tls"',
@@ -2083,14 +2091,16 @@ test("renderInteractiveHtml VM — renders tri-state boolean checkboxes, cycles 
     "",
   ].join("\n");
 
-  // 1. Initial undecided rendering uses tri-state checkbox pill with aria-checked="mixed"
+  // 1. Initial undecided rendering uses ? indicator, dashed amber pill, aria-checked="mixed", and no checkbox box
   const htmlUndecided = renderInteractiveHtml(boolDoc);
   assert.match(htmlUndecided, /class="mdo-decision-pill mdo-boolean-pill mdo-boolean-undecided mdo-pill-undecided"/);
   assert.match(htmlUndecided, /role="checkbox"[^>]*aria-checked="mixed"/);
-  assert.match(htmlUndecided, /mdo-checkbox-box mdo-checkbox-undecided/);
+  assert.match(htmlUndecided, /<span class="mdo-boolean-undecided-mark" aria-hidden="true">\?<\/span><span class="mdo-pill-title">Enable TLS<\/span>/);
+  assert.doesNotMatch(htmlUndecided, /mdo-checkbox-box/);
   assert.match(htmlUndecided, /data-decision-menu-trigger="enable_tls"/);
+  assert.match(htmlUndecided, /\.mdo-boolean-false \.mdo-pill-title\s*\{\s*text-decoration:\s*line-through;/);
 
-  // 2. When enable_tls=true, allow_http is implied false (distinct from user-selected false)
+  // 2. When enable_tls=true, allow_http is implied false (no option labels like (Use TLS) or (No HTTP), no checkbox box)
   const htmlTlsTrue = renderInteractiveHtml(
     boolDoc.replace("enable_tls:\n    label: \"Enable TLS\"\n    type: boolean\n    status: open\n    selected: null", "enable_tls:\n    label: \"Enable TLS\"\n    type: boolean\n    status: open\n    selected: true")
   );
@@ -2098,12 +2108,23 @@ test("renderInteractiveHtml VM — renders tri-state boolean checkboxes, cycles 
     htmlTlsTrue,
     /class="mdo-decision-pill mdo-boolean-pill mdo-boolean-true mdo-pill-open"[^>]*data-decision-id="enable_tls"/
   );
+  assert.doesNotMatch(htmlTlsTrue, /\(Use TLS\)/);
+  assert.doesNotMatch(htmlTlsTrue, /\(No HTTP/);
   assert.match(
     htmlTlsTrue,
     /class="mdo-decision-pill mdo-boolean-pill mdo-boolean-false mdo-pill-implied"[^>]*data-decision-id="allow_http"[^>]*data-implied="true"/
   );
-  assert.match(htmlTlsTrue, /mdo-checkbox-box mdo-checkbox-false mdo-checkbox-implied/);
   assert.match(htmlTlsTrue, /\(implied\)/);
+
+  // 3. Explicit false uses mdo-boolean-false mdo-pill-boolean-false without option label suffix
+  const htmlTlsFalse = renderInteractiveHtml(
+    boolDoc.replace("enable_tls:\n    label: \"Enable TLS\"\n    type: boolean\n    status: open\n    selected: null", "enable_tls:\n    label: \"Enable TLS\"\n    type: boolean\n    status: open\n    selected: false")
+  );
+  assert.match(
+    htmlTlsFalse,
+    /class="mdo-decision-pill mdo-boolean-pill mdo-boolean-false mdo-pill-boolean-false"[^>]*data-decision-id="enable_tls"/
+  );
+  assert.doesNotMatch(htmlTlsFalse, /\(No TLS\)/);
 
   // 3. VM click-cycling: undecided (null) -> true -> false -> undecided (null)
   const scriptMatch = htmlUndecided.match(/<script>([\s\S]*?)<\/script>/);

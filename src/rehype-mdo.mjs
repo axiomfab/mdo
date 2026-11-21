@@ -544,88 +544,6 @@ export function resolveChoiceValue(node, metadata, resolved) {
 }
 
 /**
- * Creates a pure-HAST tri-state checkbox box icon for boolean decisions (`true`, `false`, or `null`).
- * @param {string | null} state
- * @param {boolean} isImplied
- * @returns {HastElement}
- */
-function buildTriStateCheckboxElement(state, isImplied) {
-  const stateClass =
-    state === "true"
-      ? "mdo-checkbox-true"
-      : state === "false"
-        ? "mdo-checkbox-false"
-        : "mdo-checkbox-undecided";
-  const classes = ["mdo-checkbox-box", stateClass];
-  if (isImplied) {
-    classes.push("mdo-checkbox-implied");
-  }
-
-  /** @type {HastElementContent[]} */
-  const svgChildren =
-    state === "true"
-      ? [
-          {
-            type: "element",
-            tagName: "path",
-            properties: { d: "M5 12.5 L9.5 17 L19 7" },
-            children: [],
-          },
-        ]
-      : state === "false"
-        ? [
-            {
-              type: "element",
-              tagName: "path",
-              properties: { d: "M6 6 L18 18" },
-              children: [],
-            },
-            {
-              type: "element",
-              tagName: "path",
-              properties: { d: "M18 6 L6 18" },
-              children: [],
-            },
-          ]
-        : [
-            {
-              type: "element",
-              tagName: "path",
-              properties: { d: "M6 12 H18" },
-              children: [],
-            },
-          ];
-
-  return {
-    type: "element",
-    tagName: "span",
-    properties: {
-      className: classes,
-      ariaHidden: "true",
-    },
-    children: [
-      {
-        type: "element",
-        tagName: "svg",
-        properties: {
-          xmlns: "http://www.w3.org/2000/svg",
-          width: "10",
-          height: "10",
-          viewBox: "0 0 24 24",
-          fill: "none",
-          stroke: "currentColor",
-          strokeWidth: "3",
-          strokeLinecap: "round",
-          strokeLinejoin: "round",
-          ariaHidden: "true",
-        },
-        children: svgChildren,
-      },
-    ],
-  };
-}
-
-/**
  * Creates a pure-HAST padlock icon `<span class="mdo-lock-icon" aria-label="Locked">` without raw HTML strings.
  * @returns {HastElement}
  */
@@ -951,27 +869,26 @@ export function createMdoToHastHandlers(context) {
       if (isLocked) {
         boolBtnChildren.push(buildLockIconElement());
       }
-      boolBtnChildren.push(
-        buildTriStateCheckboxElement(typeof effectiveId === "string" ? effectiveId : null, hasImplied)
-      );
+      if (boolStateClass === "mdo-boolean-undecided") {
+        boolBtnChildren.push({
+          type: "element",
+          tagName: "span",
+          properties: { className: ["mdo-boolean-undecided-mark"], ariaHidden: "true" },
+          children: [{ type: "text", value: "?" }],
+        });
+      }
       boolBtnChildren.push({
         type: "element",
         tagName: "span",
         properties: { className: ["mdo-pill-title"] },
         children: [{ type: "text", value: displayName }],
       });
-      const defaultOptLabel = effectiveId === "true" ? "True" : effectiveId === "false" ? "False" : "";
-      const customOptLabel =
-        selectedOption && selectedOption.label !== defaultOptLabel ? selectedOption.label : "";
-      if (customOptLabel || hasImplied) {
-        const suffix = customOptLabel
-          ? `${customOptLabel}${hasImplied ? " · implied" : ""}`
-          : "implied";
+      if (hasImplied) {
         boolBtnChildren.push({
           type: "element",
           tagName: "span",
-          properties: { className: ["mdo-pill-value", ...(hasImplied ? ["mdo-pill-implied-tag"] : [])] },
-          children: [{ type: "text", value: ` (${suffix})` }],
+          properties: { className: ["mdo-pill-value", "mdo-pill-implied-tag"] },
+          children: [{ type: "text", value: " (implied)" }],
         });
       }
 
