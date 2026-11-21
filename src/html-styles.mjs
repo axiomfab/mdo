@@ -570,35 +570,12 @@ export function renderViewerStylesheet(options) {
     .mdo-pill-boolean-false:hover {
       background: color-mix(in srgb, var(--muted-foreground) 15%, var(--card));
     }
-    .mdo-checkbox-box {
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      width: 14px;
-      height: 14px;
-      border-radius: 3px;
-      flex-shrink: 0;
-      align-self: center;
+    .mdo-boolean-undecided-mark {
+      font-weight: 700;
+      opacity: 0.9;
     }
-    .mdo-checkbox-true {
-      background: color-mix(in srgb, var(--success) 20%, var(--card));
-      border: 1.5px solid var(--success);
-      color: var(--success);
-    }
-    .mdo-checkbox-false {
-      background: color-mix(in srgb, var(--muted-foreground) 16%, var(--card));
-      border: 1.5px solid color-mix(in srgb, var(--muted-foreground) 72%, var(--border));
-      color: var(--foreground);
-    }
-    .mdo-checkbox-undecided {
-      background: color-mix(in srgb, var(--warning) 10%, var(--card));
-      border: 1.5px dashed color-mix(in srgb, var(--warning) 65%, var(--muted-foreground));
-      color: var(--warning);
-    }
-    .mdo-checkbox-box.mdo-checkbox-implied {
-      background: color-mix(in srgb, var(--implied, #14b8a6) 14%, var(--card));
-      border: 1.5px dashed var(--implied, #14b8a6);
-      color: var(--implied, #14b8a6);
+    .mdo-boolean-false .mdo-pill-title {
+      text-decoration: line-through;
     }
     .mdo-pill-implied-tag {
       font-size: 0.85em;
