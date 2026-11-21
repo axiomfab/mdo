@@ -10,6 +10,7 @@ const LINEAR_NODE_TYPES = new Set([
   "linear_add",
   "linear_sub",
   "linear_mul",
+  "linear_div",
   "linear_neg",
 ]);
 
@@ -59,11 +60,45 @@ function isPureNumericAst(node) {
   if (node.type === "linear_neg") {
     return isPureNumericAst(/** @type {Record<string, unknown>} */ (node.child));
   }
-  if (node.type === "linear_add" || node.type === "linear_sub" || node.type === "linear_mul") {
+  if (
+    node.type === "linear_add" ||
+    node.type === "linear_sub" ||
+    node.type === "linear_mul" ||
+    node.type === "linear_div"
+  ) {
     return (
       isPureNumericAst(/** @type {Record<string, unknown>} */ (node.left)) &&
       isPureNumericAst(/** @type {Record<string, unknown>} */ (node.right))
     );
+  }
+  return false;
+}
+
+/**
+ * Checks whether an AST subtree contains any non-linear division (a `linear_div`
+ * whose denominator is not a pure numeric expression).
+ * @param {Record<string, unknown>} node
+ * @returns {boolean}
+ */
+export function hasNonLinearDivisionAst(node) {
+  if (!satIsPlainObject(node)) {
+    return false;
+  }
+  if (node.type === "linear_div") {
+    const rNode = /** @type {Record<string, unknown>} */ (node.right);
+    if (!isPureNumericAst(rNode)) {
+      return true;
+    }
+    return hasNonLinearDivisionAst(/** @type {Record<string, unknown>} */ (node.left));
+  }
+  if (node.type === "linear_neg" || node.type === "not") {
+    return hasNonLinearDivisionAst(/** @type {Record<string, unknown>} */ (node.child));
+  }
+  if (satIsPlainObject(node.left) && hasNonLinearDivisionAst(node.left)) {
+    return true;
+  }
+  if (satIsPlainObject(node.right) && hasNonLinearDivisionAst(node.right)) {
+    return true;
   }
   return false;
 }
@@ -85,6 +120,12 @@ function evalPureNumericAst(node) {
   if (node.type === "linear_add") return l + r;
   if (node.type === "linear_sub") return l - r;
   if (node.type === "linear_mul") return l * r;
+  if (node.type === "linear_div") {
+    if (r === 0) {
+      throw new Error("CRITICAL: Division by zero in numeric expression.");
+    }
+    return l / r;
+  }
   throw new Error(`CRITICAL: Unexpected numeric AST node type '${String(node.type)}'.`);
 }
 
@@ -175,6 +216,11 @@ export function tokenizeConstraintExpr(expr) {
     }
     if (ch === "*") {
       tokens.push({ type: "STAR", value: "*" });
+      i += 1;
+      continue;
+    }
+    if (ch === "/") {
+      tokens.push({ type: "SLASH", value: "/" });
       i += 1;
       continue;
     }
@@ -803,15 +849,29 @@ function parseExprInternal(expr, decisions, mode) {
   /** @returns {Record<string, unknown>} */
   function parseProduct() {
     let left = parseUnary();
-    while (peek() && peek().type === "STAR") {
-      consume();
+    while (peek() && (peek().type === "STAR" || peek().type === "SLASH")) {
+      const opTok = consume();
       const right = parseUnary();
-      if (!isPureNumericAst(left) && !isPureNumericAst(right)) {
-        throw new Error(
-          `CRITICAL: Non-linear multiplication is not supported in constraint '${expr}' (use '&&' for conjunctions).`
-        );
+      if (opTok.type === "STAR") {
+        if (!isPureNumericAst(left) && !isPureNumericAst(right)) {
+          throw new Error(
+            `CRITICAL: Non-linear multiplication is not supported in constraint '${expr}' (use '&&' for conjunctions).`
+          );
+        }
+        left = { type: "linear_mul", left, right };
+      } else {
+        if (isPureNumericAst(right)) {
+          const denom = evalPureNumericAst(right);
+          if (denom === 0) {
+            throw new Error(`CRITICAL: Division by zero in expression '${expr}'.`);
+          }
+        } else if (mode.requireBoolean) {
+          throw new Error(
+            `CRITICAL: Non-linear division is not supported in constraint '${expr}'.`
+          );
+        }
+        left = { type: "linear_div", left, right };
       }
-      left = { type: "linear_mul", left, right };
     }
     return left;
   }
@@ -1005,6 +1065,20 @@ export function parseLinearExpr(expr, decisions) {
 }
 
 /**
+ * Parses a `<Value>` arithmetic/attribute expression (supporting `+`, `-`, `*`, and `/`)
+ * and returns its AST along with its normalized linear form when linear (or `null` when
+ * non-linear division is present).
+ * @param {string} expr
+ * @param {Record<string, any>} decisions
+ * @returns {{ ast: Record<string, unknown>, linear: { constant: number, terms: Array<{ coeff: number, expr: Record<string, unknown> }> } | null }}
+ */
+export function parseValueExpr(expr, decisions) {
+  const ast = parseExprInternal(expr, decisions, { requireBoolean: false });
+  const linear = hasNonLinearDivisionAst(ast) ? null : normalizeLinearAst(ast);
+  return { ast, linear };
+}
+
+/**
  * Collects unique decision IDs referenced anywhere inside a parsed boolean or PB AST.
  * @param {Record<string, unknown>} astNode
  * @returns {string[]}
@@ -1122,7 +1196,8 @@ export function formatConstraintAst(ast, decisions) {
         child.type !== "number" &&
         child.type !== "num_var" &&
         !satIsPlainObject(child.attrMeta) &&
-        child.type !== "linear_mul";
+        child.type !== "linear_mul" &&
+        child.type !== "linear_div";
       const inner = fmt(child, "linear_neg");
       return needsParens ? `-(${inner})` : `-${inner}`;
     }
@@ -1136,6 +1211,21 @@ export function formatConstraintAst(ast, decisions) {
       const lStr = lAtomic ? fmt(left, "linear_mul") : `(${fmt(left, "linear_mul")})`;
       const rStr = rAtomic ? fmt(right, "linear_mul") : `(${fmt(right, "linear_mul")})`;
       return `${lStr} × ${rStr}`;
+    }
+    if (node.type === "linear_div") {
+      const left = /** @type {Record<string, unknown>} */ (node.left);
+      const right = /** @type {Record<string, unknown>} */ (node.right);
+      const lAtomic =
+        left.type === "number" ||
+        left.type === "num_var" ||
+        satIsPlainObject(left.attrMeta) ||
+        left.type === "linear_mul" ||
+        left.type === "linear_div";
+      const rAtomic =
+        right.type === "number" || right.type === "num_var" || satIsPlainObject(right.attrMeta);
+      const lStr = lAtomic ? fmt(left, "linear_div") : `(${fmt(left, "linear_div")})`;
+      const rStr = rAtomic ? fmt(right, "linear_div") : `(${fmt(right, "linear_div")})`;
+      return `${lStr} / ${rStr}`;
     }
     if (node.type === "linear_add") {
       const left = fmt(/** @type {Record<string, unknown>} */ (node.left), "linear_add");
@@ -1321,6 +1411,22 @@ export function normalizeLinearAst(node) {
         };
       }
       throw new Error("CRITICAL: Non-linear multiplication encountered during normalization.");
+    }
+    if (cur.type === "linear_div") {
+      const lNode = /** @type {Record<string, unknown>} */ (cur.left);
+      const rNode = /** @type {Record<string, unknown>} */ (cur.right);
+      if (isPureNumericAst(rNode)) {
+        const divisor = evalPureNumericAst(rNode);
+        if (divisor === 0) {
+          throw new Error("CRITICAL: Division by zero encountered during normalization.");
+        }
+        const l = expand(lNode);
+        return {
+          constant: l.constant / divisor,
+          terms: l.terms.map((t) => ({ coeff: t.coeff / divisor, expr: t.expr })),
+        };
+      }
+      throw new Error("CRITICAL: Non-linear division encountered during normalization.");
     }
     return { constant: 0, terms: [{ coeff: 1, expr: cur }] };
   }

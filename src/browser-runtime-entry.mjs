@@ -21,6 +21,7 @@ export {
   tokenizeConstraintExpr,
   parseConstraintExpr,
   parseLinearExpr,
+  parseValueExpr,
   collectConstraintDecisionIds,
   formatConstraintExpr,
   formatConstraintAst,

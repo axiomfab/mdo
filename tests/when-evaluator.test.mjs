@@ -616,3 +616,127 @@ test("when-evaluator & evaluateValueExpression — supports bounded integer/nume
   assert.equal(valResolved.value, 18);
   assert.equal(valResolved.formatted, "18.00");
 });
+
+test("evaluateValueExpression — supports division (/) in <Value> expressions (e.g., kcal per person)", () => {
+  const meta = validateMdoMetadata({
+    version: "0.1",
+    id: "meal-plan",
+    title: "Meal Plan",
+    decisions: {
+      main_dish: {
+        label: "Main Dish",
+        status: "open",
+        options: {
+          salad: { label: "Salad", attributes: { kcal: 400 } },
+          pasta: { label: "Pasta", attributes: { kcal: 1200 } },
+        },
+        selected: null,
+      },
+      dessert: {
+        label: "Dessert",
+        status: "open",
+        options: {
+          none: { label: "None", attributes: { kcal: 0 } },
+          cake: { label: "Cake", attributes: { kcal: 600 } },
+        },
+        selected: null,
+      },
+      people: {
+        label: "People",
+        type: "integer",
+        status: "open",
+        min: 1,
+        max: 4,
+        selected: null,
+      },
+      zero_capable: {
+        label: "Zero Capable",
+        type: "integer",
+        status: "open",
+        min: 0,
+        max: 3,
+        selected: null,
+      },
+      nonzero_split: {
+        label: "Nonzero Split",
+        type: "number",
+        status: "open",
+        values: [-2, 2],
+        selected: null,
+      },
+    },
+    constraints: ["zero_capable >= 1"],
+  });
+
+  // Linear division by constant: sum(kcal) / 2 -> min 400/2 = 200, max 1800/2 = 900
+  const halfKcalOpen = evaluateValueExpression("sum(kcal) / 2", meta, undefined, { format: "0.0" });
+  assert.equal(halfKcalOpen.status, "range");
+  assert.equal(halfKcalOpen.min, 200);
+  assert.equal(halfKcalOpen.max, 900);
+  assert.equal(halfKcalOpen.formatted, "200.0 – 900.0");
+
+  // Non-linear division: sum(kcal) / people -> min 400/4 = 100, max 1800/1 = 1800
+  const perPersonOpen = evaluateValueExpression("sum(kcal) / people", meta, undefined, { format: "0" });
+  assert.equal(perPersonOpen.status, "range");
+  assert.equal(perPersonOpen.min, 100);
+  assert.equal(perPersonOpen.max, 1800);
+  assert.equal(perPersonOpen.formatted, "100 – 1800");
+  assert.deepEqual(perPersonOpen.referencedDecisions, ["main_dish", "dessert", "people"]);
+  assert.deepEqual(perPersonOpen.pendingDecisions, ["main_dish", "dessert", "people"]);
+
+  // Partial selection: pasta (1200) + dessert open (0..600), people = 3 -> [400, 600]
+  const perPersonPartial = evaluateValueExpression(
+    "sum(kcal) / people",
+    meta,
+    { main_dish: "pasta", people: 3 },
+    { format: ".1f" }
+  );
+  assert.equal(perPersonPartial.status, "range");
+  assert.equal(perPersonPartial.min, 400);
+  assert.equal(perPersonPartial.max, 600);
+  assert.equal(perPersonPartial.formatted, "400.0 – 600.0");
+
+  // Fully resolved: pasta (1200) + cake (600) = 1800 / 4 = 450
+  const perPersonResolved = evaluateValueExpression(
+    "sum(kcal) / people",
+    meta,
+    { main_dish: "pasta", dessert: "cake", people: 4 },
+    { format: "0.00" }
+  );
+  assert.equal(perPersonResolved.status, "resolved");
+  assert.equal(perPersonResolved.value, 450);
+  assert.equal(perPersonResolved.formatted, "450.00");
+
+  // Shared decision in numerator & denominator: (people + 10) / people for people in [1..4] -> [3.5, 11]
+  const sharedOpen = evaluateValueExpression("(people + 10) / people", meta, undefined, { format: "0.0" });
+  assert.equal(sharedOpen.status, "range");
+  assert.equal(sharedOpen.min, 3.5);
+  assert.equal(sharedOpen.max, 11);
+
+  // Constrained denominator: zero_capable has min: 0, max: 3, but constraint `zero_capable >= 1` excludes 0
+  const constrainedDenom = evaluateValueExpression("120 / zero_capable", meta);
+  assert.equal(constrainedDenom.status, "range");
+  assert.equal(constrainedDenom.min, 40);
+  assert.equal(constrainedDenom.max, 120);
+
+  // Discrete domain spanning 0 without containing 0: [-2, 2] -> 10 / nonzero_split is [-5, 5]
+  const spanZeroDiscrete = evaluateValueExpression("10 / nonzero_split", meta);
+  assert.equal(spanZeroDiscrete.status, "range");
+  assert.equal(spanZeroDiscrete.min, -5);
+  assert.equal(spanZeroDiscrete.max, 5);
+
+  // Division by zero when denominator can be 0
+  const metaWithZero = validateMdoMetadata({
+    version: "0.1",
+    id: "zero-test",
+    title: "Zero Test",
+    decisions: {
+      servings: { label: "Servings", type: "integer", status: "open", min: 0, max: 4, selected: null },
+    },
+  });
+  assert.throws(() => evaluateValueExpression("100 / servings", metaWithZero), /Division by zero/);
+  assert.throws(
+    () => evaluateValueExpression("100 / servings", metaWithZero, { servings: 0 }),
+    /Division by zero/
+  );
+});

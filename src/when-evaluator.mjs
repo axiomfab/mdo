@@ -6,7 +6,8 @@
 
 import {
   parseConstraintExpr,
-  parseLinearExpr,
+  parseValueExpr,
+  hasNonLinearDivisionAst,
   formatConstraintExpr,
   collectConstraintDecisionIds,
   normalizeLinearAst,
@@ -16,6 +17,7 @@ import {
   resolveMdoSatState,
   isNumericDecision,
   getNumericDomainInfo,
+  getNumericValueAtIndex,
   isNumericDecisionValueValid,
 } from "./sat-solver.mjs";
 
@@ -1299,35 +1301,15 @@ export function formatValueNumber(num, format) {
 }
 
 /**
- * Evaluates a `<Value>` linear/attribute expression against `metadata` and current `selections`.
- * Returns an exact scalar when all participating decisions are resolved (or all remaining options
- * yield the same value), or a `[min, max]` range when participating decisions remain open.
- * @param {string} expr
- * @param {ValidatedMdoMetadata} metadata
- * @param {Record<string, string | number | boolean | null>} [selections]
- * @param {{ format?: string }} [options]
- * @returns {ValueEvaluationResult}
+ * Evaluates a normalized linear `{ constant, terms }` expression into `{ min, max }`
+ * given `validMeta`, `effective` selections, and optional `satResolved` bounds.
+ * @param {{ constant: number, terms: Array<{ coeff: number, expr: Record<string, unknown> }> }} linear
+ * @param {ValidatedMdoMetadata} validMeta
+ * @param {Record<string, string | number | null>} effective
+ * @param {ReturnType<typeof resolveMdoSatState> | null} satResolved
+ * @returns {{ min: number, max: number }}
  */
-export function evaluateValueExpression(expr, metadata, selections, options) {
-  if (options !== undefined && (typeof options !== "object" || options === null || Array.isArray(options))) {
-    throw new TypeError("CRITICAL: evaluateValueExpression options must be a plain object.");
-  }
-  const format = options?.format;
-  if (format !== undefined) {
-    parseValueFormat(format);
-  }
-  const validMeta = assertDecisionsMetadata(metadata, "evaluateValueExpression");
-  const { ast, linear } = parseLinearExpr(expr, validMeta.decisions);
-  const referencedDecisions = collectExpressionDecisionIds(ast);
-  const rawEffective = normalizeSelectionMap(validMeta, selections, "evaluateValueExpression");
-  const hasGlobalConstraints = Array.isArray(validMeta.constraints) && validMeta.constraints.length > 0;
-  const satResolved = hasGlobalConstraints ? resolveMdoSatState(validMeta, rawEffective) : null;
-  const effective =
-    satResolved && satResolved.isSatisfiable ? satResolved.effectiveSelections : rawEffective;
-  const pendingDecisions = referencedDecisions.filter(
-    (id) => effective[id] === null || effective[id] === undefined
-  );
-
+function evaluateLinearBounds(linear, validMeta, effective, satResolved) {
   /** @type {Map<string, Array<{ coeff: number, expr: Record<string, unknown> }>>} */
   const singleDecTerms = new Map();
   /** @type {Array<{ coeff: number, expr: Record<string, unknown> }>} */
@@ -1434,6 +1416,310 @@ export function evaluateValueExpression(expr, metadata, selections, options) {
       maxVal += Math.max(0, term.coeff);
     }
   }
+
+  return { min: minVal, max: maxVal };
+}
+
+/**
+ * Evaluates a value AST node at a complete selection map where all referenced decisions are assigned.
+ * @param {Record<string, unknown>} node
+ * @param {Record<string, string | number | null>} candidateSel
+ * @param {string} expr
+ * @returns {number}
+ */
+function evalValueAstAtSelection(node, candidateSel, expr) {
+  if (node.type === "number") {
+    return Number(node.value);
+  }
+  if (node.type === "num_var") {
+    const v = candidateSel[String(node.decisionId)];
+    if (typeof v !== "number" || !Number.isFinite(v)) {
+      throw new Error(
+        `CRITICAL: Numeric decision '${String(node.decisionId)}' is unassigned while evaluating '${expr}'.`
+      );
+    }
+    return v;
+  }
+  if (node.type === "linear_neg") {
+    return -evalValueAstAtSelection(/** @type {Record<string, unknown>} */ (node.child), candidateSel, expr);
+  }
+  if (node.type === "linear_add") {
+    return (
+      evalValueAstAtSelection(/** @type {Record<string, unknown>} */ (node.left), candidateSel, expr) +
+      evalValueAstAtSelection(/** @type {Record<string, unknown>} */ (node.right), candidateSel, expr)
+    );
+  }
+  if (node.type === "linear_sub") {
+    return (
+      evalValueAstAtSelection(/** @type {Record<string, unknown>} */ (node.left), candidateSel, expr) -
+      evalValueAstAtSelection(/** @type {Record<string, unknown>} */ (node.right), candidateSel, expr)
+    );
+  }
+  if (node.type === "linear_mul") {
+    return (
+      evalValueAstAtSelection(/** @type {Record<string, unknown>} */ (node.left), candidateSel, expr) *
+      evalValueAstAtSelection(/** @type {Record<string, unknown>} */ (node.right), candidateSel, expr)
+    );
+  }
+  if (node.type === "linear_div") {
+    const denom = evalValueAstAtSelection(
+      /** @type {Record<string, unknown>} */ (node.right),
+      candidateSel,
+      expr
+    );
+    if (denom === 0) {
+      throw new Error(`CRITICAL: Division by zero in <Value> expression '${expr}'.`);
+    }
+    return (
+      evalValueAstAtSelection(/** @type {Record<string, unknown>} */ (node.left), candidateSel, expr) /
+      denom
+    );
+  }
+  return evaluateFormulaKleene(node, candidateSel) === true ? 1 : 0;
+}
+
+/**
+ * Collects candidate domain values for a decision when its domain size is at most `maxCount`.
+ * Returns `null` if the domain exceeds `maxCount`.
+ * @param {string} decId
+ * @param {ValidatedMdoMetadata} validMeta
+ * @param {Record<string, string | number | null>} effective
+ * @param {ReturnType<typeof resolveMdoSatState> | null} satResolved
+ * @param {number} maxCount
+ * @returns {Array<string | number> | null}
+ */
+function getDecisionCandidateValues(decId, validMeta, effective, satResolved, maxCount) {
+  const cur = effective[decId];
+  if (cur !== null && cur !== undefined) {
+    return [cur];
+  }
+  const decDef = validMeta.decisions[decId];
+  if (!decDef) {
+    return null;
+  }
+  if (isNumericDecision(decDef)) {
+    const dom = getNumericDomainInfo(decDef);
+    const b = satResolved?.numericBounds?.[decId];
+    if (b && Array.isArray(b.viableValues)) {
+      return b.viableValues.length <= maxCount ? b.viableValues : null;
+    }
+    const lo = b ? b.min : dom.min;
+    const hi = b ? b.max : dom.max;
+    if (dom.values) {
+      const filtered = dom.values.filter((v) => v >= lo - 1e-11 && v <= hi + 1e-11);
+      return filtered.length <= maxCount ? filtered : null;
+    }
+    if (dom.count > maxCount) {
+      return null;
+    }
+    /** @type {number[]} */
+    const vals = [];
+    for (let i = 0; i < dom.count; i += 1) {
+      const v = getNumericValueAtIndex(dom, i);
+      if (v >= lo - 1e-11 && v <= hi + 1e-11) {
+        vals.push(v);
+      }
+    }
+    return vals;
+  }
+  const disabled = satResolved?.isSatisfiable ? satResolved.disabledOptions?.[decId] : null;
+  const opts = Object.keys(decDef.options || {}).filter((o) => !disabled || !disabled[o]);
+  return opts.length <= maxCount ? opts : null;
+}
+
+const MAX_NONLINEAR_ENUM_COMBINATIONS = 4096;
+
+/**
+ * Evaluates a non-linear `<Value>` AST (containing non-constant division) into `{ min, max }`
+ * using exact linear evaluation on linear subtrees, exact enumeration on small shared/zero-spanning
+ * domains, and interval arithmetic on disjoint subtrees.
+ * @param {Record<string, unknown>} rootNode
+ * @param {ValidatedMdoMetadata} validMeta
+ * @param {Record<string, string | number | null>} effective
+ * @param {ReturnType<typeof resolveMdoSatState> | null} satResolved
+ * @param {boolean} hasGlobalConstraints
+ * @param {string} expr
+ * @returns {{ min: number, max: number }}
+ */
+function evaluateNonLinearValueBounds(
+  rootNode,
+  validMeta,
+  effective,
+  satResolved,
+  hasGlobalConstraints,
+  expr
+) {
+  /**
+   * @param {Record<string, unknown>} n
+   * @returns {string[]}
+   */
+  function getPendingIds(n) {
+    return collectConstraintDecisionIds(n).filter(
+      (id) => effective[id] === null || effective[id] === undefined
+    );
+  }
+
+  /**
+   * @param {Record<string, unknown>} n
+   * @param {string[]} pendingIds
+   * @returns {{ min: number, max: number } | null}
+   */
+  function enumerateNodeBounds(n, pendingIds) {
+    /** @type {Array<{ id: string, values: Array<string | number> }>} */
+    const dims = [];
+    let total = 1;
+    for (const id of pendingIds) {
+      const vals = getDecisionCandidateValues(
+        id,
+        validMeta,
+        effective,
+        satResolved,
+        MAX_NONLINEAR_ENUM_COMBINATIONS
+      );
+      if (!vals || vals.length === 0) {
+        return null;
+      }
+      total *= vals.length;
+      if (total > MAX_NONLINEAR_ENUM_COMBINATIONS) {
+        return null;
+      }
+      dims.push({ id, values: vals });
+    }
+
+    let minVal = Infinity;
+    let maxVal = -Infinity;
+    /** @type {Record<string, string | number | null>} */
+    const candidate = { ...effective };
+
+    const checkFeasible = () => {
+      if (!hasGlobalConstraints || pendingIds.length <= 1) {
+        return true;
+      }
+      return resolveMdoSatState(validMeta, candidate).isSatisfiable;
+    };
+
+    /**
+     * @param {number} idx
+     */
+    function walk(idx) {
+      if (idx === dims.length) {
+        try {
+          const val = evalValueAstAtSelection(n, candidate, expr);
+          if (val < minVal) minVal = val;
+          if (val > maxVal) maxVal = val;
+        } catch (err) {
+          if (err instanceof Error && /Division by zero/.test(err.message) && !checkFeasible()) {
+            return;
+          }
+          throw err;
+        }
+        return;
+      }
+      const { id, values } = dims[idx];
+      for (const v of values) {
+        candidate[id] = v;
+        walk(idx + 1);
+      }
+      candidate[id] = null;
+    }
+
+    walk(0);
+    if (!Number.isFinite(minVal) || !Number.isFinite(maxVal)) {
+      return null;
+    }
+    return { min: minVal, max: maxVal };
+  }
+
+  /**
+   * @param {Record<string, unknown>} n
+   * @returns {{ min: number, max: number }}
+   */
+  function evalInterval(n) {
+    if (!hasNonLinearDivisionAst(n)) {
+      return evaluateLinearBounds(normalizeLinearAst(n), validMeta, effective, satResolved);
+    }
+    if (n.type === "linear_neg") {
+      const c = evalInterval(/** @type {Record<string, unknown>} */ (n.child));
+      return { min: -c.max, max: -c.min };
+    }
+    const leftNode = /** @type {Record<string, unknown>} */ (n.left);
+    const rightNode = /** @type {Record<string, unknown>} */ (n.right);
+    const lPending = getPendingIds(leftNode);
+    const rPending = getPendingIds(rightNode);
+    const rSet = new Set(rPending);
+    if (lPending.some((id) => rSet.has(id))) {
+      const exact = enumerateNodeBounds(n, getPendingIds(n));
+      if (exact) {
+        return exact;
+      }
+    }
+    const l = evalInterval(leftNode);
+    const r = evalInterval(rightNode);
+    if (n.type === "linear_add") {
+      return { min: l.min + r.min, max: l.max + r.max };
+    }
+    if (n.type === "linear_sub") {
+      return { min: l.min - r.max, max: l.max - r.min };
+    }
+    if (n.type === "linear_mul") {
+      const p = [l.min * r.min, l.min * r.max, l.max * r.min, l.max * r.max];
+      return { min: Math.min(...p), max: Math.max(...p) };
+    }
+    if (n.type === "linear_div") {
+      if (r.min <= 0 && r.max >= 0) {
+        if (r.min === 0 && r.max === 0) {
+          throw new Error(`CRITICAL: Division by zero in <Value> expression '${expr}'.`);
+        }
+        const exact = enumerateNodeBounds(n, getPendingIds(n));
+        if (exact) {
+          return exact;
+        }
+        throw new Error(
+          `CRITICAL: Division by zero in <Value> expression '${expr}' (denominator range [${cleanComputedNumber(r.min)}, ${cleanComputedNumber(r.max)}] includes 0).`
+        );
+      }
+      const q = [l.min / r.min, l.min / r.max, l.max / r.min, l.max / r.max];
+      return { min: Math.min(...q), max: Math.max(...q) };
+    }
+    throw new Error(`CRITICAL: Unexpected AST node '${String(n.type)}' in <Value> expression '${expr}'.`);
+  }
+
+  return evalInterval(rootNode);
+}
+
+/**
+ * Evaluates a `<Value>` arithmetic/attribute expression against `metadata` and current `selections`.
+ * Returns an exact scalar when all participating decisions are resolved (or all remaining options
+ * yield the same value), or a `[min, max]` range when participating decisions remain open.
+ * @param {string} expr
+ * @param {ValidatedMdoMetadata} metadata
+ * @param {Record<string, string | number | boolean | null>} [selections]
+ * @param {{ format?: string }} [options]
+ * @returns {ValueEvaluationResult}
+ */
+export function evaluateValueExpression(expr, metadata, selections, options) {
+  if (options !== undefined && (typeof options !== "object" || options === null || Array.isArray(options))) {
+    throw new TypeError("CRITICAL: evaluateValueExpression options must be a plain object.");
+  }
+  const format = options?.format;
+  if (format !== undefined) {
+    parseValueFormat(format);
+  }
+  const validMeta = assertDecisionsMetadata(metadata, "evaluateValueExpression");
+  const { ast, linear } = parseValueExpr(expr, validMeta.decisions);
+  const referencedDecisions = collectExpressionDecisionIds(ast);
+  const rawEffective = normalizeSelectionMap(validMeta, selections, "evaluateValueExpression");
+  const hasGlobalConstraints = Array.isArray(validMeta.constraints) && validMeta.constraints.length > 0;
+  const satResolved = hasGlobalConstraints ? resolveMdoSatState(validMeta, rawEffective) : null;
+  const effective =
+    satResolved && satResolved.isSatisfiable ? satResolved.effectiveSelections : rawEffective;
+  const pendingDecisions = referencedDecisions.filter(
+    (id) => effective[id] === null || effective[id] === undefined
+  );
+
+  const { min: minVal, max: maxVal } = linear
+    ? evaluateLinearBounds(linear, validMeta, effective, satResolved)
+    : evaluateNonLinearValueBounds(ast, validMeta, effective, satResolved, hasGlobalConstraints, expr);
 
   const cleanMin = cleanComputedNumber(minVal);
   const cleanMax = cleanComputedNumber(maxVal);
