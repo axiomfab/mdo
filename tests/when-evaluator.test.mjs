@@ -555,3 +555,64 @@ test("parseValueFormat, formatValueNumber, and evaluateValueExpression({ format 
     message: /Unsupported <Value> format/,
   });
 });
+
+test("when-evaluator & evaluateValueExpression — supports bounded integer/numeric decisions, branch exhaustiveness, cofactoring, and constrained <Value> ranges", () => {
+  const meta = validateMdoMetadata({
+    title: "Numeric When & Value Spec",
+    version: "1.0.0",
+    decisions: {
+      replicas: {
+        label: "Replicas",
+        type: "integer",
+        min: 1,
+        max: 50,
+        step: 1,
+        status: "open",
+        selected: null,
+        attributes: { cost_usd: 2.5 },
+      },
+      workers: {
+        label: "Workers",
+        type: "integer",
+        values: [2, 4, 8],
+        status: "open",
+        selected: null,
+        attributes: { cost_usd: 1.0 },
+      },
+    },
+    constraints: ["replicas * 2.5 <= 15"],
+  });
+
+  // Global constraint `replicas * 2.5 <= 15` caps replicas at 6, so `replicas <= 6` is entailed true and `replicas >= 10` is impossible false!
+  assert.equal(evaluateWhenExpression("replicas <= 6", meta).status, "true");
+  assert.equal(evaluateWhenExpression("replicas >= 10", meta).status, "false");
+  assert.equal(evaluateWhenExpression("replicas >= 3", meta).status, "unknown");
+
+  // Complementary numeric branches `replicas == 1` and `replicas >= 2` are mutually exclusive & exhaustive on [1, 50]
+  const branchAnalysis = analyzeWhenBranchGroup(["replicas == 1", "replicas >= 2"], meta);
+  assert.equal(branchAnalysis.mutuallyExclusive, true);
+  assert.equal(branchAnalysis.exhaustive, true);
+  assert.equal(branchAnalysis.cardinality, "exactly_one");
+  assert.equal(branchAnalysis.sharedDecisionId, "replicas");
+
+  // Partial materialization cofactoring folds fixed numeric decision into linear PB expression
+  const cofactored = simplifyWhenExpression("2 * replicas + workers <= 12", meta, { replicas: 3 });
+  assert.equal(cofactored.result, "expr");
+  assert.equal(cofactored.expression, "6 + workers <= 12");
+
+  const collapsedTrue = simplifyWhenExpression("2 * replicas + workers <= 20", meta, { replicas: 3 });
+  assert.equal(collapsedTrue.result, "true");
+
+  // <Value> reflects feasible [1, 6] bounds from global constraint `replicas * 2.5 <= 15`
+  // sum(cost_usd) = 2.5 * replicas + 1.0 * workers -> min = 2.5*1 + 2 = 4.5, max = 2.5*6 + 8 = 23.0
+  const valOpen = evaluateValueExpression("sum(cost_usd)", meta, undefined, { format: "$0.00" });
+  assert.equal(valOpen.status, "range");
+  assert.equal(valOpen.min, 4.5);
+  assert.equal(valOpen.max, 23);
+  assert.equal(valOpen.formatted, "$4.50 – $23.00");
+
+  const valResolved = evaluateValueExpression("replicas * 2.5 + workers", meta, { replicas: 4, workers: 8 }, { format: "0.00" });
+  assert.equal(valResolved.status, "resolved");
+  assert.equal(valResolved.value, 18);
+  assert.equal(valResolved.formatted, "18.00");
+});

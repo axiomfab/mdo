@@ -147,12 +147,23 @@ export interface MdoOptionConfig {
 export interface MdoDecisionConfig {
   label: string;
   category: string;
-  type?: "choice" | "boolean";
+  type?: "choice" | "boolean" | "integer" | "number";
   status: "open" | "locked";
-  selected: string | null;
+  selected: string | number | null;
   rationale: string;
   confidence?: Record<string, number>;
-  options: Record<string, MdoOptionConfig>;
+  options?: Record<string, MdoOptionConfig>;
+  min?: number;
+  max?: number;
+  step?: number;
+  values?: number[];
+  attributes?: Record<string, MdoAttributeValue>;
+}
+
+export interface NumericDecisionBounds {
+  min: number;
+  max: number;
+  viableValues?: number[];
 }
 
 export interface ValidatedMdoMetadata {
@@ -164,8 +175,8 @@ export interface ValidatedMdoMetadata {
 }
 
 export interface ResolvedDecisionState {
-  effectiveSelections: Record<string, string | null>;
-  impliedSelections: Record<string, string | null>;
+  effectiveSelections: Record<string, string | number | null>;
+  impliedSelections: Record<string, string | number | null>;
   impliedBy: Record<
     string,
     Array<{ sourceDecisionId: string; sourceOptionId: string; targetOptionId: string }>
@@ -174,10 +185,11 @@ export interface ResolvedDecisionState {
     string,
     Record<string, Array<{ sourceDecisionId: string; sourceOptionId: string }>>
   >;
+  numericBounds?: Record<string, NumericDecisionBounds>;
   conflicts: string[];
   decisionConflicts: Record<string, string[]>;
   isSatisfiable: boolean;
-  validCompletion: Record<string, string> | null;
+  validCompletion: Record<string, string | number> | null;
 }
 
 export interface SatLiteral {

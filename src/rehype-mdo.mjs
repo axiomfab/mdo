@@ -8,7 +8,12 @@
 import { unified } from "unified";
 import remarkRehype from "remark-rehype";
 import rehypeStringify from "rehype-stringify";
-import { parseConstraintExpr } from "./sat-solver.mjs";
+import {
+  parseConstraintExpr,
+  isNumericDecision,
+  getNumericDomainInfo,
+  getAdjacentNumericValue,
+} from "./sat-solver.mjs";
 import {
   evaluateWhenExpression,
   analyzeWhenBranchGroup,
@@ -144,10 +149,10 @@ function assertMetadata(metadata, caller) {
  * Builds a normalized selection map from `resolved.effectiveSelections` or raw `metadata.decisions`.
  * @param {ValidatedMdoMetadata} metadata
  * @param {ResolvedDecisionState | undefined} [resolved]
- * @returns {Record<string, string | null>}
+ * @returns {Record<string, string | number | null>}
  */
 function buildEffectiveSelections(metadata, resolved) {
-  /** @type {Record<string, string | null>} */
+  /** @type {Record<string, string | number | null>} */
   const selections = {};
   for (const [id, decDef] of Object.entries(metadata.decisions)) {
     if (resolved && Object.prototype.hasOwnProperty.call(resolved.effectiveSelections, id)) {
@@ -320,6 +325,15 @@ export function renderFormulaHast(expr, decisions) {
     if (node.type === "number") {
       return [buildNumElement(String(node.value))];
     }
+    if (node.type === "num_var") {
+      const decId = String(node.decisionId);
+      const decDef = decisions[decId];
+      const decLabel =
+        decDef && typeof decDef.label === "string" && decDef.label.trim()
+          ? decDef.label.trim()
+          : decId;
+      return [buildAttrElement(decLabel, decLabel, decId)];
+    }
     if (node.type === "atom") {
       return [buildAtomElement(String(node.decisionId), String(node.optionId), false)];
     }
@@ -346,6 +360,7 @@ export function renderFormulaHast(expr, decisions) {
       }
       const needsParens =
         child.type !== "number" &&
+        child.type !== "num_var" &&
         !isPlainObject(child.attrMeta) &&
         child.type !== "linear_mul";
       return needsParens
@@ -356,8 +371,14 @@ export function renderFormulaHast(expr, decisions) {
       if (!isPlainObject(node.left) || !isPlainObject(node.right)) {
         throw new Error("CRITICAL: Invalid 'linear_mul' AST node in renderFormulaHast.");
       }
-      const lAtomic = node.left.type === "number" || isPlainObject(node.left.attrMeta);
-      const rAtomic = node.right.type === "number" || isPlainObject(node.right.attrMeta);
+      const lAtomic =
+        node.left.type === "number" ||
+        node.left.type === "num_var" ||
+        isPlainObject(node.left.attrMeta);
+      const rAtomic =
+        node.right.type === "number" ||
+        node.right.type === "num_var" ||
+        isPlainObject(node.right.attrMeta);
       const left = lAtomic
         ? renderAstTokens(node.left)
         : [buildParenElement("("), ...renderAstTokens(node.left), buildParenElement(")")];
@@ -504,14 +525,18 @@ export function resolveChoiceValue(node, metadata, resolved) {
       ? resolved.effectiveSelections[node.id]
       : decisionDef.selected;
 
-  if (!selectedId) {
+  if (selectedId === null || selectedId === undefined || selectedId === "") {
     return null;
   }
 
-  const optionDef = decisionDef.options[selectedId];
+  if (isNumericDecision(decisionDef)) {
+    return String(selectedId);
+  }
+
+  const optionDef = decisionDef.options ? decisionDef.options[String(selectedId)] : undefined;
   if (!optionDef) {
     throw new Error(
-      `CRITICAL: Selected option '${selectedId}' does not exist on decision '${node.id}'.`
+      `CRITICAL: Selected option '${String(selectedId)}' does not exist on decision '${node.id}'.`
     );
   }
 
@@ -687,21 +712,36 @@ export function createMdoToHastHandlers(context) {
       throw new Error(`CRITICAL: Unknown decision '${node.id}' during HAST rendering.`);
     }
 
+    const isNumeric = isNumericDecision(decisionDef);
     const effectiveId = resolved
       ? (resolved.effectiveSelections[node.id] ?? null)
       : (decisionDef.selected ?? null);
-    const selectedOption = effectiveId ? decisionDef.options[effectiveId] : undefined;
+    const selectedOption =
+      !isNumeric && typeof effectiveId === "string" && decisionDef.options
+        ? decisionDef.options[effectiveId]
+        : undefined;
     const isLocked = decisionDef.status === "locked";
     const isMaterialized = materializedSet.has(node.id);
     const hasImplied = Boolean(
-      resolved?.impliedSelections?.[node.id] ||
-        (resolved?.impliedBy?.[node.id]?.length && decisionDef.selected === null)
+      (resolved?.impliedSelections?.[node.id] !== null &&
+        resolved?.impliedSelections?.[node.id] !== undefined) ||
+        (resolved?.impliedBy?.[node.id]?.length && decisionDef.selected === null) ||
+        (resolved &&
+          !resolved.impliedSelections &&
+          effectiveId !== null &&
+          decisionDef.selected === null)
     );
     const conflicts = resolved?.decisionConflicts?.[node.id] ?? [];
     const hasConflict = conflicts.length > 0;
 
     if (isMaterialized) {
-      const resolvedLabel = selectedOption ? selectedOption.label : decisionDef.label || node.id;
+      const resolvedLabel = isNumeric
+        ? effectiveId !== null
+          ? String(effectiveId)
+          : decisionDef.label || node.id
+        : selectedOption
+          ? selectedOption.label
+          : decisionDef.label || node.id;
       /** @type {HastElement} */
       const el = {
         type: "element",
@@ -710,7 +750,7 @@ export function createMdoToHastHandlers(context) {
           className: ["mdo-decision", "mdo-decision-materialized"],
           dataDecisionId: node.id,
           dataMaterialized: "true",
-          dataSelected: effectiveId ?? "",
+          dataSelected: effectiveId !== null ? String(effectiveId) : "",
         },
         children: [
           {
@@ -732,6 +772,154 @@ export function createMdoToHastHandlers(context) {
     }
 
     const displayName = decisionDef.label || node.id;
+
+    if (isNumeric) {
+      const dom = getNumericDomainInfo(decisionDef);
+      const bounds = resolved?.numericBounds?.[node.id] ?? { min: dom.min, max: dom.max };
+      const feasibleMin = bounds.min;
+      const feasibleMax = bounds.max;
+      const boundsLabel = `[${feasibleMin}, ${feasibleMax}]`;
+      const numType = decisionDef.type === "number" ? "number" : "integer";
+      const curNum = typeof effectiveId === "number" ? effectiveId : null;
+      const prevVal = isLocked ? null : getAdjacentNumericValue(decisionDef, curNum, -1, bounds);
+      const nextVal = isLocked ? null : getAdjacentNumericValue(decisionDef, curNum, 1, bounds);
+
+      /** @type {string[]} */
+      const numPillClasses = ["mdo-decision-pill", "mdo-numeric-pill"];
+      if (hasConflict) {
+        numPillClasses.push("mdo-pill-conflict");
+      } else if (isLocked) {
+        numPillClasses.push("mdo-pill-locked");
+      } else if (hasImplied) {
+        numPillClasses.push("mdo-pill-implied");
+      } else if (curNum !== null) {
+        numPillClasses.push("mdo-pill-open");
+      } else {
+        numPillClasses.push("mdo-pill-undecided");
+      }
+
+      /** @type {HastElementContent[]} */
+      const groupChildren = [];
+      if (!isLocked) {
+        groupChildren.push({
+          type: "element",
+          tagName: "button",
+          properties: {
+            type: "button",
+            className: ["mdo-stepper-btn", "mdo-stepper-dec"],
+            dataDecisionId: node.id,
+            dataNumericStep: "dec",
+            ariaLabel: `Decrease ${displayName}`,
+            title: prevVal !== null ? `Step down to ${prevVal}` : `At minimum (${feasibleMin})`,
+            ...(prevVal === null ? { disabled: true } : {}),
+          },
+          children: [{ type: "text", value: "−" }],
+        });
+      }
+
+      groupChildren.push({
+        type: "element",
+        tagName: "button",
+        properties: {
+          type: "button",
+          className: ["mdo-numeric-trigger"],
+          dataDecisionId: node.id,
+          dataDecisionTrigger: node.id,
+          dataDecisionType: numType,
+          dataStatus: decisionDef.status,
+          dataSelected: curNum !== null ? String(curNum) : "",
+          dataImplied: hasImplied ? "true" : "false",
+          dataFeasibleMin: String(feasibleMin),
+          dataFeasibleMax: String(feasibleMax),
+          ariaHasPopup: "dialog",
+          ariaExpanded: "false",
+          title: isLocked
+            ? `Locked numeric decision (${curNum}) — click for options`
+            : `Adjust ${displayName} via slider or stepper (feasible ${boundsLabel})`,
+        },
+        children: [
+          ...(isLocked ? [buildLockIconElement()] : []),
+          {
+            type: "element",
+            tagName: "span",
+            properties: { className: ["mdo-pill-title"] },
+            children: [{ type: "text", value: `${displayName}: ` }],
+          },
+          {
+            type: "element",
+            tagName: "span",
+            properties: {
+              className: [
+                "mdo-pill-value",
+                "mdo-numeric-value",
+                ...(hasImplied ? ["mdo-pill-implied-tag"] : []),
+              ],
+            },
+            children: [
+              {
+                type: "text",
+                value: curNum !== null ? `${String(curNum)}${hasImplied ? " (implied)" : ""}` : "—",
+              },
+            ],
+          },
+          {
+            type: "element",
+            tagName: "span",
+            properties: { className: ["mdo-numeric-bounds"] },
+            children: [{ type: "text", value: ` ${boundsLabel}` }],
+          },
+        ],
+      });
+
+      if (!isLocked) {
+        groupChildren.push({
+          type: "element",
+          tagName: "button",
+          properties: {
+            type: "button",
+            className: ["mdo-stepper-btn", "mdo-stepper-inc"],
+            dataDecisionId: node.id,
+            dataNumericStep: "inc",
+            ariaLabel: `Increase ${displayName}`,
+            title: nextVal !== null ? `Step up to ${nextVal}` : `At maximum (${feasibleMax})`,
+            ...(nextVal === null ? { disabled: true } : {}),
+          },
+          children: [{ type: "text", value: "+" }],
+        });
+      }
+
+      /** @type {HastElement} */
+      const numEl = {
+        type: "element",
+        tagName: "mdo-decision",
+        properties: {
+          className: ["mdo-decision", "mdo-decision-numeric"],
+          dataDecisionId: node.id,
+          dataDecisionType: numType,
+          dataStatus: decisionDef.status,
+          dataSelected: curNum !== null ? String(curNum) : "",
+          dataImplied: hasImplied ? "true" : "false",
+          dataMin: String(dom.min),
+          dataMax: String(dom.max),
+          dataFeasibleMin: String(feasibleMin),
+          dataFeasibleMax: String(feasibleMax),
+        },
+        children: [
+          {
+            type: "element",
+            tagName: "span",
+            properties: {
+              className: numPillClasses,
+              dataDecisionId: node.id,
+            },
+            children: groupChildren,
+          },
+        ],
+      };
+      state.patch(node, numEl);
+      return numEl;
+    }
+
     const isBoolean = decisionDef.type === "boolean";
 
     if (isBoolean) {
@@ -763,7 +951,9 @@ export function createMdoToHastHandlers(context) {
       if (isLocked) {
         boolBtnChildren.push(buildLockIconElement());
       }
-      boolBtnChildren.push(buildTriStateCheckboxElement(effectiveId, hasImplied));
+      boolBtnChildren.push(
+        buildTriStateCheckboxElement(typeof effectiveId === "string" ? effectiveId : null, hasImplied)
+      );
       boolBtnChildren.push({
         type: "element",
         tagName: "span",
@@ -1401,7 +1591,7 @@ function formatCompactBranchLabel(expr, readable, sharedDecisionId, metadata) {
  * @param {HastElement[]} group
  * @param {string} groupId
  * @param {ValidatedMdoMetadata} metadata
- * @param {Record<string, string | null>} selections
+ * @param {Record<string, string | number | null>} selections
  * @returns {HastElement}
  */
 function buildWhenGroupElement(group, groupId, metadata, selections) {
@@ -1777,7 +1967,7 @@ function buildInlineWhenGroupElement(group, groupId, groupInfo, metadata) {
  * Partitions a contiguous run of contingent `<mdo-when>` elements into mutually exclusive groups.
  * @param {Array<{ index: number, el: HastElement, hadLeadingSpace: boolean }>} run
  * @param {ValidatedMdoMetadata} metadata
- * @param {Record<string, string | null>} selections
+ * @param {Record<string, string | number | null>} selections
  * @returns {Array<Array<{ index: number, el: HastElement, hadLeadingSpace: boolean }>>}
  */
 function partitionContingentWhenRun(run, metadata, selections) {
@@ -1812,7 +2002,7 @@ function partitionContingentWhenRun(run, metadata, selections) {
  * mutual-exclusion and exhaustiveness checks.
  * @param {HastRoot} hastTree
  * @param {ValidatedMdoMetadata} metadata
- * @param {Record<string, string | null>} selections
+ * @param {Record<string, string | number | null>} selections
  * @returns {HastRoot}
  */
 function groupContingentWhenBlocks(hastTree, metadata, selections) {

@@ -32,6 +32,12 @@ export {
   evaluateOptionCandidate,
   canLockDecision,
   evaluateConstraintAstKleene,
+  isNumericDecision,
+  getNumericDomainInfo,
+  getNumericValueAtIndex,
+  getNumericIndexOfValue,
+  isNumericDecisionValueValid,
+  getAdjacentNumericValue,
 } from "./sat-solver.mjs";
 
 export {

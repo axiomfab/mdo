@@ -461,7 +461,7 @@ test("validateMdoMetadata & resolveDecisionState — supports type: boolean deci
           bad: { label: "Bad", type: "tristate", status: "open", selected: null },
         },
       }),
-    /must be 'choice' or 'boolean'/
+    /must be 'choice', 'boolean', 'integer', or 'number'/
   );
 
   // Rejects non-boolean option keys on boolean decision
@@ -480,5 +480,152 @@ test("validateMdoMetadata & resolveDecisionState — supports type: boolean deci
         },
       }),
     /only allows 'true' and 'false' option keys/
+  );
+});
+
+test("validateMdoMetadata & resolveDecisionState — supports bounded integer and discrete numeric decisions (min/max/step & values) and rejects invalid numeric configs", () => {
+  const meta = {
+    title: "Numeric Decisions Spec",
+    version: "1.0.0",
+    decisions: {
+      replicas: {
+        label: "Replica Count",
+        type: "integer",
+        min: 0,
+        max: 10,
+        step: 2,
+        status: "open",
+        selected: 0,
+        attributes: { cost: 2.5 },
+      },
+      batch_size: {
+        label: "Batch Size",
+        values: [64, 16, 32, 8],
+        status: "open",
+        selected: null,
+      },
+      voltage: {
+        label: "Rail Voltage",
+        min: 1.5,
+        max: 3.5,
+        step: 0.5,
+        status: "locked",
+        selected: 2.5,
+      },
+    },
+    constraints: [
+      "replicas * 2.5 + voltage <= 15",
+      "sum(cost) <= 20",
+      "replicas == 0 => batch_size == 8",
+    ],
+  };
+
+  const validated = validateMdoMetadata(meta);
+  assert.equal(validated.decisions.replicas.type, "integer");
+  assert.equal(validated.decisions.replicas.selected, 0);
+  assert.equal(validated.decisions.replicas.step, 2);
+  assert.equal(validated.decisions.batch_size.type, "integer");
+  assert.deepEqual(validated.decisions.batch_size.values, [8, 16, 32, 64]);
+  assert.equal(validated.decisions.voltage.type, "number");
+  assert.equal(validated.decisions.voltage.selected, 2.5);
+
+  // Zero selection (`replicas: 0`) triggers SAT/PB implication `batch_size == 8`
+  const resolved = resolveDecisionState(validated);
+  assert.equal(resolved.isSatisfiable, true);
+  assert.equal(resolved.effectiveSelections.replicas, 0);
+  assert.equal(resolved.effectiveSelections.batch_size, 8);
+  assert.equal(resolved.impliedSelections.batch_size, 8);
+  assert.deepEqual(resolved.numericBounds?.replicas, {
+    min: 0,
+    max: 4,
+    viableValues: [0, 2, 4],
+  });
+
+  // Numeric overrides work cleanly and reject out-of-domain values
+  const overridden = resolveDecisionState(validated, { replicas: 4, batch_size: 32 });
+  assert.equal(overridden.effectiveSelections.replicas, 4);
+  assert.equal(overridden.effectiveSelections.batch_size, 32);
+  assert.equal(overridden.isSatisfiable, true);
+
+  assert.throws(
+    () => resolveDecisionState(validated, { replicas: 3 }),
+    /outside allowed numeric domain/
+  );
+  // @ts-expect-error testing runtime check
+  assert.throws(
+    () => resolveDecisionState(validated, { replicas: "4" }),
+    { name: "TypeError", message: /must be a valid domain number or null/ }
+  );
+
+  // Strict schema failure paths
+  assert.throws(
+    () =>
+      validateMdoMetadata({
+        title: "Bad Int",
+        decisions: {
+          x: { label: "X", type: "integer", min: 0.5, max: 5, status: "open", selected: null },
+        },
+      }),
+    /min must be a safe integer/
+  );
+  assert.throws(
+    () =>
+      validateMdoMetadata({
+        title: "Bad Range",
+        decisions: {
+          x: { label: "X", type: "integer", min: 5, max: 5, status: "open", selected: null },
+        },
+      }),
+    /strictly greater than min/
+  );
+  assert.throws(
+    () =>
+      validateMdoMetadata({
+        title: "Bad Step Alignment",
+        decisions: {
+          x: { label: "X", type: "integer", min: 0, max: 10, step: 3, status: "open", selected: null },
+        },
+      }),
+    /exact multiple of step/
+  );
+  assert.throws(
+    () =>
+      validateMdoMetadata({
+        title: "Mixed Values & Min",
+        decisions: {
+          x: { label: "X", type: "integer", min: 1, values: [1, 2], status: "open", selected: null },
+        },
+      }),
+    /cannot combine 'values' with 'min', 'max', or 'step'/
+  );
+  assert.throws(
+    () =>
+      validateMdoMetadata({
+        title: "Duplicate Values",
+        decisions: {
+          x: { label: "X", type: "integer", values: [2, 4, 2], status: "open", selected: null },
+        },
+      }),
+    /duplicate value 2/
+  );
+  assert.throws(
+    () =>
+      validateMdoMetadata({
+        title: "Out of Domain Selected",
+        decisions: {
+          x: { label: "X", type: "integer", min: 1, max: 5, status: "open", selected: 9 },
+        },
+      }),
+    /outside allowed domain/
+  );
+  assert.throws(
+    () =>
+      validateMdoMetadata({
+        title: "Locked Null",
+        decisions: {
+          x: { label: "X", type: "integer", min: 1, max: 5, status: "locked", selected: null },
+        },
+      }),
+    /status 'locked' but selected is null/
   );
 });

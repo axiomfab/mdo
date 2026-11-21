@@ -51,7 +51,7 @@ function addConstraintDecisionIds(astNode, targetSet) {
 
 /**
  * Unified transform plugin validating custom MDO AST nodes and attaching `mdoConstraintGraph` to `file.data`.
- * @param {{ metadata?: unknown, overrides?: Record<string, string | null> }} [options={}]
+ * @param {{ metadata?: unknown, overrides?: Record<string, string | number | boolean | null> }} [options={}]
  * @returns {(tree: MdastRoot, file: VFile) => void}
  */
 export function remarkConstraintGraph(options = {}) {
@@ -199,7 +199,7 @@ export function remarkConstraintGraph(options = {}) {
     const { domainClauses, constraintRules, pbRules } = compileMdoClauses(mergedMeta);
     const resolved = resolveDecisionState(
       mergedMeta,
-      /** @type {Record<string, string | null>} */ (options.overrides || {})
+      /** @type {Record<string, string | number | boolean | null>} */ (options.overrides || {})
     );
 
     /** @type {MdoConstraintGraph} */

@@ -644,3 +644,73 @@ decisions:
   assert.match(selectedHtml, /Pan-fry <code class="mdo-inline-code">1 cm<\/code> cubes\./);
   assert.doesNotMatch(selectedHtml, /No potato prep needed\./);
 });
+
+test("renderMdastToHtml & renderFormulaHtml — renders numeric stepper/slider pills with feasible [min, max] bounds and implied vs. explicit states", () => {
+  const numDoc = `---
+title: "Numeric Stepper HAST Spec"
+version: "0.1.0"
+decisions:
+  replicas:
+    label: "Replicas"
+    type: integer
+    min: 1
+    max: 10
+    status: open
+    selected: null
+  shards:
+    label: "Shards"
+    type: integer
+    min: 1
+    max: 100
+    status: open
+    selected: null
+  mode:
+    label: "Mode"
+    status: open
+    selected: single
+    options:
+      single:
+        label: "Single"
+      cluster:
+        label: "Cluster"
+constraints:
+  - "replicas * 2.5 <= 15"
+  - "mode == single => shards == 1"
+---
+
+Deploy <Decision id="replicas" /> replicas and <Decision id="shards" /> shards (<Choice id="shards" />).
+`;
+
+  const parsed = parseMdoAst(numDoc);
+  const html = renderMdastToHtml(parsed.tree, {
+    metadata: parsed.metadata,
+    resolved: parsed.constraintGraph.resolved,
+  });
+
+  // Undecided replicas shows feasible [1, 6] bounds (narrowed from [1, 10] by replicas * 2.5 <= 15) and stepper buttons
+  assert.match(html, /data-decision-id="replicas"[^>]*data-min="1"[^>]*data-max="10"[^>]*data-feasible-min="1"[^>]*data-feasible-max="6"/);
+  assert.match(html, /class="mdo-decision-pill mdo-numeric-pill mdo-pill-undecided"[^>]*data-decision-id="replicas"/);
+  assert.match(html, /<span class="mdo-numeric-bounds"> \[1, 6\]<\/span>/);
+  assert.match(html, /data-decision-id="replicas"[^>]*data-numeric-step="dec"/);
+  assert.match(html, /data-decision-id="replicas"[^>]*data-numeric-step="inc"/);
+
+  // Implied shards == 1 renders mdo-pill-implied with "(implied)" and disabled boundary steppers
+  assert.match(html, /class="mdo-decision-pill mdo-numeric-pill mdo-pill-implied"[^>]*data-decision-id="shards"/);
+  assert.match(html, /1 \(implied\)/);
+  assert.match(html, /<mdo-choice[^>]*data-choice-id="shards"[^>]*data-resolved="true"/);
+
+  // Explicit selection renders mdo-pill-open while preserving feasible [1, 6] bounds
+  const parsedExplicit = parseMdoAst(numDoc, { overrides: { replicas: 6 } });
+  const htmlExplicit = renderMdastToHtml(parsedExplicit.tree, {
+    metadata: parsedExplicit.metadata,
+    resolved: parsedExplicit.constraintGraph.resolved,
+  });
+  assert.match(htmlExplicit, /class="mdo-decision-pill mdo-numeric-pill mdo-pill-open"[^>]*data-decision-id="replicas"/);
+  assert.match(htmlExplicit, /<span class="mdo-pill-value mdo-numeric-value">6<\/span><span class="mdo-numeric-bounds"> \[1, 6\]<\/span>/);
+  assert.match(htmlExplicit, /data-decision-id="replicas" data-numeric-step="inc"[^>]*disabled/);
+
+  // Formula rendering for numeric decision variable
+  const fHtml = renderFormulaHtml("replicas * 2.5 <= 15", parsed.metadata.decisions);
+  assert.match(fHtml, /data-decision-id="replicas"/);
+  assert.match(fHtml, /Replicas/);
+});

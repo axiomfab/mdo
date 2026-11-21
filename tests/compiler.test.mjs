@@ -2199,3 +2199,199 @@ test("renderInteractiveHtml VM — renders tri-state boolean checkboxes, cycles 
   clickBool();
   assert.match(ctx.computeLiveOutput(), /enable_tls:[\s\S]*?selected:\s*null\n/);
 });
+
+test("renderInteractiveHtml VM & CLI — bounded integer/numeric stepper, slider, quick-pick chips, implied bounds, and scalar .md compilation", () => {
+  const numDoc = [
+    "---",
+    'title: "Cluster Scaling Spec"',
+    'version: "1.0.0"',
+    "decisions:",
+    "  replicas:",
+    '    label: "Replicas"',
+    "    type: integer",
+    "    min: 1",
+    "    max: 10",
+    "    step: 1",
+    "    status: open",
+    "    selected: null",
+    "    attributes:",
+    "      cost: 2.5",
+    "  batch_size:",
+    '    label: "Batch Size"',
+    "    values: [8, 16, 32, 64]",
+    "    status: open",
+    "    selected: 16",
+    "  workers:",
+    '    label: "Worker Pool"',
+    "    type: integer",
+    "    min: 0",
+    "    max: 200",
+    "    step: 5",
+    "    status: open",
+    "    selected: 20",
+    "constraints:",
+    '  - "replicas * 2.5 <= 15"',
+    '  - "sum(cost) <= 15"',
+    '  - "batch_size == 64 => workers >= 100"',
+    "---",
+    "",
+    'Run <Decision id="replicas" /> replicas (cost $<Value format="0.00">replicas * 2.5</Value>), batch <Decision id="batch_size" />, pool <Decision id="workers" />.',
+    "",
+  ].join("\n");
+
+  const html = renderInteractiveHtml(numDoc);
+  assert.match(html, /mdo-numeric-pill mdo-pill-undecided/);
+  assert.match(html, /\[1, 6\]/);
+  assert.match(html, /2\.50 – 15\.00/);
+
+  const scriptMatch = html.match(/<script>([\s\S]*?)<\/script>/);
+  assert.ok(scriptMatch);
+
+  const elements = new Map();
+  const makeClassList = () => {
+    const set = new Set();
+    return {
+      add: (...cls) => cls.forEach((c) => set.add(c)),
+      remove: (...cls) => cls.forEach((c) => set.delete(c)),
+      toggle: (c, force) => {
+        if (force === undefined) {
+          if (set.has(c)) { set.delete(c); return false; }
+          set.add(c); return true;
+        }
+        if (force) set.add(c); else set.delete(c);
+        return Boolean(force);
+      },
+      contains: (c) => set.has(c),
+    };
+  };
+  const getEl = (id) => {
+    if (!elements.has(id)) {
+      elements.set(id, {
+        id,
+        innerHTML: "",
+        textContent: "",
+        value: "",
+        checked: false,
+        disabled: false,
+        classList: makeClassList(),
+        style: {},
+        addEventListener() {},
+        querySelectorAll() { return []; },
+        querySelector() { return null; },
+        getBoundingClientRect: () => ({ left: 10, right: 160, top: 10, bottom: 30, width: 150, height: 20 }),
+      });
+    }
+    return elements.get(id);
+  };
+  const docStub = {
+    body: { classList: makeClassList() },
+    _listeners: {},
+    getElementById: getEl,
+    querySelectorAll: () => [],
+    querySelector: () => null,
+    addEventListener(type, fn) {
+      if (!docStub._listeners[type]) docStub._listeners[type] = [];
+      docStub._listeners[type].push(fn);
+    },
+  };
+  const ctx = vm.createContext({
+    URLSearchParams,
+    window: { addEventListener() {}, innerWidth: 1200, innerHeight: 800, MDO_INTERACTIVE_CONFIG: {} },
+    document: docStub,
+    _listeners: docStub._listeners,
+    setTimeout,
+    clearTimeout,
+    console,
+  });
+  vm.runInContext(scriptMatch[1], ctx);
+
+  const fireClick = (stubEl, matchSelector) => {
+    for (const handler of ctx._listeners.click || []) {
+      handler({
+        target: {
+          closest(sel) {
+            return sel.includes(matchSelector) ? stubEl : null;
+          },
+        },
+      });
+    }
+  };
+
+  // 1. Click inline increment stepper on undecided `replicas` -> selects feasible min `1`, then `2`
+  const incReplicas = {
+    disabled: false,
+    getAttribute(attr) {
+      if (attr === "data-decision-id") return "replicas";
+      if (attr === "data-numeric-step") return "inc";
+      return null;
+    },
+  };
+  fireClick(incReplicas, "[data-numeric-step]");
+  assert.match(ctx.computeLiveOutput(), /replicas:[\s\S]*?selected:\s*1\n/);
+  fireClick(incReplicas, "[data-numeric-step]");
+  assert.match(ctx.computeLiveOutput(), /replicas:[\s\S]*?selected:\s*2\n/);
+
+  // 2. Open numeric decision popover for `replicas` & `batch_size` -> renders range slider, feasible bounds, and quick-pick chips
+  const triggerBtn = {
+    getAttribute(attr) {
+      if (attr === "data-decision-trigger") return "replicas";
+      if (attr === "data-decision-type") return "integer";
+      return null;
+    },
+    classList: makeClassList(),
+    getBoundingClientRect: () => ({ left: 20, right: 160, top: 40, bottom: 60 }),
+  };
+  fireClick(triggerBtn, "[data-decision-trigger]");
+  assert.match(getEl("decision-menu").innerHTML, /type="range"[^>]*data-numeric-slider="replicas"/);
+  assert.match(getEl("decision-menu").innerHTML, /feasible \[1, 6\]/);
+  assert.match(getEl("decision-menu").innerHTML, /data-clear-decision="replicas"/);
+
+  // 3. Move range slider for `workers` (`value` mode) to `125`
+  const workersSlider = {
+    disabled: false,
+    value: "125",
+    getAttribute(attr) {
+      if (attr === "data-numeric-slider") return "workers";
+      if (attr === "data-slider-mode") return "value";
+      return null;
+    },
+  };
+  for (const handler of ctx._listeners.change || []) {
+    handler({ target: workersSlider });
+  }
+  assert.match(ctx.computeLiveOutput(), /workers:[\s\S]*?selected:\s*125\n/);
+
+  // 4. Move discrete slider for `batch_size` (`index` mode, index 3 -> 64)
+  const batchSlider = {
+    disabled: false,
+    value: "3",
+    getAttribute(attr) {
+      if (attr === "data-numeric-slider") return "batch_size";
+      if (attr === "data-slider-mode") return "index";
+      return null;
+    },
+  };
+  for (const handler of ctx._listeners.input || []) {
+    handler({ target: batchSlider });
+  }
+  assert.match(ctx.computeLiveOutput(), /batch_size:[\s\S]*?selected:\s*64\n/);
+
+  // Under batch_size == 64, workers feasible bounds narrow to [100, 200]!
+  assert.match(getEl("pane-interactive").innerHTML, /\[100, 200\]/);
+
+  // 5. Compile resolved document to plain .md with scalar numbers and formatted <Value>
+  const compiledMd = compileToMarkdown(ctx.computeLiveOutput());
+  assert.match(compiledMd, /Run 2 replicas \(cost \$5\.00\), batch 64, pool 125\./);
+  assert.match(compiledMd, /### Decision — Replicas: 2/);
+  assert.match(compiledMd, /### Decision — Batch Size: 64/);
+  assert.match(compiledMd, /### Decision — Worker Pool: 125/);
+
+  // 6. Clear `replicas` back to `selected: null`
+  const clearReplicasBtn = {
+    getAttribute(attr) {
+      return attr === "data-clear-decision" ? "replicas" : null;
+    },
+  };
+  fireClick(clearReplicasBtn, "[data-clear-decision]");
+  assert.match(ctx.computeLiveOutput(), /replicas:[\s\S]*?selected:\s*null\n/);
+});

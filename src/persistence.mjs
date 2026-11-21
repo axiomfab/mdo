@@ -11,6 +11,8 @@ import { computeConfidencePercentages } from "./schema.mjs";
 import {
   parseConstraintExpr,
   collectConstraintDecisionIds,
+  isNumericDecision,
+  isNumericDecisionValueValid,
 } from "./sat-solver.mjs";
 import { resolveChoiceValue } from "./rehype-mdo.mjs";
 import {
@@ -77,21 +79,25 @@ function assertParsedAst(parsedAst, caller) {
 
 /**
  * Formats an option ID or nullable scalar for clean single-line YAML frontmatter replacement.
- * @param {string | boolean | null} value
- * @param {boolean} [isBooleanDecision=false]
+ * @param {string | number | boolean | null} value
+ * @param {"choice" | "boolean" | "integer" | "number"} [decisionType="choice"]
  * @returns {string}
  */
-function formatSelectedYamlScalar(value, isBooleanDecision = false) {
+function formatSelectedYamlScalar(value, decisionType = "choice") {
   if (value === null) {
     return "null";
   }
-  if (isBooleanDecision) {
+  if (decisionType === "boolean") {
     if (value === true || value === "true") {
       return "true";
     }
     if (value === false || value === "false") {
       return "false";
     }
+  }
+  if (decisionType === "integer" || decisionType === "number") {
+    const num = Number(value);
+    return String(Object.is(num, -0) ? 0 : num);
   }
   const strValue = String(value);
   if (/^[a-zA-Z0-9_-]+$/.test(strValue) && !RESERVED_YAML_WORDS.has(strValue.toLowerCase()) && !/^-?\d+(\.\d+)?$/.test(strValue)) {
@@ -183,10 +189,10 @@ export function applyOffsetEdits(rawSource, edits) {
 }
 
 /**
- * Splices an updated `selected` option (or `null`) into frontmatter via exact offsets.
+ * Splices an updated `selected` option or scalar number (or `null`) into frontmatter via exact offsets.
  * @param {string} rawSource
  * @param {string} decisionId
- * @param {string | boolean | null} selectedOptionId
+ * @param {string | number | boolean | null} selectedOptionId
  * @param {ParsedMdoAstResult} parsedAst
  * @returns {{ output: string, edits: OffsetEdit[] }}
  */
@@ -203,27 +209,48 @@ export function spliceDecisionSelection(rawSource, decisionId, selectedOptionId,
   if (!decisionDef) {
     throw new Error(`CRITICAL: Unknown decision '${decisionId}' in spliceDecisionSelection.`);
   }
-  const isBoolean = decisionDef.type === "boolean";
-  const normalizedSelected =
-    isBoolean && typeof selectedOptionId === "boolean"
-      ? selectedOptionId
-        ? "true"
-        : "false"
-      : selectedOptionId;
-
-  if (normalizedSelected !== null && (typeof normalizedSelected !== "string" || !normalizedSelected.trim())) {
-    throw new TypeError("CRITICAL: selectedOptionId must be null or a non-empty string.");
-  }
   if (decisionDef.status === "locked") {
     throw new Error(`CRITICAL: Decision '${decisionId}' is locked and cannot change selection.`);
   }
-  if (
-    normalizedSelected !== null &&
-    !Object.prototype.hasOwnProperty.call(decisionDef.options, normalizedSelected)
-  ) {
-    throw new Error(
-      `CRITICAL: Option '${normalizedSelected}' does not exist on decision '${decisionId}'.`
-    );
+
+  const decisionType = decisionDef.type ?? "choice";
+  /** @type {string | number | null} */
+  let normalizedSelected;
+  if (isNumericDecision(decisionDef)) {
+    if (selectedOptionId === null) {
+      normalizedSelected = null;
+    } else if (typeof selectedOptionId === "number" && Number.isFinite(selectedOptionId)) {
+      if (!isNumericDecisionValueValid(decisionDef, selectedOptionId)) {
+        throw new Error(
+          `CRITICAL: Value '${selectedOptionId}' is outside allowed domain for decision '${decisionId}'.`
+        );
+      }
+      normalizedSelected = Object.is(selectedOptionId, -0) ? 0 : selectedOptionId;
+    } else {
+      throw new TypeError(
+        `CRITICAL: selectedOptionId for numeric decision '${decisionId}' must be null or a finite number.`
+      );
+    }
+  } else {
+    const isBoolean = decisionType === "boolean";
+    const candidate =
+      isBoolean && typeof selectedOptionId === "boolean"
+        ? selectedOptionId
+          ? "true"
+          : "false"
+        : selectedOptionId;
+    if (candidate !== null && (typeof candidate !== "string" || !candidate.trim())) {
+      throw new TypeError("CRITICAL: selectedOptionId must be null or a non-empty string.");
+    }
+    if (
+      candidate !== null &&
+      (!decisionDef.options || !Object.prototype.hasOwnProperty.call(decisionDef.options, candidate))
+    ) {
+      throw new Error(
+        `CRITICAL: Option '${candidate}' does not exist on decision '${decisionId}'.`
+      );
+    }
+    normalizedSelected = candidate;
   }
 
   const decOffsets = ast.frontmatterOffsets.decisions[decisionId];
@@ -231,7 +258,7 @@ export function spliceDecisionSelection(rawSource, decisionId, selectedOptionId,
     throw new Error(`CRITICAL: Missing frontmatter offsets for decision '${decisionId}'.`);
   }
 
-  const formatted = formatSelectedYamlScalar(normalizedSelected, isBoolean);
+  const formatted = formatSelectedYamlScalar(normalizedSelected, decisionType);
   const eol = ast.frontmatterOffsets.eol;
   /** @type {OffsetEdit} */
   const edit = decOffsets.selected
@@ -254,11 +281,11 @@ export function spliceDecisionSelection(rawSource, decisionId, selectedOptionId,
  * Helper building non-overlapping frontmatter edits for updating/inserting a decision's fields.
  * @param {DecisionFieldOffsets} decOffsets
  * @param {"\n" | "\r\n"} eol
- * @param {{ status?: "open" | "locked", selected?: string | null, rationale?: string }} fields
- * @param {boolean} [isBooleanDecision=false]
+ * @param {{ status?: "open" | "locked", selected?: string | number | null, rationale?: string }} fields
+ * @param {"choice" | "boolean" | "integer" | "number"} [decisionType="choice"]
  * @returns {OffsetEdit[]}
  */
-function buildDecisionFieldEdits(decOffsets, eol, fields, isBooleanDecision = false) {
+function buildDecisionFieldEdits(decOffsets, eol, fields, decisionType = "choice") {
   /** @type {OffsetEdit[]} */
   const edits = [];
   /** @type {string[]} */
@@ -277,7 +304,7 @@ function buildDecisionFieldEdits(decOffsets, eol, fields, isBooleanDecision = fa
   }
 
   if (fields.selected !== undefined) {
-    const formatted = formatSelectedYamlScalar(fields.selected, isBooleanDecision);
+    const formatted = formatSelectedYamlScalar(fields.selected, decisionType);
     if (decOffsets.selected) {
       edits.push({
         startOffset: decOffsets.selected.startOffset,
@@ -318,7 +345,7 @@ function buildDecisionFieldEdits(decOffsets, eol, fields, isBooleanDecision = fa
  * @param {string} rawSource
  * @param {string} decisionId
  * @param {"open" | "locked"} nextStatus
- * @param {{ parsedAst?: ParsedMdoAstResult, selected?: string | null, rationale?: string }} [options={}]
+ * @param {{ parsedAst?: ParsedMdoAstResult, selected?: string | number | boolean | null, rationale?: string }} [options={}]
  * @returns {{ output: string, edits: OffsetEdit[] }}
  */
 export function spliceDecisionStatus(rawSource, decisionId, nextStatus, options = {}) {
@@ -346,26 +373,43 @@ export function spliceDecisionStatus(rawSource, decisionId, nextStatus, options 
     throw new Error(`CRITICAL: Unknown decision '${decisionId}' in spliceDecisionStatus.`);
   }
 
-  const isBoolean = decisionDef.type === "boolean";
-  /** @type {string | null | undefined} */
+  const decisionType = decisionDef.type ?? "choice";
+  /** @type {string | number | null | undefined} */
   let normalizedSelected = undefined;
   if (options.selected !== undefined) {
-    normalizedSelected =
-      isBoolean && typeof options.selected === "boolean"
-        ? options.selected
-          ? "true"
-          : "false"
-        : options.selected;
-    if (normalizedSelected !== null && (typeof normalizedSelected !== "string" || !normalizedSelected.trim())) {
-      throw new TypeError("CRITICAL: options.selected must be null or a non-empty string.");
-    }
-    if (
-      normalizedSelected !== null &&
-      !Object.prototype.hasOwnProperty.call(decisionDef.options, normalizedSelected)
-    ) {
-      throw new Error(
-        `CRITICAL: Option '${normalizedSelected}' does not exist on decision '${decisionId}'.`
-      );
+    if (isNumericDecision(decisionDef)) {
+      if (options.selected === null) {
+        normalizedSelected = null;
+      } else if (typeof options.selected === "number" && Number.isFinite(options.selected)) {
+        if (!isNumericDecisionValueValid(decisionDef, options.selected)) {
+          throw new Error(
+            `CRITICAL: Value '${options.selected}' is outside allowed domain for decision '${decisionId}'.`
+          );
+        }
+        normalizedSelected = Object.is(options.selected, -0) ? 0 : options.selected;
+      } else {
+        throw new TypeError("CRITICAL: options.selected must be null or a finite number.");
+      }
+    } else {
+      const isBoolean = decisionType === "boolean";
+      const candidate =
+        isBoolean && typeof options.selected === "boolean"
+          ? options.selected
+            ? "true"
+            : "false"
+          : options.selected;
+      if (candidate !== null && (typeof candidate !== "string" || !candidate.trim())) {
+        throw new TypeError("CRITICAL: options.selected must be null or a non-empty string.");
+      }
+      if (
+        candidate !== null &&
+        (!decisionDef.options || !Object.prototype.hasOwnProperty.call(decisionDef.options, candidate))
+      ) {
+        throw new Error(
+          `CRITICAL: Option '${candidate}' does not exist on decision '${decisionId}'.`
+        );
+      }
+      normalizedSelected = candidate;
     }
   }
   if (options.rationale !== undefined && typeof options.rationale !== "string") {
@@ -373,7 +417,7 @@ export function spliceDecisionStatus(rawSource, decisionId, nextStatus, options 
   }
 
   const effectiveSelected = normalizedSelected !== undefined ? normalizedSelected : decisionDef.selected;
-  if (nextStatus === "locked" && effectiveSelected === null) {
+  if (nextStatus === "locked" && (effectiveSelected === null || effectiveSelected === undefined)) {
     throw new Error(
       `CRITICAL: Cannot lock decision '${decisionId}' when no option is selected.`
     );
@@ -392,7 +436,7 @@ export function spliceDecisionStatus(rawSource, decisionId, nextStatus, options 
       selected: normalizedSelected,
       rationale: options.rationale,
     },
-    isBoolean
+    decisionType
   );
 
   return { output: applyOffsetEdits(rawSource, edits), edits };
@@ -557,7 +601,7 @@ function findNextStartOffset(children, startIndex, maxCeiling) {
  * @param {OffsetEdit[]} bodyEdits
  * @param {boolean} allowUndecided
  * @param {boolean} isFullyMaterialized
- * @param {Record<string, string | null>} fixedForMaterialization
+ * @param {Record<string, string | number | null>} fixedForMaterialization
  * @returns {void}
  */
 function collectBodyMaterializationEdits(
@@ -587,15 +631,21 @@ function collectBodyMaterializationEdits(
           throw new Error(`CRITICAL: DecisionNode '${child.id}' is missing exact source offsets.`);
         }
         const optId = resolved.effectiveSelections[child.id];
-        if (!optId && !allowUndecided) {
+        if ((optId === null || optId === undefined) && !allowUndecided) {
           throw new Error(
             `CRITICAL: Cannot materialize decision '${child.id}' because no option is selected or implied.`
           );
         }
         const decDef = metadata.decisions[child.id];
-        const newText = optId
-          ? `**${decDef.options[optId].label}**`
-          : `**[OPEN: ${decDef.label || child.id}]**`;
+        const isNumeric = isNumericDecision(decDef);
+        const newText =
+          optId !== null && optId !== undefined
+            ? isNumeric
+              ? String(optId)
+              : `**${/** @type {Record<string, import("./ast-types.d.ts").MdoOptionConfig>} */ (decDef.options)[String(optId)].label}**`
+            : isNumeric
+              ? `[OPEN: ${decDef.label || child.id}]`
+              : `**[OPEN: ${decDef.label || child.id}]**`;
         bodyEdits.push({ startOffset, endOffset, newText });
         cursorFloor = Math.max(cursorFloor, endOffset);
       }
@@ -825,8 +875,8 @@ function collectBodyMaterializationEdits(
 }
 
 /**
- * Formats an option's `attributes` map into a compact `key: value` comma-separated summary string.
- * @param {import("./ast-types.d.ts").MdoOptionConfig} opt
+ * Formats an option's or numeric decision's `attributes` map into a compact `key: value` comma-separated summary string.
+ * @param {{ attributes?: Record<string, import("./ast-types.d.ts").MdoAttributeValue> }} opt
  * @returns {string}
  */
 function formatOptionAttributesSummary(opt) {
@@ -886,17 +936,40 @@ function buildDecisionRecordsSection(metadata, resolved, materializedIds, eol) {
   for (const id of materializedIds) {
     const dec = metadata.decisions[id];
     const optId = resolved.effectiveSelections[id];
-    if (!optId) {
+    if (optId === null || optId === undefined) {
       continue;
     }
-    const confidencePctMap = computeConfidencePercentages(dec);
-    const chosen = dec.options[optId];
-    const chosenPct = confidencePctMap ? confidencePctMap[optId] : undefined;
-    const chosenAttrs = formatOptionAttributesSummary(chosen);
-    const rejected = Object.entries(dec.options)
-      .filter(([k]) => k !== optId)
-      .map(([k, o]) => formatRejectedAlternativeLine(o, confidencePctMap ? confidencePctMap[k] : undefined));
     const statusLabel = dec.status === "locked" ? "Locked" : "Tentative";
+    if (isNumericDecision(dec)) {
+      const domainDesc = Array.isArray(dec.values)
+        ? `[${dec.values.join(", ")}]`
+        : dec.step !== undefined && dec.step !== 1
+          ? `[${dec.min}, ${dec.max}] (step ${dec.step})`
+          : `[${dec.min}, ${dec.max}]`;
+      const chosenAttrs = formatOptionAttributesSummary(dec);
+      const numLines = [
+        `### Decision — ${dec.label}: ${String(optId)}`,
+        `- **Status:** ${statusLabel}`,
+        `- **Domain:** ${domainDesc}`,
+        ...(chosenAttrs ? [`- **Attributes:** ${chosenAttrs}`] : []),
+        ...(dec.rationale && dec.rationale.trim() ? [`- **Rationale:** ${dec.rationale.trim()}`] : []),
+      ];
+      blocks.push(numLines.join(eol));
+      continue;
+    }
+    const decOptions = /** @type {Record<string, import("./ast-types.d.ts").MdoOptionConfig>} */ (
+      dec.options
+    );
+    const chosenKey = String(optId);
+    const confidencePctMap = computeConfidencePercentages(
+      /** @type {{ confidence?: Record<string, number>, options: Record<string, unknown> }} */ (dec)
+    );
+    const chosen = decOptions[chosenKey];
+    const chosenPct = confidencePctMap ? confidencePctMap[chosenKey] : undefined;
+    const chosenAttrs = formatOptionAttributesSummary(chosen);
+    const rejected = Object.entries(decOptions)
+      .filter(([k]) => k !== chosenKey)
+      .map(([k, o]) => formatRejectedAlternativeLine(o, confidencePctMap ? confidencePctMap[k] : undefined));
     const lines = [
       `### Decision — ${dec.label}: ${chosen.label}`,
       `- **Status:** ${statusLabel}`,
@@ -1007,7 +1080,7 @@ export function spliceMaterializeDecisions(rawSource, options = {}) {
   }
   if (!allowUndecided) {
     for (const id of materializedIds) {
-      if (!resolved.effectiveSelections[id]) {
+      if (resolved.effectiveSelections[id] === null || resolved.effectiveSelections[id] === undefined) {
         throw new Error(
           `CRITICAL: Cannot materialize decision '${id}' because no option is selected or implied.`
         );
@@ -1052,7 +1125,7 @@ export function spliceMaterializeDecisions(rawSource, options = {}) {
     for (const remId of remainingIds) {
       const remDef = metadata.decisions[remId];
       const impliedOpt = resolved.effectiveSelections[remId];
-      if (remDef.selected === null && impliedOpt !== null) {
+      if (remDef.selected === null && impliedOpt !== null && impliedOpt !== undefined) {
         const remOffsets = frontmatterOffsets.decisions[remId];
         if (!remOffsets) {
           throw new Error(`CRITICAL: Missing frontmatter offsets for remaining decision '${remId}'.`);
@@ -1064,7 +1137,7 @@ export function spliceMaterializeDecisions(rawSource, options = {}) {
             {
               selected: impliedOpt,
             },
-            remDef.type === "boolean"
+            remDef.type ?? "choice"
           )
         );
       }
@@ -1126,7 +1199,7 @@ export function spliceMaterializeDecisions(rawSource, options = {}) {
   }
 
   if (targetSet.size > 0) {
-    /** @type {Record<string, string | null>} */
+    /** @type {Record<string, string | number | null>} */
     const fixedForMaterialization = {};
     for (const id of allIds) {
       fixedForMaterialization[id] = targetSet.has(id)
