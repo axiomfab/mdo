@@ -496,6 +496,75 @@ export function renderViewerStylesheet(options) {
       margin: 0;
     }
 
+    /* In-webview find bar for Compiled .md and .mdo/.opt.md views */
+    #mdo-find-bar {
+      position: fixed;
+      top: 52px;
+      right: 20px;
+      z-index: 45;
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      padding: 5px 8px;
+      border-radius: 6px;
+      background: var(--vscode-editorWidget-background, var(--card));
+      border: 1px solid var(--vscode-widget-border, var(--border));
+      box-shadow: 0 4px 14px rgba(0, 0, 0, 0.24);
+      font-family: var(--vscode-font-family, -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif);
+    }
+    #mdo-find-bar.hidden {
+      display: none;
+    }
+    .mdo-find-input {
+      width: 190px;
+      padding: 3px 7px;
+      font-size: 12px;
+      border-radius: 3px;
+      border: 1px solid var(--vscode-input-border, var(--border));
+      background: var(--vscode-input-background, var(--background));
+      color: var(--vscode-input-foreground, var(--foreground));
+      outline: none;
+    }
+    .mdo-find-input:focus {
+      border-color: var(--vscode-focusBorder, var(--primary));
+    }
+    .mdo-find-count {
+      min-width: 52px;
+      text-align: center;
+      font-size: 11px;
+      color: var(--muted-foreground);
+      font-variant-numeric: tabular-nums;
+      user-select: none;
+    }
+    .mdo-find-btn {
+      padding: 2px 6px;
+      font-size: 12px;
+      line-height: 1.3;
+      border-radius: 3px;
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--foreground);
+      cursor: pointer;
+    }
+    .mdo-find-btn:hover {
+      background: var(--vscode-toolbar-hoverBackground, rgba(128, 128, 128, 0.16));
+    }
+    .mdo-find-btn-active {
+      background: color-mix(in srgb, var(--primary) 20%, transparent);
+      border-color: var(--primary);
+      color: var(--primary);
+    }
+    mark.mdo-find-match {
+      background: var(--vscode-editor-findMatchHighlightBackground, rgba(234, 179, 8, 0.32));
+      color: inherit;
+      border-radius: 2px;
+      padding: 0;
+    }
+    mark.mdo-find-match-active {
+      background: var(--vscode-editor-findMatchBackground, rgba(249, 115, 22, 0.55));
+      outline: 1px solid var(--vscode-editor-findMatchBorder, #f97316);
+    }
+
     /* Interactive MDO pills, choice chips, and reactive bounds */
     .mdo-pill-open {
       background: color-mix(in srgb, var(--success) 11%, color-mix(in srgb, var(--foreground) 6%, var(--card)));
