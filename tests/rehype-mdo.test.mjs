@@ -4,6 +4,7 @@ import fs from "node:fs";
 import { unified } from "unified";
 import rehypeStringify from "rehype-stringify";
 import { parseMdoAst } from "../src/compiler.mjs";
+import { resolveDecisionState } from "../src/schema.mjs";
 import {
   renderFormulaHast,
   renderFormulaHtml,
@@ -933,4 +934,43 @@ test("buildImpliedIconElement & IMPLIED_ICON_SVG — unified implied arrow icon 
   assert.match(IMPLIED_ICON_SVG, /points="15 10 20 15 15 20"/);
   assert.match(IMPLIED_ICON_SVG, /d="M4 4v7a4 4 0 0 0 4 4h12"/);
   assert.doesNotMatch(IMPLIED_ICON_SVG, /→/);
+});
+
+test("renderMdastToHtml — renders conflict icon (!) inside conflicted select, boolean, and numeric pills", () => {
+  const src = `---
+mdo: 1
+title: Conflict Test
+decisions:
+  power:
+    label: Power Rail
+    status: open
+    selected: coin
+    options:
+      coin: { label: "CR2032 Coin Cell" }
+      usb: { label: "USB-C" }
+  flag:
+    label: High Current
+    type: boolean
+    status: open
+    selected: true
+  count:
+    label: Count
+    type: integer
+    min: 1
+    max: 5
+    status: open
+    selected: 4
+constraints:
+  - "power == coin => !flag"
+  - "count <= 2"
+---
+
+Use <Decision id="power" />, <Decision id="flag" />, and <Decision id="count" />.
+`;
+  const parsed = parseMdoAst(src);
+  const resolved = resolveDecisionState(parsed.metadata);
+  const html = renderMdastToHtml(parsed.tree, { metadata: parsed.metadata, resolved });
+  assert.match(html, /class="mdo-decision-pill mdo-pill-conflict"[^>]*data-decision-id="power"[^>]*><span class="mdo-conflict-icon"[^>]*>!<\/span>/);
+  assert.match(html, /class="mdo-decision-pill mdo-boolean-pill mdo-boolean-true mdo-pill-conflict"[^>]*data-decision-id="flag"[^>]*><span class="mdo-conflict-icon"[^>]*>!<\/span>/);
+  assert.match(html, /class="mdo-decision-pill mdo-numeric-pill mdo-pill-conflict"[^>]*data-decision-id="count"[^>]*>.*?<span class="mdo-conflict-icon"[^>]*>!<\/span>/);
 });
