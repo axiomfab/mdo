@@ -2091,11 +2091,12 @@ test("renderInteractiveHtml VM — renders simplified boolean pills (? for undec
     "",
   ].join("\n");
 
-  // 1. Initial undecided rendering uses ? indicator, dashed amber pill, aria-checked="mixed", and no checkbox box
+  // 1. Initial undecided rendering uses trailing ? indicator, dashed amber pill, aria-checked="mixed", and no checkbox box
   const htmlUndecided = renderInteractiveHtml(boolDoc);
   assert.match(htmlUndecided, /class="mdo-decision-pill mdo-boolean-pill mdo-boolean-undecided mdo-pill-undecided"/);
   assert.match(htmlUndecided, /role="checkbox"[^>]*aria-checked="mixed"/);
-  assert.match(htmlUndecided, /<span class="mdo-boolean-undecided-mark" aria-hidden="true">\?<\/span><span class="mdo-pill-title">Enable TLS<\/span>/);
+  assert.match(htmlUndecided, /<span class="mdo-pill-title">Enable TLS\?<\/span>/);
+  assert.doesNotMatch(htmlUndecided, /mdo-boolean-undecided-mark/);
   assert.doesNotMatch(htmlUndecided, /mdo-checkbox-box/);
   assert.match(htmlUndecided, /data-decision-menu-trigger="enable_tls"/);
   assert.match(htmlUndecided, /\.mdo-boolean-false \.mdo-pill-title\s*\{\s*text-decoration:\s*line-through;/);

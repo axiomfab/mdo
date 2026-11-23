@@ -687,10 +687,11 @@ Deploy <Decision id="replicas" /> replicas and <Decision id="shards" /> shards (
     resolved: parsed.constraintGraph.resolved,
   });
 
-  // Undecided replicas retains label prefix ("Replicas: —"), omits inline [min, max] bounds, and preserves feasible bounds data/stepper buttons
+  // Undecided replicas uses trailing "?" ("Replicas?"), omits inline [min, max] bounds, and preserves feasible bounds data/stepper buttons
   assert.match(html, /data-decision-id="replicas"[^>]*data-min="1"[^>]*data-max="10"[^>]*data-feasible-min="1"[^>]*data-feasible-max="6"/);
   assert.match(html, /class="mdo-decision-pill mdo-numeric-pill mdo-pill-undecided"[^>]*data-decision-id="replicas"/);
-  assert.match(html, /<span class="mdo-pill-title">Replicas: <\/span><span class="mdo-pill-value mdo-numeric-value">—<\/span>/);
+  assert.match(html, /<span class="mdo-pill-title">Replicas\?<\/span>/);
+  assert.doesNotMatch(html, /<span class="mdo-pill-title">Replicas: <\/span>/);
   assert.doesNotMatch(html, /mdo-numeric-bounds/);
   assert.match(html, /data-decision-id="replicas"[^>]*data-numeric-step="dec"/);
   assert.match(html, /data-decision-id="replicas"[^>]*data-numeric-step="inc"/);
@@ -713,7 +714,7 @@ Deploy <Decision id="replicas" /> replicas and <Decision id="shards" /> shards (
   assert.doesNotMatch(htmlExplicit, /mdo-numeric-bounds/);
   assert.match(htmlExplicit, /data-decision-id="replicas" data-numeric-step="inc"[^>]*disabled/);
 
-  // Dropdown / enum pills: undecided keeps "Label: Choose...", selected omits "Label: " prefix
+  // Dropdown / enum pills: undecided uses "Label?", selected omits "Label: " prefix
   const parsedEnumUndecided = parseMdoAst(`---
 title: "Enum Pill Readability"
 decisions:
@@ -734,7 +735,8 @@ Cook with <Decision id="fat" />.
     metadata: parsedEnumUndecided.metadata,
     resolved: parsedEnumUndecided.constraintGraph.resolved,
   });
-  assert.match(htmlEnumUndecided, /<span class="mdo-pill-title">Cooking Fat: <\/span><span class="mdo-pill-value">Choose\.\.\.<\/span>/);
+  assert.match(htmlEnumUndecided, /<span class="mdo-pill-title">Cooking Fat\?<\/span>/);
+  assert.doesNotMatch(htmlEnumUndecided, /Choose\.\.\./);
 
   const parsedEnumSelected = parseMdoAst(`---
 title: "Enum Pill Readability"
