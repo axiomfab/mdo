@@ -448,9 +448,10 @@ RocksDB TTL config.
   assert.match(groups[1], /data-cardinality="at_most_one"/);
   assert.match(groups[1], /data-branch-count="2"/);
 
-  assert.match(html, /1 of 2 branches pending Wire Protocol:/);
+  assert.match(html, /<span class="mdo-when-group-title"><span class="mdo-when-amber-dot" aria-hidden="true"><\/span>Wire Protocol<\/span>/);
   assert.match(html, /class="mdo-when-branch-btn" title="Wire Protocol = gRPC" data-decision-id="protocol"/);
-  assert.match(html, /0–1 of 2 branches pending Local Store:/);
+  assert.match(html, /<span class="mdo-when-group-title"><span class="mdo-when-amber-dot" aria-hidden="true"><\/span>Local Store<\/span>/);
+  assert.doesNotMatch(html, /◇/);
   assert.doesNotMatch(html, /mdo-when-branch-caption/);
   assert.doesNotMatch(html, /Previewing undecided branch/);
 });
@@ -571,7 +572,7 @@ test("starter-template.opt.md strips settled 0/1 clauses and narrows Section 3 w
   const sec3Idx = withMeshHtml.indexOf("when-group-1");
   assert.ok(sec3Idx >= 0);
   const sec3Html = withMeshHtml.slice(sec3Idx);
-  assert.match(sec3Html, /1 of 2 branches pending Rate Limiting Strategy:/);
+  assert.match(sec3Html, /<span class="mdo-when-group-title"><span class="mdo-when-amber-dot" aria-hidden="true"><\/span>Rate Limiting Strategy<\/span>/);
   assert.doesNotMatch(sec3Html, /mdo-when-group-compound/);
   assert.doesNotMatch(sec3Html, /Ingress Exposure/);
   assert.doesNotMatch(sec3Html, /Mutual TLS/);
@@ -629,7 +630,7 @@ decisions:
 
   // Compact unobtrusive inline badge linked to Potatoes + hidden hover-to-preview spans
   assert.match(html, /class="mdo-when-inline-group-trigger"[^>]*data-decision-id="potatoes"[^>]*data-when-inline-group-trigger="potatoes"/);
-  assert.match(html, /<span class="mdo-when-inline-group-icon" aria-hidden="true">◇<\/span><span class="mdo-when-inline-group-count">3 variants<\/span>/);
+  assert.match(html, /<span class="mdo-when-inline-group-icon" aria-hidden="true"><\/span><span class="mdo-when-inline-group-count">3 variants<\/span>/);
   assert.doesNotMatch(html, /mdo-when-inline-group-peek|mdo-when-inline-group-drawer/);
   assert.match(html, /data-when-preview-decision="potatoes"[^>]*data-when-preview-option="diced_pan_fried"/);
   assert.match(html, /<code class="mdo-inline-code">1 cm<\/code>/);
@@ -681,7 +682,8 @@ Toast: <Decision id="toast_side" />
   });
 
   assert.match(html, /class="mdo-when-group mdo-when-group-single"/);
-  assert.match(html, /◇ Conditional section \(undecided\) — When/);
+  assert.match(html, /<span class="mdo-when-group-title"><span class="mdo-when-amber-dot" aria-hidden="true"><\/span>WHEN<\/span>/);
+  assert.doesNotMatch(html, /◇/);
   assert.doesNotMatch(html, /mdo-when-branch-chevron/);
   assert.doesNotMatch(html, /mdo-when-single-toggle/);
   assert.match(

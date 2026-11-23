@@ -1331,6 +1331,11 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
           state.hoveredWhenBranch = { groupId, branchId };
           syncWhenPeekDom();
         }
+        const branchDecisionId = branchBtn.getAttribute("data-decision-id");
+        const branchOptionId = branchBtn.getAttribute("data-option-id");
+        if (branchDecisionId && branchOptionId) {
+          previewInlineWhenBranches(branchDecisionId, branchOptionId);
+        }
       }
     });
 
@@ -1360,8 +1365,16 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
             const groupId = relatedBtn.getAttribute("data-when-group");
             const branchId = relatedBtn.getAttribute("data-when-branch");
             state.hoveredWhenBranch = groupId && branchId ? { groupId, branchId } : null;
+            const relatedDecisionId = relatedBtn.getAttribute("data-decision-id");
+            const relatedOptionId = relatedBtn.getAttribute("data-option-id");
+            if (relatedDecisionId && relatedOptionId) {
+              previewInlineWhenBranches(relatedDecisionId, relatedOptionId);
+            } else {
+              clearInlineWhenPreviews();
+            }
           } else {
             state.hoveredWhenBranch = null;
+            clearInlineWhenPreviews();
           }
           syncWhenPeekDom();
         }

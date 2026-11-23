@@ -624,8 +624,12 @@ test("html-styles & native Markdown preview layout — happy path & failure path
   assert.match(html, /--markdown-font-family:\s*Georgia;/);
   assert.match(html, /--markdown-font-size:\s*16px;/);
   assert.match(html, /--markdown-line-height:\s*1\.75;/);
-  assert.match(html, /\.mdo-when-branch-panel\s*\{\s*padding:\s*8px 0 0 0;/);
+  assert.match(html, /\.mdo-when-branch-panel\s*\{\s*padding:\s*8px 0 2px 0;/);
   assert.doesNotMatch(html, /\.mdo-when-branch-caption/);
+  // #45: Unified Amber-Dot + Left-Accent Soft Chips
+  assert.match(html, /mdo-when-group\s*\{[^}]*border-left:\s*2px solid color-mix\(in srgb,\s*var\(--warning\)\s*75%,\s*transparent\);[^}]*border-radius:\s*0 6px 6px 0;[^}]*background:\s*linear-gradient\(90deg,\s*color-mix\(in srgb,\s*var\(--warning\)\s*6%,\s*transparent\),\s*transparent 65%\);/);
+  assert.match(html, /\.mdo-when-branch-btn\s*\{[^}]*border-radius:\s*6px;[^}]*border:\s*1px solid transparent;[^}]*background:\s*color-mix\(in srgb,\s*var\(--foreground\)\s*8%,\s*transparent\);/);
+  assert.match(html, /\.mdo-when-branch-btn:hover,\s*\.mdo-when-branch-btn\.mdo-when-branch-btn-preview\s*\{[^}]*background:\s*color-mix\(in srgb,\s*var\(--success\)\s*34%,\s*transparent\);/);
 
   // Borderless soft chips with Vibrant (~36%) tint tier and normal foreground text color (#40, #44)
   assert.match(html, /\.mdo-decision-pill\s*\{[^}]*border:\s*1px solid transparent;[^}]*border-radius:\s*5px;[^}]*font-weight:\s*500;[^}]*color:\s*var\(--foreground\);/);
@@ -1339,10 +1343,12 @@ Locked branch.
 </When>
 `;
   const html = renderInteractiveHtml(doc, { vscodeWebview: true });
-  // #28: inline variant trigger uses muted-slate dashed border & surface matching mdo-when-group-bar
-  assert.match(html, /\.mdo-when-inline-group-trigger\s*\{[^}]*border:\s*1px dashed var\(--vscode-panel-border, var\(--border\)\)/);
-  // #26: standalone conditional section has no chevron
-  assert.match(html, /◇ Conditional section \(undecided\) — When/);
+  // #45: inline variant trigger uses rounded soft pill with 6px amber dot & 1px solid transparent A11Y border
+  assert.match(html, /\.mdo-when-inline-group-trigger\s*\{[^}]*border-radius:\s*999px;[^}]*border:\s*1px solid transparent;[^}]*background:\s*color-mix\(in srgb,\s*var\(--foreground\)\s*8%,\s*transparent\);[^}]*font-size:\s*11\.5px;/);
+  assert.match(html, /\.mdo-when-amber-dot,\s*\.mdo-when-inline-group-icon\s*\{[^}]*width:\s*6px;[^}]*height:\s*6px;[^}]*border-radius:\s*999px;[^}]*background:\s*var\(--warning\);/);
+  // #26 / #45: standalone conditional section has amber dot + WHEN micro-label and no chevron
+  assert.match(html, /<span class="mdo-when-group-title"><span class="mdo-when-amber-dot" aria-hidden="true"><\/span>WHEN<\/span>/);
+  assert.doesNotMatch(html, /◇/);
   assert.doesNotMatch(html, /mdo-when-single-toggle/);
 
   const scriptMatch = html.match(/<script>([\s\S]*?)<\/script>/);
@@ -2293,6 +2299,21 @@ Potatoes (<Decision id="potatoes" />): <When expr="potatoes == none">No prep.</W
   assert.equal(panelNone.classList.contains("mdo-when-preview-spotlight"), false);
   assert.equal(panelDiced.classList.contains("mdo-when-preview-spotlight"), false);
   assert.equal(panelHashed.classList.contains("mdo-when-preview-spotlight"), false);
+
+  // 5b. Hovering a block branch button also live-previews the matching inline variant in place
+  const branchBtnDiced = makeNode({
+    "data-decision-id": "potatoes",
+    "data-option-id": "diced",
+    "data-when-group": "when-group-1",
+    "data-when-branch": "when-group-1:0",
+  });
+  branchBtnDiced.closest = (selector) => (selector.includes("mdo-when-branch-btn") ? branchBtnDiced : null);
+  for (const fn of documentListeners.mouseover || []) fn({ target: branchBtnDiced });
+  assert.equal(groupTrigger.classList.contains("hidden"), true);
+  assert.equal(panelDiced.classList.contains("hidden"), false);
+  for (const fn of documentListeners.mouseout || []) fn({ target: branchBtnDiced, relatedTarget: null });
+  assert.equal(groupTrigger.classList.contains("hidden"), false);
+  assert.equal(panelDiced.classList.contains("hidden"), true);
 
   // 6. Selecting an option in the opened menu expands the active branch and removes the collapsed group
   const pickDiced = makeNode({ "data-pick-decision": "potatoes", "data-pick-option": "diced" });
