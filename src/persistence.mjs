@@ -80,10 +80,10 @@ function assertParsedAst(parsedAst, caller) {
 /**
  * Formats an option ID or nullable scalar for clean single-line YAML frontmatter replacement.
  * @param {string | number | boolean | null} value
- * @param {"choice" | "boolean" | "integer" | "number"} [decisionType="choice"]
+ * @param {"select" | "boolean" | "integer" | "number"} [decisionType="select"]
  * @returns {string}
  */
-function formatSelectedYamlScalar(value, decisionType = "choice") {
+function formatSelectedYamlScalar(value, decisionType = "select") {
   if (value === null) {
     return "null";
   }
@@ -213,7 +213,7 @@ export function spliceDecisionSelection(rawSource, decisionId, selectedOptionId,
     throw new Error(`CRITICAL: Decision '${decisionId}' is locked and cannot change selection.`);
   }
 
-  const decisionType = decisionDef.type ?? "choice";
+  const decisionType = decisionDef.type ?? "select";
   /** @type {string | number | null} */
   let normalizedSelected;
   if (isNumericDecision(decisionDef)) {
@@ -282,10 +282,10 @@ export function spliceDecisionSelection(rawSource, decisionId, selectedOptionId,
  * @param {DecisionFieldOffsets} decOffsets
  * @param {"\n" | "\r\n"} eol
  * @param {{ status?: "open" | "locked", selected?: string | number | null, rationale?: string }} fields
- * @param {"choice" | "boolean" | "integer" | "number"} [decisionType="choice"]
+ * @param {"select" | "boolean" | "integer" | "number"} [decisionType="select"]
  * @returns {OffsetEdit[]}
  */
-function buildDecisionFieldEdits(decOffsets, eol, fields, decisionType = "choice") {
+function buildDecisionFieldEdits(decOffsets, eol, fields, decisionType = "select") {
   /** @type {OffsetEdit[]} */
   const edits = [];
   /** @type {string[]} */
@@ -373,7 +373,7 @@ export function spliceDecisionStatus(rawSource, decisionId, nextStatus, options 
     throw new Error(`CRITICAL: Unknown decision '${decisionId}' in spliceDecisionStatus.`);
   }
 
-  const decisionType = decisionDef.type ?? "choice";
+  const decisionType = decisionDef.type ?? "select";
   /** @type {string | number | null | undefined} */
   let normalizedSelected = undefined;
   if (options.selected !== undefined) {
@@ -1137,7 +1137,7 @@ export function spliceMaterializeDecisions(rawSource, options = {}) {
             {
               selected: impliedOpt,
             },
-            remDef.type ?? "choice"
+            remDef.type ?? "select"
           )
         );
       }

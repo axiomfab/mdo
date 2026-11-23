@@ -4,6 +4,7 @@ version: "0.1.0"
 decisions:
   style:
     label: "Omelette Style"
+    type: select
     status: locked
     selected: country_folded
     confidence:
@@ -55,6 +56,7 @@ decisions:
     rationale: "Use 2 to 3 large eggs per person (~72 kcal and ~$0.35 per egg)."
   fat:
     label: "Cooking Fat"
+    type: select
     status: open
     selected: butter
     confidence:
@@ -82,6 +84,7 @@ decisions:
           - "Dairy-free and slightly higher smoke point (~190 °C)"
   filling:
     label: "Filling"
+    type: select
     status: open
     selected: gruyere_herbs
     confidence:
@@ -115,6 +118,7 @@ decisions:
           - "Pre-cook mushrooms to drive off excess moisture before adding eggs"
   potatoes:
     label: "Optional Potatoes"
+    type: select
     status: open
     selected: null
     confidence:
