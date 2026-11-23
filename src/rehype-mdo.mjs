@@ -1520,7 +1520,57 @@ function buildWhenGroupElement(group, groupId, metadata, selections) {
   if (group.length === 1) {
     const branch = group[0];
     const expr = expressions[0];
+    const readable = String(branch.properties?.dataReadable || expr);
     const branchId = `${groupId}:0`;
+    /** @type {{ decisionId: string, optionId: string } | null} */
+    let singleAtom = null;
+    try {
+      const ast = parseConstraintExpr(expr, metadata.decisions);
+      if (ast.type === "atom") {
+        singleAtom = {
+          decisionId: String(ast.decisionId),
+          optionId: String(ast.optionId),
+        };
+      }
+    } catch {
+      singleAtom = null;
+    }
+
+    /** @type {HastElement} */
+    const conditionChip = singleAtom
+      ? {
+          type: "element",
+          tagName: "button",
+          properties: {
+            type: "button",
+            className: ["mdo-when-branch-btn"],
+            title: readable,
+            dataDecisionId: singleAtom.decisionId,
+            dataOptionId: singleAtom.optionId,
+            dataWhenGroup: groupId,
+            dataWhenBranch: branchId,
+            ariaExpanded: "false",
+          },
+          children: [
+            {
+              type: "text",
+              value: formatCompactBranchLabel(expr, readable, singleAtom.decisionId, metadata),
+            },
+          ],
+        }
+      : {
+          type: "element",
+          tagName: "button",
+          properties: {
+            type: "button",
+            className: ["mdo-when-branch-btn", "mdo-when-branch-formula"],
+            dataWhenGroup: groupId,
+            dataWhenBranch: branchId,
+            ariaExpanded: "false",
+          },
+          children: [renderFormulaHast(expr, metadata.decisions)],
+        };
+
     return {
       type: "element",
       tagName: "mdo-when-group",
@@ -1538,30 +1588,11 @@ function buildWhenGroupElement(group, groupId, metadata, selections) {
           children: [
             {
               type: "element",
-              tagName: "button",
-              properties: {
-                type: "button",
-                className: ["mdo-when-single-toggle"],
-                dataWhenGroup: groupId,
-                dataWhenBranch: branchId,
-                ariaExpanded: "false",
-              },
-              children: [
-                {
-                  type: "element",
-                  tagName: "span",
-                  properties: { className: ["mdo-when-branch-chevron"], ariaHidden: "true" },
-                  children: [{ type: "text", value: "▸" }],
-                },
-                {
-                  type: "element",
-                  tagName: "span",
-                  properties: { className: ["mdo-when-single-label"] },
-                  children: [{ type: "text", value: "Conditional section (undecided) — When " }],
-                },
-                renderFormulaHast(expr, metadata.decisions),
-              ],
+              tagName: "span",
+              properties: { className: ["mdo-when-group-title"] },
+              children: [{ type: "text", value: "◇ Conditional section (undecided) — When" }],
             },
+            conditionChip,
           ],
         },
         {
@@ -1613,6 +1644,15 @@ function buildWhenGroupElement(group, groupId, metadata, selections) {
         groupInfo.sharedDecisionId,
         metadata
       );
+      let branchOptionId = "";
+      try {
+        const ast = parseConstraintExpr(expr, metadata.decisions);
+        if (ast.type === "atom" && ast.decisionId === groupInfo.sharedDecisionId) {
+          branchOptionId = String(ast.optionId);
+        }
+      } catch {
+        branchOptionId = "";
+      }
       tabButtons.push({
         type: "element",
         tagName: "button",
@@ -1621,6 +1661,7 @@ function buildWhenGroupElement(group, groupId, metadata, selections) {
           className: ["mdo-when-branch-btn"],
           title: readable,
           dataDecisionId: groupInfo.sharedDecisionId || undefined,
+          dataOptionId: branchOptionId || undefined,
           dataWhenGroup: groupId,
           dataWhenBranch: branchId,
           ariaExpanded: "false",
@@ -1794,7 +1835,7 @@ function buildInlineWhenGroupElement(group, groupId, groupInfo, metadata) {
             type: "element",
             tagName: "span",
             properties: { className: ["mdo-when-inline-group-icon"], ariaHidden: "true" },
-            children: [{ type: "text", value: "…" }],
+            children: [{ type: "text", value: "◇" }],
           },
           {
             type: "element",

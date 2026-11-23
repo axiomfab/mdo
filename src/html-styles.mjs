@@ -803,8 +803,7 @@ export function renderViewerStylesheet(options) {
       flex-shrink: 0;
     }
     .mdo-when-branch-btn-active .mdo-when-branch-chevron,
-    .mdo-when-branch-btn-preview .mdo-when-branch-chevron,
-    .mdo-when-single-toggle[aria-expanded="true"] .mdo-when-branch-chevron {
+    .mdo-when-branch-btn-preview .mdo-when-branch-chevron {
       transform: rotate(90deg);
       color: var(--vscode-foreground, var(--foreground));
     }
@@ -853,24 +852,6 @@ export function renderViewerStylesheet(options) {
       font-weight: 600;
       color: var(--vscode-descriptionForeground, var(--muted-foreground));
     }
-    .mdo-when-single-toggle {
-      width: 100%;
-      text-align: left;
-      padding: 0;
-      border: none;
-      background: transparent;
-      color: var(--vscode-descriptionForeground, var(--muted-foreground));
-      font-size: 12px;
-      font-weight: 500;
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      gap: 6px;
-      cursor: pointer;
-    }
-    .mdo-when-single-toggle:hover {
-      color: var(--vscode-foreground, var(--foreground));
-    }
     .mdo-when-branch-panel {
       padding: 8px 0 0 0;
     }
@@ -918,25 +899,26 @@ export function renderViewerStylesheet(options) {
       vertical-align: baseline;
       gap: 4px;
       margin: 0 2px;
-      padding: 1px 6px;
+      padding: 1px 7px;
       border-radius: 4px;
-      border: 1px dashed color-mix(in srgb, var(--accent) 45%, var(--vscode-widget-border, var(--border)));
-      background: color-mix(in srgb, var(--accent) 7%, var(--card));
+      border: 1px dashed var(--vscode-panel-border, var(--border));
+      background: color-mix(in srgb, var(--card) 75%, transparent);
       color: var(--vscode-descriptionForeground, var(--muted-foreground));
-      font-family: var(--vscode-font-family, inherit);
+      font-family: var(--vscode-font-family, -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif);
       font-size: 0.84em;
+      font-weight: 500;
       line-height: 1.35;
       cursor: pointer;
     }
     .mdo-when-inline-group-trigger:hover,
     .mdo-when-inline-group-trigger.mdo-decision-hover-target {
-      background: color-mix(in srgb, var(--accent) 16%, var(--card));
+      background: color-mix(in srgb, var(--card) 90%, var(--accent) 10%);
       color: var(--vscode-foreground, var(--foreground));
-      border-color: color-mix(in srgb, var(--accent) 70%, var(--vscode-widget-border, var(--border)));
+      border-color: color-mix(in srgb, var(--accent) 55%, var(--vscode-panel-border, var(--border)));
     }
     .mdo-when-inline-group-icon {
-      color: var(--accent);
-      font-weight: 600;
+      color: inherit;
+      font-weight: 500;
     }
     .mdo-when-inline-group-count {
       font-size: 0.92em;
