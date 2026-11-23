@@ -1177,6 +1177,213 @@ HTTP details.
   assert.equal(branchBtn0.classList.contains("mdo-when-branch-btn-active"), true);
 });
 
+test("renderInteractiveHtml When branch/condition chip VM — selects decision option on click, respects lock/conflict guards, and styles inline variants consistently", () => {
+  const doc = `---
+title: "When Chip Select VM"
+version: "0.1.0"
+decisions:
+  fat:
+    label: "Cooking Fat"
+    status: "open"
+    selected: null
+    options:
+      butter:
+        label: "Unsalted Butter (1 tbsp)"
+      olive_oil:
+        label: "Extra-Virgin Olive Oil (1 tbsp)"
+  toast_side:
+    label: "Toast"
+    type: boolean
+    status: "open"
+    selected: null
+    options:
+      true:
+        label: "Include Buttered Sourdough Toast"
+      false:
+        label: "No Toast"
+  locked_choice:
+    label: "Locked Choice"
+    status: "locked"
+    selected: a
+    options:
+      a:
+        label: "Option A"
+      b:
+        label: "Option B"
+constraints:
+  - "!(fat == olive_oil && toast_side == true)"
+---
+
+Fat: <Decision id="fat" />
+Toast: <Decision id="toast_side" />
+
+<When expr="fat == butter">
+Use butter.
+</When>
+
+<When expr="fat == olive_oil">
+Use olive oil.
+</When>
+
+<When expr="toast_side == true">
+Toast sourdough.
+</When>
+
+<When expr="locked_choice == b">
+Locked branch.
+</When>
+`;
+  const html = renderInteractiveHtml(doc, { vscodeWebview: true });
+  // #28: inline variant trigger uses muted-slate dashed border & surface matching mdo-when-group-bar
+  assert.match(html, /\.mdo-when-inline-group-trigger\s*\{[^}]*border:\s*1px dashed var\(--vscode-panel-border, var\(--border\)\)/);
+  // #26: standalone conditional section has no chevron
+  assert.match(html, /◇ Conditional section \(undecided\) — When/);
+  assert.doesNotMatch(html, /mdo-when-single-toggle/);
+
+  const scriptMatch = html.match(/<script>([\s\S]*?)<\/script>/);
+  assert.ok(scriptMatch);
+
+  /** @type {Record<string, Array<(event: unknown) => void>>} */
+  const documentListeners = {};
+  const elements = new Map();
+  const makeClassList = (initial = []) => {
+    const set = new Set(initial);
+    return {
+      add: (...names) => names.forEach((n) => set.add(n)),
+      remove: (...names) => names.forEach((n) => set.delete(n)),
+      toggle: (name, force) => {
+        if (force === undefined) {
+          if (set.has(name)) { set.delete(name); return false; }
+          set.add(name); return true;
+        }
+        if (force) set.add(name);
+        else set.delete(name);
+        return Boolean(force);
+      },
+      contains: (name) => set.has(name),
+    };
+  };
+  const makeMockNode = (attrs, initialClasses = []) => {
+    const attrMap = { ...attrs };
+    return {
+      classList: makeClassList(initialClasses),
+      getAttribute: (k) => (Object.prototype.hasOwnProperty.call(attrMap, k) ? attrMap[k] : null),
+      setAttribute: (k, v) => { attrMap[k] = String(v); },
+    };
+  };
+
+  const fatButterBtn = makeMockNode({
+    "data-decision-id": "fat",
+    "data-option-id": "butter",
+    "data-when-group": "when-group-0",
+    "data-when-branch": "when-group-0:0",
+  });
+  const fatOliveBtn = makeMockNode({
+    "data-decision-id": "fat",
+    "data-option-id": "olive_oil",
+    "data-when-group": "when-group-0",
+    "data-when-branch": "when-group-0:1",
+  });
+  const toastBtn = makeMockNode({
+    "data-decision-id": "toast_side",
+    "data-option-id": "true",
+    "data-when-group": "when-group-1",
+    "data-when-branch": "when-group-1:0",
+  });
+  const lockedBtn = makeMockNode({
+    "data-decision-id": "locked_choice",
+    "data-option-id": "b",
+    "data-when-group": "when-group-2",
+    "data-when-branch": "when-group-2:0",
+  });
+
+  const getEl = (id) => {
+    if (!elements.has(id)) {
+      elements.set(id, {
+        id,
+        textContent: "",
+        innerHTML: "",
+        value: "",
+        checked: false,
+        style: {},
+        listeners: {},
+        classList: makeClassList([]),
+        addEventListener(type, fn) {
+          this.listeners[type] = this.listeners[type] || [];
+          this.listeners[type].push(fn);
+        },
+        focus() {},
+        getAttribute: () => null,
+        querySelectorAll: () => [],
+        getBoundingClientRect: () => ({ left: 0, right: 100, top: 0, bottom: 20 }),
+      });
+    }
+    return elements.get(id);
+  };
+
+  /** @type {unknown[]} */
+  const postedMessages = [];
+  const ctx = vm.createContext({
+    URLSearchParams,
+    navigator: { clipboard: { writeText: async () => {} } },
+    setTimeout,
+    console,
+    acquireVsCodeApi: () => ({
+      postMessage: (msg) => postedMessages.push(msg),
+    }),
+    document: {
+      title: "",
+      getElementById: getEl,
+      querySelector: () => null,
+      querySelectorAll: () => [],
+      addEventListener(type, fn) {
+        documentListeners[type] = documentListeners[type] || [];
+        documentListeners[type].push(fn);
+      },
+    },
+    window: {
+      innerWidth: 1024,
+      innerHeight: 768,
+      location: { search: "" },
+      addEventListener() {},
+    },
+  });
+
+  vm.runInContext(scriptMatch[1], ctx);
+
+  const clickNode = (node) => {
+    for (const handler of documentListeners.click || []) {
+      handler({
+        target: {
+          closest(selector) {
+            return selector === "[data-when-branch]" ? node : null;
+          },
+        },
+      });
+    }
+  };
+
+  // Click [Include Buttered Sourdough Toast] -> sets toast_side = true
+  clickNode(toastBtn);
+  assert.equal(postedMessages.length, 1);
+  assert.equal(postedMessages[0].type, "syncDocument");
+  assert.match(postedMessages[0].edits[0].newText, /true/);
+
+  // Click [Extra-Virgin Olive Oil (1 tbsp)] -> blocked by constraint !(fat == olive_oil && toast_side == true)
+  clickNode(fatOliveBtn);
+  assert.equal(postedMessages.length, 1);
+
+  // Click [Unsalted Butter (1 tbsp)] -> sets fat = butter
+  clickNode(fatButterBtn);
+  assert.equal(postedMessages.length, 2);
+  assert.equal(postedMessages[1].type, "syncDocument");
+  assert.match(postedMessages[1].edits[0].newText, /butter/);
+
+  // Click locked decision chip -> blocked by lock guard
+  clickNode(lockedBtn);
+  assert.equal(postedMessages.length, 2);
+});
+
 test("renderInteractiveHtml decision menu & hover card VM — formats conflict & constraint formulas with boxed pills", () => {
   const conflictDoc = `---
 title: "Conflict Pill Test"

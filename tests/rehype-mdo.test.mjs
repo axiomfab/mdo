@@ -626,7 +626,7 @@ decisions:
 
   // Compact unobtrusive inline badge linked to Potatoes + hidden hover-to-preview spans
   assert.match(html, /class="mdo-when-inline-group-trigger"[^>]*data-decision-id="potatoes"[^>]*data-when-inline-group-trigger="potatoes"/);
-  assert.match(html, /<span class="mdo-when-inline-group-icon" aria-hidden="true">…<\/span><span class="mdo-when-inline-group-count">3 variants<\/span>/);
+  assert.match(html, /<span class="mdo-when-inline-group-icon" aria-hidden="true">◇<\/span><span class="mdo-when-inline-group-count">3 variants<\/span>/);
   assert.doesNotMatch(html, /mdo-when-inline-group-peek|mdo-when-inline-group-drawer/);
   assert.match(html, /data-when-preview-decision="potatoes"[^>]*data-when-preview-option="diced_pan_fried"/);
   assert.match(html, /<code class="mdo-inline-code">1 cm<\/code>/);
@@ -646,6 +646,45 @@ decisions:
   assert.doesNotMatch(selectedHtml, /<mdo-when-inline-group\b/);
   assert.match(selectedHtml, /Pan-fry <code class="mdo-inline-code">1 cm<\/code> cubes\./);
   assert.doesNotMatch(selectedHtml, /No potato prep needed\./);
+});
+
+test("renderMdastToHtml renders standalone Conditional section without disclosure triangle and with selectable condition chip", () => {
+  const singleWhenDoc = `---
+title: "Standalone Conditional Section"
+version: "0.1.0"
+decisions:
+  toast_side:
+    label: "Toast"
+    type: boolean
+    status: "open"
+    selected: null
+    options:
+      true:
+        label: "Include Buttered Sourdough Toast"
+      false:
+        label: "No Toast"
+---
+
+Toast: <Decision id="toast_side" />
+
+<When expr="toast_side == true">
+- **Toast Prep:** Toast sourdough until golden.
+</When>
+`;
+  const parsed = parseMdoAst(singleWhenDoc);
+  const html = renderMdastToHtml(parsed.tree, {
+    metadata: parsed.metadata,
+    resolved: parsed.constraintGraph.resolved,
+  });
+
+  assert.match(html, /class="mdo-when-group mdo-when-group-single"/);
+  assert.match(html, /◇ Conditional section \(undecided\) — When/);
+  assert.doesNotMatch(html, /mdo-when-branch-chevron/);
+  assert.doesNotMatch(html, /mdo-when-single-toggle/);
+  assert.match(
+    html,
+    /<button[^>]*class="mdo-when-branch-btn"[^>]*data-decision-id="toast_side"[^>]*data-option-id="true"[^>]*>Include Buttered Sourdough Toast<\/button>/
+  );
 });
 
 test("renderMdastToHtml & renderFormulaHtml — renders numeric stepper/slider pills with feasible [min, max] bounds and implied vs. explicit states", () => {
