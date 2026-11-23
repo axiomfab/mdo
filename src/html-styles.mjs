@@ -713,9 +713,6 @@ export function renderViewerStylesheet(options) {
     mdo-when-group {
       display: block;
       margin: 12px 0;
-      border: 1px dashed var(--vscode-panel-border, var(--border));
-      border-radius: 4px;
-      background: color-mix(in srgb, var(--card) 75%, transparent);
     }
     .mdo-when-group-bar {
       display: flex;
@@ -723,6 +720,9 @@ export function renderViewerStylesheet(options) {
       align-items: center;
       gap: 6px;
       padding: 5px 10px;
+      border: 1px dashed var(--vscode-panel-border, var(--border));
+      border-radius: 4px;
+      background: color-mix(in srgb, var(--card) 75%, transparent);
       font-family: var(--vscode-font-family, -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif);
       font-size: 12px;
       line-height: 1.4;
@@ -872,22 +872,11 @@ export function renderViewerStylesheet(options) {
       color: var(--vscode-foreground, var(--foreground));
     }
     .mdo-when-branch-panel {
-      border-top: 1px dashed var(--vscode-panel-border, var(--border));
-      padding: 12px 14px 4px 14px;
+      padding: 8px 0 0 0;
     }
     .mdo-when-branch-panel.mdo-when-branch-panel-preview {
-      border-top-color: color-mix(in srgb, var(--accent) 55%, var(--vscode-panel-border, var(--border)));
       background: color-mix(in srgb, var(--accent) 5%, transparent);
-    }
-    .mdo-when-branch-caption {
-      font-family: var(--vscode-font-family, -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif);
-      font-size: 11.5px;
-      color: var(--vscode-descriptionForeground, var(--muted-foreground));
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      gap: 6px;
-      margin-bottom: 8px;
+      border-radius: 4px;
     }
     .mdo-when-inline-badge {
       display: inline-flex;
