@@ -2271,6 +2271,7 @@ test("renderInteractiveHtml VM — visually distinguishes SAT/PB-implied options
   // 2. Rendered HTML & CSS distinguish implied pills from user-selected pills
   const html = renderInteractiveHtml(impliedDoc);
   assert.match(html, /\.mdo-pill-implied\s*\{/);
+  assert.match(html, /\.mdo-implied-icon\s*\{/);
   assert.match(html, /\.mdo-option-implied\s*\{/);
   assert.match(
     html,
@@ -2278,12 +2279,14 @@ test("renderInteractiveHtml VM — visually distinguishes SAT/PB-implied options
   );
   assert.match(
     html,
-    /class="mdo-decision-pill mdo-pill-implied"[^>]*data-decision-id="battery"[^>]*>.*?>CR2032 Coin Cell \(implied\)</
+    /class="mdo-decision-pill mdo-pill-implied"[^>]*data-decision-id="battery"[^>]*><span class="mdo-implied-icon"[^>]*title="Implied by constraints"[^>]*><svg[^>]*width="12" height="12"[^>]*>.*?<\/svg><\/span><span class="mdo-pill-value">CR2032 Coin Cell<\/span><\/button>/
   );
   assert.match(
     html,
-    /class="mdo-decision-pill mdo-pill-implied"[^>]*data-decision-id="radio"[^>]*>.*?>BLE \(implied\)</
+    /class="mdo-decision-pill mdo-pill-implied"[^>]*data-decision-id="radio"[^>]*><span class="mdo-implied-icon"[^>]*title="Implied by constraints"[^>]*><svg[^>]*width="12" height="12"[^>]*>.*?<\/svg><\/span><span class="mdo-pill-value">BLE<\/span><\/button>/
   );
+  assert.doesNotMatch(html, /CR2032 Coin Cell \(implied\)/);
+  assert.doesNotMatch(html, /BLE \(implied\)/);
 
   // 3. VM dropdown omits checkmark and "Click to clear" for implied options, and clicking selects explicitly
   const scriptMatch = html.match(/<script>([\s\S]*?)<\/script>/);
@@ -2447,9 +2450,9 @@ test("renderInteractiveHtml VM — renders simplified boolean pills (? for undec
   assert.doesNotMatch(htmlTlsTrue, /\(No HTTP/);
   assert.match(
     htmlTlsTrue,
-    /class="mdo-decision-pill mdo-boolean-pill mdo-boolean-false mdo-pill-implied"[^>]*data-decision-id="allow_http"[^>]*data-implied="true"/
+    /class="mdo-decision-pill mdo-boolean-pill mdo-boolean-false mdo-pill-implied"[^>]*data-decision-id="allow_http"[^>]*data-implied="true"[^>]*><span class="mdo-implied-icon"[^>]*title="Implied by constraints"[^>]*><svg[^>]*width="12" height="12"[^>]*>.*?<\/svg><\/span><span class="mdo-pill-title">Allow Plain HTTP<\/span><\/button>/
   );
-  assert.match(htmlTlsTrue, /\(implied\)/);
+  assert.doesNotMatch(htmlTlsTrue, /Allow Plain HTTP<\/span><span[^>]*>\s*\(implied\)/);
 
   // 3. Explicit false uses mdo-boolean-false mdo-pill-boolean-false without option label suffix
   const htmlTlsFalse = renderInteractiveHtml(

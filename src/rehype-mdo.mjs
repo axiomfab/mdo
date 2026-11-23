@@ -599,6 +599,54 @@ function buildLockIconElement() {
 }
 
 /**
+ * Creates a pure-HAST implication arrow icon `<span class="mdo-implied-icon" title="Implied by constraints">` without raw HTML strings.
+ * @returns {HastElement}
+ */
+function buildImpliedIconElement() {
+  return {
+    type: "element",
+    tagName: "span",
+    properties: {
+      className: ["mdo-implied-icon"],
+      ariaLabel: "Implied by constraints",
+      title: "Implied by constraints",
+    },
+    children: [
+      {
+        type: "element",
+        tagName: "svg",
+        properties: {
+          xmlns: "http://www.w3.org/2000/svg",
+          width: "12",
+          height: "12",
+          viewBox: "0 0 24 24",
+          fill: "none",
+          stroke: "currentColor",
+          strokeWidth: "2.25",
+          strokeLinecap: "round",
+          strokeLinejoin: "round",
+          ariaHidden: "true",
+        },
+        children: [
+          {
+            type: "element",
+            tagName: "polyline",
+            properties: { points: "15 10 20 15 15 20" },
+            children: [],
+          },
+          {
+            type: "element",
+            tagName: "path",
+            properties: { d: "M4 4v7a4 4 0 0 0 4 4h12" },
+            children: [],
+          },
+        ],
+      },
+    ],
+  };
+}
+
+/**
  * Creates `remark-rehype` custom node handlers for `decision`, `choice`, `when`, and `constraint`.
  * @param {HastRenderOptions} context
  * @returns {RemarkRehypeHandlers}
@@ -746,6 +794,8 @@ export function createMdoToHastHandlers(context) {
       const numBtnChildren = [];
       if (isLocked) {
         numBtnChildren.push(buildLockIconElement());
+      } else if (hasImplied && curNum !== null) {
+        numBtnChildren.push(buildImpliedIconElement());
       }
       if (curNum === null) {
         numBtnChildren.push({
@@ -759,16 +809,12 @@ export function createMdoToHastHandlers(context) {
           type: "element",
           tagName: "span",
           properties: {
-            className: [
-              "mdo-pill-value",
-              "mdo-numeric-value",
-              ...(hasImplied ? ["mdo-pill-implied-tag"] : []),
-            ],
+            className: ["mdo-pill-value", "mdo-numeric-value"],
           },
           children: [
             {
               type: "text",
-              value: `${String(curNum)}${hasImplied ? " (implied)" : ""}`,
+              value: String(curNum),
             },
           ],
         });
@@ -876,6 +922,8 @@ export function createMdoToHastHandlers(context) {
       const boolBtnChildren = [];
       if (isLocked) {
         boolBtnChildren.push(buildLockIconElement());
+      } else if (hasImplied) {
+        boolBtnChildren.push(buildImpliedIconElement());
       }
       boolBtnChildren.push({
         type: "element",
@@ -888,14 +936,6 @@ export function createMdoToHastHandlers(context) {
           },
         ],
       });
-      if (hasImplied) {
-        boolBtnChildren.push({
-          type: "element",
-          tagName: "span",
-          properties: { className: ["mdo-pill-value", "mdo-pill-implied-tag"] },
-          children: [{ type: "text", value: " (implied)" }],
-        });
-      }
 
       /** @type {HastElement} */
       const boolEl = {
@@ -969,6 +1009,8 @@ export function createMdoToHastHandlers(context) {
     const buttonChildren = [];
     if (isLocked) {
       buttonChildren.push(buildLockIconElement());
+    } else if (hasImplied && selectedOption) {
+      buttonChildren.push(buildImpliedIconElement());
     }
     if (selectedOption) {
       buttonChildren.push({
@@ -978,7 +1020,7 @@ export function createMdoToHastHandlers(context) {
         children: [
           {
             type: "text",
-            value: `${selectedOption.label}${hasImplied ? " (implied)" : ""}`,
+            value: selectedOption.label,
           },
         ],
       });
