@@ -568,7 +568,7 @@ export function renderViewerStylesheet(options) {
     /* Interactive MDO pills, choice chips, and reactive bounds */
     .mdo-pill-open {
       background: color-mix(in srgb, var(--success) 11%, color-mix(in srgb, var(--foreground) 6%, var(--card)));
-      border: 1.5px solid color-mix(in srgb, var(--success) 52%, var(--muted-foreground));
+      border: 1px solid color-mix(in srgb, var(--success) 52%, var(--muted-foreground));
       color: color-mix(in srgb, var(--success) 32%, var(--foreground));
     }
     .mdo-pill-open:hover {
@@ -576,7 +576,7 @@ export function renderViewerStylesheet(options) {
     }
     .mdo-pill-implied {
       background: color-mix(in srgb, var(--implied, #14b8a6) 9%, color-mix(in srgb, var(--success) 5%, var(--card)));
-      border: 1.5px dashed color-mix(in srgb, var(--implied, #14b8a6) 48%, color-mix(in srgb, var(--success) 28%, var(--muted-foreground)));
+      border: 1px dashed color-mix(in srgb, var(--implied, #14b8a6) 48%, color-mix(in srgb, var(--success) 28%, var(--muted-foreground)));
       color: color-mix(in srgb, var(--implied, #14b8a6) 28%, color-mix(in srgb, var(--success) 16%, var(--foreground)));
     }
     .mdo-pill-implied:hover {
@@ -584,12 +584,12 @@ export function renderViewerStylesheet(options) {
     }
     .mdo-pill-undecided {
       background: color-mix(in srgb, var(--warning) 10%, color-mix(in srgb, var(--foreground) 5%, var(--card)));
-      border: 1.5px dashed color-mix(in srgb, var(--warning) 55%, var(--muted-foreground));
+      border: 1px dashed color-mix(in srgb, var(--warning) 55%, var(--muted-foreground));
       color: color-mix(in srgb, var(--warning) 42%, var(--foreground));
     }
     .mdo-pill-locked {
       background: color-mix(in srgb, var(--success) 4%, color-mix(in srgb, var(--foreground) 8%, var(--card)));
-      border: 1.5px solid color-mix(in srgb, var(--success) 18%, color-mix(in srgb, var(--foreground) 34%, var(--border)));
+      border: 1px solid color-mix(in srgb, var(--success) 18%, color-mix(in srgb, var(--foreground) 34%, var(--border)));
       color: color-mix(in srgb, var(--success) 10%, var(--foreground));
     }
     .mdo-pill-locked:hover {
@@ -597,7 +597,7 @@ export function renderViewerStylesheet(options) {
     }
     .mdo-pill-conflict {
       background: color-mix(in srgb, var(--error) 12%, color-mix(in srgb, var(--foreground) 5%, var(--card)));
-      border: 1.5px solid color-mix(in srgb, var(--error) 58%, var(--muted-foreground));
+      border: 1px solid color-mix(in srgb, var(--error) 58%, var(--muted-foreground));
       color: color-mix(in srgb, var(--error) 48%, var(--foreground));
     }
     .mdo-pill-conflict:hover {
@@ -605,11 +605,12 @@ export function renderViewerStylesheet(options) {
     }
     .mdo-pill-active-trigger { position: relative; z-index: 45; }
     .mdo-decision-pill.mdo-decision-hover-target,
-    .mdo-numeric-pill:has(.mdo-decision-hover-target),
-    .mdo-numeric-trigger.mdo-decision-hover-target {
-      outline: 2px solid var(--accent);
-      outline-offset: 2px;
-      box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 24%, transparent);
+    .mdo-numeric-pill:has(.mdo-decision-hover-target) {
+      position: relative;
+      z-index: 10;
+      outline: 1px solid var(--accent);
+      outline-offset: 1px;
+      box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 24%, transparent);
     }
     .mdo-decision-pill {
       display: inline-flex;
@@ -633,7 +634,7 @@ export function renderViewerStylesheet(options) {
     }
     .mdo-pill-boolean-false {
       background: color-mix(in srgb, var(--muted-foreground) 9%, var(--card));
-      border: 1.5px solid color-mix(in srgb, var(--muted-foreground) 48%, var(--border));
+      border: 1px solid color-mix(in srgb, var(--muted-foreground) 48%, var(--border));
       color: color-mix(in srgb, var(--foreground) 85%, var(--muted-foreground));
     }
     .mdo-pill-boolean-false:hover {
@@ -987,6 +988,8 @@ export function renderViewerStylesheet(options) {
     }
     .mdo-when-inline-group-trigger:hover,
     .mdo-when-inline-group-trigger.mdo-decision-hover-target {
+      position: relative;
+      z-index: 10;
       background: color-mix(in srgb, var(--card) 90%, var(--accent) 10%);
       color: var(--vscode-foreground, var(--foreground));
       border-color: color-mix(in srgb, var(--accent) 55%, var(--vscode-panel-border, var(--border)));
