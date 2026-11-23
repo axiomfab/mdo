@@ -482,7 +482,8 @@ export function renderViewerStylesheet(options) {
       font-size: 12px;
     }
     #pane-markdown pre,
-    #pane-source pre {
+    #pane-source pre,
+    #pane-source textarea#source-editor {
       font-family: var(--monaco-monospace-font, var(--vscode-editor-font-family, "SF Mono", Monaco, Menlo, Consolas, monospace));
       font-size: 13px;
       line-height: 1.5;
@@ -494,6 +495,40 @@ export function renderViewerStylesheet(options) {
       overflow-x: auto;
       color: var(--vscode-editor-foreground, var(--foreground));
       margin: 0;
+    }
+    #pane-source textarea#source-editor {
+      display: block;
+      width: 100%;
+      min-height: calc(100vh - 180px);
+      resize: vertical;
+      outline: none;
+      tab-size: 2;
+      box-sizing: border-box;
+    }
+    #pane-source textarea#source-editor.hidden {
+      display: none;
+    }
+    #pane-source textarea#source-editor:focus {
+      border-color: var(--vscode-focusBorder, var(--primary));
+    }
+    #pane-source textarea#source-editor[aria-invalid="true"] {
+      border-color: var(--vscode-inputValidation-errorBorder, var(--destructive));
+    }
+    #source-validation-error {
+      margin-bottom: 10px;
+      padding: 8px 12px;
+      border-radius: 3px;
+      border: 1px solid var(--vscode-inputValidation-errorBorder, var(--destructive));
+      background-color: var(--vscode-inputValidation-errorBackground, rgba(239, 68, 68, 0.12));
+      color: var(--vscode-errorForeground, var(--destructive));
+      font-family: var(--vscode-font-family, -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif);
+      font-size: 12px;
+      line-height: 1.4;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+    #source-validation-error.hidden {
+      display: none;
     }
 
     /* In-webview find bar for Compiled .md and .mdo/.opt.md views */

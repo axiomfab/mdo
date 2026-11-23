@@ -2938,3 +2938,268 @@ test("renderInteractiveHtml VM — Ctrl+F / Cmd+F find bar searches Compiled .md
   assert.equal(findBar.classList.contains("hidden"), true);
 });
 
+test("renderInteractiveHtml VM — allows direct editing in .mdo view with inline validation, host sync, and Undo/Redo", async () => {
+  const html = renderInteractiveHtml(SAMPLE_MDO, { vscodeWebview: true, activeFile: "test.mdo" });
+  assert.match(html, /<textarea id="source-editor"[^>]*>/);
+  assert.match(html, /<div id="source-validation-error" role="alert" class="hidden"><\/div>/);
+
+  const scriptBlocks = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)];
+  assert.equal(scriptBlocks.length, 1);
+
+  /** @type {Record<string, Array<(event: any) => void>>} */
+  const documentListeners = {};
+  /** @type {Record<string, Array<(event: any) => void>>} */
+  const windowListeners = {};
+  const elements = new Map();
+  const makeClassList = (initial = []) => {
+    const set = new Set(initial);
+    return {
+      add: (...names) => names.forEach((n) => set.add(n)),
+      remove: (...names) => names.forEach((n) => set.delete(n)),
+      toggle: (name, force) => {
+        if (force === undefined) {
+          if (set.has(name)) { set.delete(name); return false; }
+          set.add(name); return true;
+        }
+        if (force) set.add(name); else set.delete(name);
+        return Boolean(force);
+      },
+      contains: (name) => set.has(name),
+    };
+  };
+  const getEl = (id) => {
+    if (!elements.has(id)) {
+      const listeners = {};
+      const attrs = {};
+      elements.set(id, {
+        id,
+        value: "",
+        checked: false,
+        textContent: "",
+        innerHTML: "",
+        style: {},
+        classList: makeClassList(id === "source-output" || id === "source-validation-error" ? ["hidden"] : []),
+        listeners,
+        addEventListener(type, fn) {
+          listeners[type] = listeners[type] || [];
+          listeners[type].push(fn);
+        },
+        setAttribute(k, v) { attrs[k] = String(v); },
+        getAttribute(k) { return attrs[k] ?? null; },
+        querySelector: () => null,
+        querySelectorAll: () => [],
+        getBoundingClientRect: () => ({ left: 0, right: 100, top: 0, bottom: 20 }),
+      });
+    }
+    return elements.get(id);
+  };
+
+  /** @type {any[]} */
+  const postedMessages = [];
+  const ctx = vm.createContext({
+    URLSearchParams,
+    acquireVsCodeApi: () => ({
+      postMessage(msg) {
+        postedMessages.push(msg);
+      },
+    }),
+    document: {
+      title: "",
+      getElementById: getEl,
+      querySelector: () => null,
+      querySelectorAll: () => [],
+      addEventListener(type, fn) {
+        documentListeners[type] = documentListeners[type] || [];
+        documentListeners[type].push(fn);
+      },
+    },
+    window: {
+      innerWidth: 1024,
+      innerHeight: 768,
+      addEventListener(type, fn) {
+        windowListeners[type] = windowListeners[type] || [];
+        windowListeners[type].push(fn);
+      },
+    },
+    navigator: { clipboard: { writeText: async () => {} } },
+    setTimeout,
+    console,
+  });
+  vm.runInContext(scriptBlocks[0][1], ctx);
+
+  const fireClick = (target) => {
+    const wrapped = {
+      ...target,
+      closest(sel) {
+        if (sel === "button" && (target.id || target.getAttribute)) return wrapped;
+        return null;
+      },
+    };
+    for (const handler of documentListeners.click || []) {
+      handler({ target: wrapped });
+    }
+  };
+
+  const sourceEditor = getEl("source-editor");
+  const sourceOutput = getEl("source-output");
+  const errorBox = getEl("source-validation-error");
+
+  // 1. Switch to .mdo tab -> #source-editor is visible and populated, #source-output is hidden
+  fireClick({ getAttribute: (a) => (a === "data-tab" ? "source" : null) });
+  assert.equal(sourceEditor.classList.contains("hidden"), false);
+  assert.equal(sourceOutput.classList.contains("hidden"), true);
+  assert.equal(errorBox.classList.contains("hidden"), true);
+  assert.equal(sourceEditor.value, SAMPLE_MDO);
+
+  // 2. Edit directly in #source-editor with valid change -> syncs incremental edit to host & updates Preview
+  const editedValid = SAMPLE_MDO.replace("programming language", "programming language in production");
+  assert.notEqual(editedValid, SAMPLE_MDO);
+  sourceEditor.value = editedValid;
+  for (const fn of sourceEditor.listeners.input || []) {
+    fn({ target: sourceEditor });
+  }
+  assert.equal(errorBox.classList.contains("hidden"), true);
+  assert.equal(sourceEditor.getAttribute("aria-invalid"), "false");
+  assert.equal(postedMessages.length, 1);
+  assert.equal(postedMessages[0].type, "syncDocument");
+  assert.equal(postedMessages[0].content, editedValid);
+  assert.ok(Array.isArray(postedMessages[0].edits) && postedMessages[0].edits.length === 1);
+  assert.equal(postedMessages[0].edits[0].newText, "in production ");
+
+  // 3. Invalid edit in #source-editor -> shows inline error, preserves draft, does NOT sync invalid content
+  const invalidDraft = editedValid.replace("</When>", "");
+  sourceEditor.value = invalidDraft;
+  for (const fn of sourceEditor.listeners.input || []) {
+    fn({ target: sourceEditor });
+  }
+  assert.equal(errorBox.classList.contains("hidden"), false);
+  assert.ok(errorBox.textContent.length > 0);
+  assert.equal(sourceEditor.getAttribute("aria-invalid"), "true");
+  assert.equal(sourceEditor.value, invalidDraft);
+  assert.equal(postedMessages.length, 1);
+
+  // 4. Fixing the invalid edit clears the inline error and syncs to host
+  const fixedDraft = editedValid.replace("in production", "in staging");
+  assert.notEqual(fixedDraft, editedValid);
+  sourceEditor.value = fixedDraft;
+  for (const fn of sourceEditor.listeners.input || []) {
+    fn({ target: sourceEditor });
+  }
+  assert.equal(errorBox.classList.contains("hidden"), true);
+  assert.equal(sourceEditor.getAttribute("aria-invalid"), "false");
+  assert.equal(postedMessages.length, 2);
+  assert.equal(postedMessages[1].content, fixedDraft);
+
+  // 5. Ctrl+Z inside #source-editor is left to native textarea Undo/Redo; Ctrl+Z outside sends undo to host
+  let preventedInside = false;
+  for (const fn of documentListeners.keydown || []) {
+    fn({
+      key: "z",
+      ctrlKey: true,
+      metaKey: false,
+      shiftKey: false,
+      altKey: false,
+      target: { closest: (sel) => (sel.includes("textarea") ? sourceEditor : null) },
+      preventDefault() { preventedInside = true; },
+    });
+  }
+  assert.equal(preventedInside, false);
+  assert.equal(postedMessages.length, 2);
+
+  let preventedOutside = false;
+  for (const fn of documentListeners.keydown || []) {
+    fn({
+      key: "z",
+      ctrlKey: true,
+      metaKey: false,
+      shiftKey: false,
+      altKey: false,
+      target: { closest: () => null },
+      preventDefault() { preventedOutside = true; },
+    });
+  }
+  assert.equal(preventedOutside, true);
+  assert.equal(postedMessages.length, 3);
+  assert.equal(postedMessages[2].type, "undo");
+
+  // 6. externalUpdate from host (e.g. after undo) updates #source-editor.value
+  for (const fn of windowListeners.message || []) {
+    fn({ data: { type: "externalUpdate", rawSource: SAMPLE_MDO } });
+  }
+  assert.equal(sourceEditor.value, SAMPLE_MDO);
+  assert.equal(errorBox.classList.contains("hidden"), true);
+
+  // 7. Sidecar mode: direct edit pushes to sidecarUndoStack, persists via /api/save, and Undo/Redo restores #source-editor
+  const sidecarHtml = renderInteractiveHtml(SAMPLE_MDO, {
+    sidecarMode: true,
+    activeFile: "test.mdo",
+    sidecarFiles: ["test.mdo"],
+  });
+  const sidecarScripts = [...sidecarHtml.matchAll(/<script>([\s\S]*?)<\/script>/g)];
+  const sidecarDocListeners = {};
+  const sidecarEls = new Map();
+  const getSidecarEl = (id) => {
+    if (!sidecarEls.has(id)) {
+      const listeners = {};
+      const attrs = {};
+      sidecarEls.set(id, {
+        id,
+        value: "",
+        checked: false,
+        textContent: "",
+        innerHTML: "",
+        style: {},
+        classList: makeClassList(id === "source-output" || id === "source-validation-error" ? ["hidden"] : []),
+        listeners,
+        addEventListener(t, fn) { listeners[t] = listeners[t] || []; listeners[t].push(fn); },
+        setAttribute(k, v) { attrs[k] = String(v); },
+        getAttribute(k) { return attrs[k] ?? null; },
+        querySelector: () => null,
+        querySelectorAll: () => [],
+      });
+    }
+    return sidecarEls.get(id);
+  };
+  const sidecarSaves = [];
+  const sidecarCtx = vm.createContext({
+    URLSearchParams,
+    fetch: async (_url, opts) => {
+      sidecarSaves.push(JSON.parse(opts.body));
+      return { ok: true, json: async () => ({ ok: true }) };
+    },
+    window: { location: { search: "" }, innerWidth: 1024, innerHeight: 768, addEventListener() {} },
+    document: {
+      title: "",
+      getElementById: getSidecarEl,
+      querySelector: () => null,
+      querySelectorAll: () => [],
+      addEventListener(t, fn) { sidecarDocListeners[t] = sidecarDocListeners[t] || []; sidecarDocListeners[t].push(fn); },
+    },
+    navigator: { clipboard: { writeText: async () => {} } },
+    setTimeout,
+    console,
+  });
+  vm.runInContext(sidecarScripts[0][1], sidecarCtx);
+  const scEditor = getSidecarEl("source-editor");
+  for (const fn of sidecarDocListeners.click || []) {
+    fn({
+      target: {
+        getAttribute: (a) => (a === "data-tab" ? "source" : null),
+        closest(sel) { return sel === "button" ? this : null; },
+      },
+    });
+  }
+  scEditor.value = editedValid;
+  for (const fn of scEditor.listeners.input || []) {
+    fn({ target: scEditor });
+  }
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(sidecarSaves.length, 1);
+  assert.equal(sidecarSaves[0].content, editedValid);
+  assert.equal(sidecarCtx.performSidecarUndo(), true);
+  assert.equal(scEditor.value, SAMPLE_MDO);
+  assert.equal(sidecarCtx.performSidecarRedo(), true);
+  assert.equal(scEditor.value, editedValid);
+});
+
+

@@ -212,7 +212,8 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
       findQuery: "",
       findCaseSensitive: false,
       findMatches: [],
-      findActiveIndex: -1
+      findActiveIndex: -1,
+      sourceError: null
     };
 
     function getActiveSourceExtLabel() {
@@ -267,6 +268,7 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
         state.openWhenBranches = {};
         state.hoveredWhenBranch = null;
         state.openInlineWhens = new Set();
+        state.sourceError = null;
         state.showComments = Array.isArray(nextAst.metadata.comments) && nextAst.metadata.comments.length > 0;
         document.title = nextAst.metadata.title + " — MDO";
         hideViewerFileError();
@@ -941,13 +943,49 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
         state.hoveredWhenBranch = null;
         syncWhenPeekDom();
       } else if (state.activeTab === "markdown" || state.activeTab === "source") {
+        if (state.activeTab === "source") {
+          syncSourceEditorDom();
+        }
         if (state.findOpen) {
           renderFindResults();
         } else if (state.activeTab === "markdown") {
           document.getElementById("md-output").textContent = compileToMarkdown(liveSource, { requireAllSelected: false });
         } else {
-          document.getElementById("source-output").textContent = computeLiveOutput();
+          const sourceOut = document.getElementById("source-output");
+          if (sourceOut) sourceOut.textContent = computeLiveOutput();
         }
+      }
+    }
+
+    function syncSourceEditorDom() {
+      const sourceEditor = document.getElementById("source-editor");
+      const sourceOutput = document.getElementById("source-output");
+      const errorBox = document.getElementById("source-validation-error");
+      if (errorBox) {
+        if (state.sourceError) {
+          errorBox.textContent = state.sourceError;
+          if (errorBox.classList) errorBox.classList.remove("hidden");
+        } else {
+          errorBox.textContent = "";
+          if (errorBox.classList) errorBox.classList.add("hidden");
+        }
+      }
+      if (sourceEditor) {
+        if (typeof sourceEditor.setAttribute === "function") {
+          sourceEditor.setAttribute("aria-invalid", state.sourceError ? "true" : "false");
+        }
+        if (!state.sourceError) {
+          const expected = computeLiveOutput();
+          if (sourceEditor.value !== expected) {
+            sourceEditor.value = expected;
+          }
+        }
+        if (sourceEditor.classList) {
+          sourceEditor.classList.toggle("hidden", state.findOpen);
+        }
+      }
+      if (sourceOutput && sourceOutput.classList) {
+        sourceOutput.classList.toggle("hidden", !state.findOpen);
       }
     }
 
@@ -959,11 +997,20 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
 
     function getActiveSearchText() {
       if (state.activeTab === "markdown") return compileToMarkdown(liveSource, { requireAllSelected: false });
-      if (state.activeTab === "source") return computeLiveOutput();
+      if (state.activeTab === "source") {
+        if (state.sourceError) {
+          const sourceEditor = document.getElementById("source-editor");
+          if (sourceEditor && typeof sourceEditor.value === "string") return sourceEditor.value;
+        }
+        return computeLiveOutput();
+      }
       return "";
     }
 
     function renderFindResults() {
+      if (state.activeTab === "source") {
+        syncSourceEditorDom();
+      }
       const targetEl = getActiveSearchTarget();
       const findBar = document.getElementById("mdo-find-bar");
       const countEl = document.getElementById("mdo-find-count");
@@ -1059,6 +1106,51 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
       return true;
     }
 
+    function computeMinimalSourceEdit(baseText, nextText) {
+      let start = 0;
+      const minLen = Math.min(baseText.length, nextText.length);
+      while (start < minLen && baseText.charCodeAt(start) === nextText.charCodeAt(start)) {
+        start += 1;
+      }
+      let baseEnd = baseText.length;
+      let nextEnd = nextText.length;
+      while (baseEnd > start && nextEnd > start && baseText.charCodeAt(baseEnd - 1) === nextText.charCodeAt(nextEnd - 1)) {
+        baseEnd -= 1;
+        nextEnd -= 1;
+      }
+      return [{ startOffset: start, endOffset: baseEnd, newText: nextText.slice(start, nextEnd) }];
+    }
+
+    function handleSourceEditorInput(nextText) {
+      if (typeof nextText !== "string") return false;
+      try {
+        const nextAst = parseMdoAst(nextText);
+        const baseSource = computeLiveOutput();
+        state.sourceError = null;
+        if (nextText === baseSource) {
+          syncSourceEditorDom();
+          return true;
+        }
+        if (INITIAL.sidecarMode && nextText !== liveSource) {
+          sidecarUndoStack.push(liveSource);
+          if (sidecarUndoStack.length > 100) sidecarUndoStack.shift();
+          sidecarRedoStack = [];
+        }
+        liveSource = nextText;
+        parsedAst = nextAst;
+        state.materializedSet = new Set();
+        document.title = nextAst.metadata.title + " — MDO";
+        const edits = computeMinimalSourceEdit(baseSource, nextText);
+        renderAll();
+        notifyHostSync(baseSource, edits);
+        return true;
+      } catch (err) {
+        state.sourceError = err instanceof Error ? err.message : String(err);
+        syncSourceEditorDom();
+        return false;
+      }
+    }
+
     function applySourceMutation(mutated) {
       const baseSource = liveSource;
       if (INITIAL.sidecarMode && mutated.output !== baseSource) {
@@ -1068,6 +1160,7 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
       }
       liveSource = mutated.output;
       parsedAst = parseMdoAst(liveSource);
+      state.sourceError = null;
       return { baseSource, edits: mutated.edits };
     }
 
@@ -1078,6 +1171,7 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
       liveSource = prev;
       parsedAst = parseMdoAst(liveSource);
       state.materializedSet = new Set();
+      state.sourceError = null;
       closeDecisionMenu();
       renderAll();
       notifyHostSync();
@@ -1091,6 +1185,7 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
       liveSource = next;
       parsedAst = parseMdoAst(liveSource);
       state.materializedSet = new Set();
+      state.sourceError = null;
       closeDecisionMenu();
       renderAll();
       notifyHostSync();
@@ -1425,6 +1520,7 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
           state.openWhenBranches = {};
           state.hoveredWhenBranch = null;
           state.openInlineWhens = new Set();
+          state.sourceError = null;
           closeDecisionMenu();
           renderAll();
           notifyHostSync(baseSource, [{ startOffset: 0, endOffset: baseSource.length, newText: liveSource }]);
@@ -1436,7 +1532,16 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
         if (btn.id === "mdo-find-case") { state.findCaseSensitive = !state.findCaseSensitive; state.findActiveIndex = 0; renderFindResults(); return; }
         if (btn.id === "mdo-find-close") { closeFindBar(); return; }
         if (btn.id === "btn-copy-md") { navigator.clipboard.writeText(compileToMarkdown(liveSource, { requireAllSelected: false })); btn.textContent = "Copied!"; setTimeout(() => { btn.textContent = "Copy .md"; }, 1200); return; }
-        if (btn.id === "btn-copy-source") { navigator.clipboard.writeText(computeLiveOutput()); btn.textContent = "Copied!"; setTimeout(() => { btn.textContent = "Copy " + getActiveSourceExtLabel(); }, 1200); return; }
+        if (btn.id === "btn-copy-source") {
+          const sourceEditor = document.getElementById("source-editor");
+          const copyText = state.sourceError && sourceEditor && typeof sourceEditor.value === "string"
+            ? sourceEditor.value
+            : computeLiveOutput();
+          navigator.clipboard.writeText(copyText);
+          btn.textContent = "Copied!";
+          setTimeout(() => { btn.textContent = "Copy " + getActiveSourceExtLabel(); }, 1200);
+          return;
+        }
         const tab = btn.getAttribute("data-tab");
         if (tab) { state.activeTab = tab; closeDecisionMenu(); renderAll(); return; }
 
@@ -1586,6 +1691,7 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
         liveSource = msg.rawSource;
         parsedAst = nextAst;
         state.materializedSet = new Set();
+        state.sourceError = null;
         document.title = nextAst.metadata.title + " — MDO";
         if (Array.isArray(nextAst.metadata.comments) && nextAst.metadata.comments.some((c) => !c.resolved)) {
           state.showComments = true;
@@ -1594,6 +1700,14 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
         renderAll();
       }
     });
+
+    const sourceEditorEl = document.getElementById("source-editor");
+    if (sourceEditorEl && typeof sourceEditorEl.addEventListener === "function") {
+      sourceEditorEl.addEventListener("input", (e) => {
+        const nextVal = e && e.target && typeof e.target.value === "string" ? e.target.value : sourceEditorEl.value;
+        handleSourceEditorInput(nextVal);
+      });
+    }
 
     function syncSidecarFileOptions(filePaths) {
       if (!Array.isArray(filePaths)) return;
@@ -1838,7 +1952,9 @@ export function renderInteractiveHtml(rawSource, options = {}) {
           <button id="btn-copy-source" type="button" class="px-2.5 py-1 rounded font-medium border border-[var(--border)] bg-[var(--background)] text-[var(--foreground)]">Copy ${initialSourceExt}</button>
         </div>
       </div>
-      <pre id="source-output"></pre>
+      <div id="source-validation-error" role="alert" class="hidden"></div>
+      <textarea id="source-editor" spellcheck="false" aria-label="Edit ${initialSourceExt} source"></textarea>
+      <pre id="source-output" class="hidden"></pre>
     </section>
   </div>
   ${!embeddedHost ? `<div id="viewer-drop-overlay" class="hidden fixed inset-0 z-50 flex items-center justify-center bg-[var(--background)]/85 backdrop-blur-sm pointer-events-none"><div class="rounded-lg border-2 border-dashed border-[var(--primary)] bg-[var(--card)] px-8 py-6 text-center shadow-lg"><div class="text-sm font-semibold text-[var(--foreground)]">Drop a .mdo or .opt.md document to open</div><div class="text-xs text-[var(--muted-foreground)] mt-1">Supports primary .mdo and Markdown-compatible .opt.md files</div></div></div>` : ""}
