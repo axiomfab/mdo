@@ -834,6 +834,12 @@ export function renderViewerStylesheet(options) {
       border-color: color-mix(in srgb, var(--accent) 70%, var(--vscode-widget-border, var(--border)));
       background: color-mix(in srgb, var(--accent) 12%, var(--vscode-editor-background, var(--background)));
     }
+    .mdo-when-branch-btn.mdo-when-branch-btn-neg {
+      border-color: color-mix(in srgb, var(--warning) 48%, var(--vscode-widget-border, var(--border)));
+      text-decoration: line-through;
+      text-decoration-thickness: 1.5px;
+      color: color-mix(in srgb, var(--warning) 80%, var(--vscode-foreground, var(--foreground)));
+    }
     .mdo-when-group-compound .mdo-when-group-bar {
       flex-direction: column;
       align-items: stretch;

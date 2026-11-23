@@ -1460,7 +1460,46 @@ function isContingentInlineWhenElement(node) {
 }
 
 /**
- * Checks whether every expression in a group is a simple `decisionId == optionId` atom for `sharedDecisionId`.
+ * Extracts a single `{ decisionId, optionId, isBoolFalse }` descriptor when `expr`
+ * is a simple atom (`d == opt`, `d`) or a negated boolean atom (`!d`, `d != true`, `d != false`).
+ * Returns `null` for compound or non-atomic expressions.
+ * @param {string} expr
+ * @param {ValidatedMdoMetadata["decisions"]} decisions
+ * @returns {{ decisionId: string, optionId: string, isBoolFalse: boolean } | null}
+ */
+function extractSimpleAtom(expr, decisions) {
+  try {
+    const ast = parseConstraintExpr(expr, decisions);
+    if (ast.type === "atom") {
+      const decId = String(ast.decisionId);
+      const optId = String(ast.optionId);
+      const isBoolean = decisions[decId]?.type === "boolean";
+      return {
+        decisionId: decId,
+        optionId: optId,
+        isBoolFalse: isBoolean && optId === "false",
+      };
+    }
+    if (ast.type === "not" && isPlainObject(ast.child) && ast.child.type === "atom") {
+      const decId = String(ast.child.decisionId);
+      const rawOptId = String(ast.child.optionId);
+      if (decisions[decId]?.type === "boolean") {
+        const effectiveOptId = rawOptId === "true" ? "false" : "true";
+        return {
+          decisionId: decId,
+          optionId: effectiveOptId,
+          isBoolFalse: effectiveOptId === "false",
+        };
+      }
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+/**
+ * Checks whether every expression in a group is a simple atom for `sharedDecisionId`.
  * @param {string[]} expressions
  * @param {string | null} sharedDecisionId
  * @param {ValidatedMdoMetadata} metadata
@@ -1471,8 +1510,8 @@ function isAllSimpleSharedAtoms(expressions, sharedDecisionId, metadata) {
     return false;
   }
   return expressions.every((expr) => {
-    const ast = parseConstraintExpr(expr, metadata.decisions);
-    return ast.type === "atom" && ast.decisionId === sharedDecisionId;
+    const atom = extractSimpleAtom(expr, metadata.decisions);
+    return atom !== null && atom.decisionId === sharedDecisionId;
   });
 }
 
@@ -1495,24 +1534,18 @@ function isWhitespaceHastText(node) {
  */
 function formatCompactBranchLabel(expr, readable, sharedDecisionId, metadata) {
   if (sharedDecisionId) {
-    try {
-      const ast = parseConstraintExpr(expr, metadata.decisions);
-      if (ast.type === "atom" && ast.decisionId === sharedDecisionId) {
-        const decDef = metadata.decisions[sharedDecisionId];
-        if (decDef?.type === "boolean") {
-          const decLabel =
-            typeof decDef.label === "string" && decDef.label.trim()
-              ? decDef.label.trim()
-              : sharedDecisionId;
-          return ast.optionId === "false" ? `¬ ${decLabel}` : decLabel;
-        }
-        const optDef = decDef?.options?.[String(ast.optionId)];
-        if (optDef && typeof optDef.label === "string" && optDef.label.trim()) {
-          return optDef.label.trim();
-        }
+    const atom = extractSimpleAtom(expr, metadata.decisions);
+    if (atom && atom.decisionId === sharedDecisionId) {
+      const decDef = metadata.decisions[sharedDecisionId];
+      if (decDef?.type === "boolean") {
+        return typeof decDef.label === "string" && decDef.label.trim()
+          ? decDef.label.trim()
+          : sharedDecisionId;
       }
-    } catch {
-      // Fallback to readable prose
+      const optDef = decDef?.options?.[atom.optionId];
+      if (optDef && typeof optDef.label === "string" && optDef.label.trim()) {
+        return optDef.label.trim();
+      }
     }
   }
   return readable;
@@ -1537,19 +1570,7 @@ function buildWhenGroupElement(group, groupId, metadata, selections) {
     const expr = expressions[0];
     const readable = String(branch.properties?.dataReadable || expr);
     const branchId = `${groupId}:0`;
-    /** @type {{ decisionId: string, optionId: string } | null} */
-    let singleAtom = null;
-    try {
-      const ast = parseConstraintExpr(expr, metadata.decisions);
-      if (ast.type === "atom") {
-        singleAtom = {
-          decisionId: String(ast.decisionId),
-          optionId: String(ast.optionId),
-        };
-      }
-    } catch {
-      singleAtom = null;
-    }
+    const singleAtom = extractSimpleAtom(expr, metadata.decisions);
 
     /** @type {HastElement} */
     const conditionChip = singleAtom
@@ -1558,7 +1579,9 @@ function buildWhenGroupElement(group, groupId, metadata, selections) {
           tagName: "button",
           properties: {
             type: "button",
-            className: ["mdo-when-branch-btn"],
+            className: singleAtom.isBoolFalse
+              ? ["mdo-when-branch-btn", "mdo-when-branch-btn-neg"]
+              : ["mdo-when-branch-btn"],
             title: readable,
             dataDecisionId: singleAtom.decisionId,
             dataOptionId: singleAtom.optionId,
@@ -1659,21 +1682,18 @@ function buildWhenGroupElement(group, groupId, metadata, selections) {
         groupInfo.sharedDecisionId,
         metadata
       );
-      let branchOptionId = "";
-      try {
-        const ast = parseConstraintExpr(expr, metadata.decisions);
-        if (ast.type === "atom" && ast.decisionId === groupInfo.sharedDecisionId) {
-          branchOptionId = String(ast.optionId);
-        }
-      } catch {
-        branchOptionId = "";
-      }
+      const atom = extractSimpleAtom(expr, metadata.decisions);
+      const branchOptionId =
+        atom && atom.decisionId === groupInfo.sharedDecisionId ? atom.optionId : "";
+      const isNegatedBool = Boolean(atom && atom.isBoolFalse);
       tabButtons.push({
         type: "element",
         tagName: "button",
         properties: {
           type: "button",
-          className: ["mdo-when-branch-btn"],
+          className: isNegatedBool
+            ? ["mdo-when-branch-btn", "mdo-when-branch-btn-neg"]
+            : ["mdo-when-branch-btn"],
           title: readable,
           dataDecisionId: groupInfo.sharedDecisionId || undefined,
           dataOptionId: branchOptionId || undefined,
@@ -1797,15 +1817,8 @@ function buildInlineWhenGroupElement(group, groupId, groupInfo, metadata) {
       branch.properties?.dataResidualExpression || branch.properties?.dataExpression || ""
     );
     const branchId = `${groupId}:${bIdx}`;
-    let optionId = "";
-    try {
-      const ast = parseConstraintExpr(expr, metadata.decisions);
-      if (ast.type === "atom" && ast.decisionId === decisionId) {
-        optionId = String(ast.optionId);
-      }
-    } catch {
-      optionId = "";
-    }
+    const atom = extractSimpleAtom(expr, metadata.decisions);
+    const optionId = atom && atom.decisionId === decisionId ? atom.optionId : "";
 
     previewPanels.push({
       type: "element",

@@ -687,7 +687,7 @@ Toast: <Decision id="toast_side" />
   );
 });
 
-test("renderFormulaHtml & renderMdastToHtml — boolean condition chips use parent decision label with strikethrough or ¬ prefix for false", () => {
+test("renderFormulaHtml & renderMdastToHtml — boolean condition chips use parent decision label with strikethrough for false", () => {
   const boolWhenDoc = `---
 title: "Boolean Chips Spec"
 version: "0.1.0"
@@ -715,13 +715,58 @@ No toast today.
   });
   assert.match(
     html,
-    /<button[^>]*class="mdo-when-branch-btn"[^>]*data-decision-id="toast_side"[^>]*data-option-id="false"[^>]*>¬ Buttered Sourdough Toast<\/button>/
+    /<button[^>]*class="mdo-when-branch-btn mdo-when-branch-btn-neg"[^>]*data-decision-id="toast_side"[^>]*data-option-id="false"[^>]*>Buttered Sourdough Toast<\/button>/
+  );
+
+  const bangWhenDoc = boolWhenDoc.replace('expr="toast_side == false"', 'expr="!toast_side"');
+  const bangParsed = parseMdoAst(bangWhenDoc);
+  const bangHtml = renderMdastToHtml(bangParsed.tree, {
+    metadata: bangParsed.metadata,
+    resolved: bangParsed.constraintGraph.resolved,
+  });
+  assert.match(
+    bangHtml,
+    /<button[^>]*class="mdo-when-branch-btn mdo-when-branch-btn-neg"[^>]*data-decision-id="toast_side"[^>]*data-option-id="false"[^>]*>Buttered Sourdough Toast<\/button>/
+  );
+
+  const bareWhenDoc = boolWhenDoc.replace('expr="toast_side == false"', 'expr="toast_side"');
+  const bareParsed = parseMdoAst(bareWhenDoc);
+  const bareHtml = renderMdastToHtml(bareParsed.tree, {
+    metadata: bareParsed.metadata,
+    resolved: bareParsed.constraintGraph.resolved,
+  });
+  assert.match(
+    bareHtml,
+    /<button[^>]*class="mdo-when-branch-btn"[^>]*data-decision-id="toast_side"[^>]*data-option-id="true"[^>]*>Buttered Sourdough Toast<\/button>/
+  );
+
+  const multiBranchBoolDoc = `${boolWhenDoc.replace(
+    '<When expr="toast_side == false">\nNo toast today.\n</When>',
+    '<When expr="toast_side">\nWith toast.\n</When>\n\n<When expr="!toast_side">\nNo toast today.\n</When>'
+  )}`;
+  const multiParsed = parseMdoAst(multiBranchBoolDoc);
+  const multiHtml = renderMdastToHtml(multiParsed.tree, {
+    metadata: multiParsed.metadata,
+    resolved: multiParsed.constraintGraph.resolved,
+  });
+  assert.match(
+    multiHtml,
+    /<button[^>]*class="mdo-when-branch-btn"[^>]*data-decision-id="toast_side"[^>]*data-option-id="true"[^>]*>Buttered Sourdough Toast<\/button>/
+  );
+  assert.match(
+    multiHtml,
+    /<button[^>]*class="mdo-when-branch-btn mdo-when-branch-btn-neg"[^>]*data-decision-id="toast_side"[^>]*data-option-id="false"[^>]*>Buttered Sourdough Toast<\/button>/
   );
 
   const posFormula = renderFormulaHtml("toast_side == true", parsed.metadata.decisions);
   assert.match(posFormula, /class="mdo-formula-atom"/);
   assert.doesNotMatch(posFormula, /mdo-formula-atom-neg/);
   assert.match(posFormula, />Buttered Sourdough Toast</);
+
+  const bareFormula = renderFormulaHtml("toast_side", parsed.metadata.decisions);
+  assert.match(bareFormula, /class="mdo-formula-atom"/);
+  assert.doesNotMatch(bareFormula, /mdo-formula-atom-neg/);
+  assert.match(bareFormula, />Buttered Sourdough Toast</);
 
   const negEqFormula = renderFormulaHtml("toast_side == false", parsed.metadata.decisions);
   assert.match(negEqFormula, /class="mdo-formula-atom mdo-formula-atom-neg"/);
