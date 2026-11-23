@@ -518,6 +518,86 @@ test("renderInteractiveHtml sidecarMode VM — persists via /api/save and suppor
   assert.match(String(saves[2].body.content), /selected: "?postgres"?/);
 });
 
+test("renderInteractiveHtml sidecarMode VM — file-picker dropdown switches content cleanly, guards out-of-order responses, and reverts on failure", async () => {
+  const secondMdo = fs.readFileSync(path.resolve("examples/pcb-sensor-node.mdo"), "utf8");
+  const html = renderInteractiveHtml(SAMPLE_MDO, {
+    sidecarMode: true,
+    activeFile: "examples/doc.mdo",
+    sidecarFiles: ["examples/doc.mdo", "examples/pcb-sensor-node.mdo", "examples/missing.mdo"],
+  });
+  const { ctx, elements } = runViewerScriptInVm(html);
+  const fileSel = elements.get("sidecar-file-select");
+  assert.ok(fileSel);
+  assert.ok(Array.isArray(fileSel.listeners.change) && fileSel.listeners.change.length === 1);
+  fileSel.value = "examples/doc.mdo";
+
+  /** @type {Array<{ url: string, init: Record<string, unknown> }>} */
+  const requests = [];
+  /** @type {Map<string, { resolve: (val: unknown) => void }>} */
+  const deferred = new Map();
+
+  ctx.window.sidecar = {
+    getWorkspaceUris: async () => ["file:///tmp/mock-ws"],
+    fetch: (url, init) => {
+      requests.push({ url, init });
+      if (url.includes("missing.mdo")) {
+        return Promise.resolve({
+          ok: false,
+          json: async () => ({ error: "Requested document not found in workspace: examples/missing.mdo" }),
+        });
+      }
+      if (url.includes("slow-first.mdo")) {
+        return new Promise((resolve) => {
+          deferred.set("slow-first", { resolve });
+        });
+      }
+      return Promise.resolve({
+        ok: true,
+        json: async () => ({
+          file: "examples/pcb-sensor-node.mdo",
+          rawSource: secondMdo,
+          files: ["examples/doc.mdo", "examples/pcb-sensor-node.mdo", "examples/missing.mdo"],
+        }),
+      });
+    },
+  };
+
+  // 1. Race condition: start slow-first.mdo, then immediately switch to pcb-sensor-node.mdo
+  fileSel.value = "examples/slow-first.mdo";
+  const slowPromise = fileSel.listeners.change[0]();
+  fileSel.value = "examples/pcb-sensor-node.mdo";
+  await fileSel.listeners.change[0]();
+
+  assert.match(elements.get("pane-interactive").innerHTML, /Low-Power IoT Sensor Node PCB|Sensor Node|MCU|LoRa|BLE/i);
+  assert.match(ctx.document.title, /Low-Power IoT Sensor Node PCB/);
+  assert.equal(elements.get("maturity-badge").textContent, "0/4 locked");
+  assert.equal(fileSel.value, "examples/pcb-sensor-node.mdo");
+  assert.equal(requests.some((r) => r.init && r.init.cache === "no-store"), true);
+
+  // Resolving the stale slow-first.mdo request later must NOT overwrite pcb-sensor-node.mdo
+  if (deferred.has("slow-first")) {
+    deferred.get("slow-first").resolve({
+      ok: true,
+      json: async () => ({
+        file: "examples/slow-first.mdo",
+        rawSource: SAMPLE_MDO,
+        files: ["examples/doc.mdo", "examples/pcb-sensor-node.mdo"],
+      }),
+    });
+  }
+  await slowPromise;
+  assert.match(ctx.document.title, /Low-Power IoT Sensor Node PCB/);
+  assert.equal(fileSel.value, "examples/pcb-sensor-node.mdo");
+
+  // 2. Failure path: selecting a missing/failing file reverts dropdown to active file and shows error
+  fileSel.value = "examples/missing.mdo";
+  await fileSel.listeners.change[0]();
+  assert.equal(fileSel.value, "examples/pcb-sensor-node.mdo");
+  assert.match(ctx.document.title, /Low-Power IoT Sensor Node PCB/);
+  assert.equal(elements.get("viewer-file-error").classList.contains("hidden"), false);
+  assert.match(elements.get("viewer-file-error-text").textContent, /Requested document not found/);
+});
+
 test("html-styles & native Markdown preview layout — happy path & failure paths", () => {
   // Happy path: native docked panel, full-bleed Markdown preview typography, and custom preview config
   const html = renderInteractiveHtml(SAMPLE_MDO, {
