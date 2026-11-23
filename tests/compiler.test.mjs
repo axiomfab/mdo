@@ -541,6 +541,22 @@ test("html-styles & native Markdown preview layout — happy path & failure path
   assert.match(html, /\.mdo-when-branch-panel\s*\{\s*padding:\s*8px 0 0 0;/);
   assert.doesNotMatch(html, /\.mdo-when-branch-caption/);
 
+  // Pill border thickness (1px) and hover-target ring stacking (#32, #33)
+  assert.match(html, /\.mdo-pill-open\s*\{[^}]*border:\s*1px solid/);
+  assert.match(html, /\.mdo-pill-implied\s*\{[^}]*border:\s*1px dashed/);
+  assert.match(html, /\.mdo-pill-undecided\s*\{[^}]*border:\s*1px dashed/);
+  assert.match(html, /\.mdo-pill-locked\s*\{[^}]*border:\s*1px solid/);
+  assert.match(html, /\.mdo-pill-conflict\s*\{[^}]*border:\s*1px solid/);
+  assert.match(html, /\.mdo-pill-boolean-false\s*\{[^}]*border:\s*1px solid/);
+  assert.match(
+    html,
+    /\.mdo-decision-pill\.mdo-decision-hover-target,\s*\.mdo-numeric-pill:has\(\.mdo-decision-hover-target\)\s*\{[^}]*position:\s*relative;[^}]*z-index:\s*10;[^}]*outline:\s*1px solid var\(--accent\);[^}]*outline-offset:\s*1px;/
+  );
+  assert.match(
+    html,
+    /\.mdo-when-inline-group-trigger\.mdo-decision-hover-target\s*\{[^}]*position:\s*relative;[^}]*z-index:\s*10;/
+  );
+
   const normalized = validateMarkdownPreviewConfig({ fontSize: 14 });
   assert.deepEqual(normalized, { fontFamily: null, fontSize: 14, lineHeight: null });
 
