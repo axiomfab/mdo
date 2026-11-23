@@ -643,10 +643,13 @@ export function renderViewerStylesheet(options) {
     .mdo-boolean-false .mdo-pill-title {
       text-decoration: line-through;
     }
-    .mdo-pill-implied-tag {
-      font-size: 0.85em;
-      font-weight: 500;
+    .mdo-implied-icon {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
       color: var(--implied, #14b8a6);
+      line-height: 1;
     }
     .mdo-boolean-menu-btn {
       display: inline-flex;

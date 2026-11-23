@@ -833,9 +833,13 @@ Deploy <Decision id="replicas" /> replicas and <Decision id="shards" /> shards (
   assert.match(html, /data-decision-id="replicas"[^>]*data-numeric-step="dec"/);
   assert.match(html, /data-decision-id="replicas"[^>]*data-numeric-step="inc"/);
 
-  // Implied shards == 1 omits label prefix and inline bounds, renders mdo-pill-implied with "(implied)" and disabled boundary steppers
+  // Implied shards == 1 omits label prefix and inline bounds, renders mdo-pill-implied with left-side implication arrow icon (no "(implied)" suffix) and disabled boundary steppers
   assert.match(html, /class="mdo-decision-pill mdo-numeric-pill mdo-pill-implied"[^>]*data-decision-id="shards"/);
-  assert.match(html, /<span class="mdo-pill-value mdo-numeric-value mdo-pill-implied-tag">1 \(implied\)<\/span>/);
+  assert.match(
+    html,
+    /data-decision-id="shards"[^>]*><span class="mdo-implied-icon"[^>]*title="Implied by constraints"[^>]*><svg[^>]*width="12" height="12"[^>]*>.*?<\/svg><\/span><span class="mdo-pill-value mdo-numeric-value">1<\/span><\/button>/
+  );
+  assert.doesNotMatch(html, /1 \(implied\)/);
   assert.doesNotMatch(html, /<span class="mdo-pill-title">Shards: <\/span>/);
   assert.match(html, /<mdo-choice[^>]*data-choice-id="shards"[^>]*data-resolved="true"/);
 
