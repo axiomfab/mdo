@@ -66,6 +66,8 @@ export {
   renderFormulaHtml,
   matchesWhenCondition,
   resolveChoiceValue,
+  buildImpliedIconElement,
+  IMPLIED_ICON_SVG,
   createMdoToHastHandlers,
   applyMdoHastTheme,
   mdastToMdoHast,

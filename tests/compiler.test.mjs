@@ -2368,6 +2368,11 @@ test("renderInteractiveHtml VM — visually distinguishes SAT/PB-implied options
   assert.doesNotMatch(batteryMenu, /mdo-option-toggleable/);
   assert.match(batteryMenu, /data-implied-opt="true"/);
   assert.match(batteryMenu, />Implied</);
+  // Implied dropdown row uses the exact same corner-down-right implied arrow icon as the inline pill
+  assert.match(batteryMenu, /class="mdo-implied-icon mdo-opt-implied-sym"/);
+  assert.match(batteryMenu, /<polyline points="15 10 20 15 15 20"/);
+  assert.match(batteryMenu, /<path d="M4 4v7a4 4 0 0 0 4 4h12"/);
+  assert.doesNotMatch(batteryMenu, /aria-hidden="true">→<\/span>/);
 
   // Clicking the implied option (`cr2032`) explicitly selects it in the YAML frontmatter
   const pickImpliedBtn = {
