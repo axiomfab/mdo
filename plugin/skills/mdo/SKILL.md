@@ -38,7 +38,6 @@ Authoring errors fail fast during validation. Follow every rule below literally:
 - `type` *(optional)*: `"select"` (default; `"choice"` accepted as a deprecated alias), `"boolean"`, `"integer"`, or `"number"` (inferred when `min`/`max` or `values` is provided without `options`).
 - `status` *(required)*: `"open"` or `"locked"`.
 - `selected` *(required non-null when `status: "locked"`)*: defined `<optionId>` string (`"select"`), `true`/`false` (`"boolean"`), in-domain number (`"integer"` / `"number"`), or `null`. **`status: "locked"` with `selected: null` (or omitted) fails validation.**
-- `category` *(optional, default `"General"`)*: non-empty string.
 - `rationale` *(optional)*: string explaining the decision recommendation or lock reason.
 - `confidence` *(optional, `"select"` / `"boolean"` only)*: mapping of defined `<optionId>` -> non-negative finite number (`>= 0`) with a **positive total (`> 0`)**, normalized to `0%–100%` (e.g., `{ redis_cluster: 70, local_lru: 30 }` or `{ a: 50, b: 50 }`). Unknown option IDs, negative/NaN weights, or zero-sum maps fail validation. Omit `confidence` on purely stylistic choices.
 - `options` *(required for `"select"`)*: mapping containing **at least 2 options** (`>= 2` entries; single-option maps fail validation). Optional `"true"`/`"false"` metadata overrides (`summary`, `details`, `pros`, `cons`, `attributes`) on `"boolean"`; forbidden on `"integer"` / `"number"`.
@@ -76,7 +75,6 @@ decisions:
   auth_mode:
     label: "Authentication Mode"
     type: select
-    category: "Security"
     status: locked
     selected: jwt_oidc
     rationale: "Browser and mobile clients require stateless bearer tokens."
@@ -97,7 +95,6 @@ decisions:
           - "Limited to workloads enrolled in the SPIFFE PKI"
   cache_tier:
     label: "Session Cache Tier"
-    category: "Storage"
     status: open
     selected: null
     confidence:

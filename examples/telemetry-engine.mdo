@@ -5,7 +5,6 @@ decisions:
   lang:
     label: "Programming Language"
     type: select
-    category: "Runtime"
     status: locked
     selected: python
     confidence:
@@ -49,7 +48,6 @@ decisions:
   protocol:
     label: "Wire Protocol"
     type: select
-    category: "Networking"
     status: open
     selected: grpc
     confidence:
@@ -79,7 +77,6 @@ decisions:
   state_store:
     label: "Local Store"
     type: select
-    category: "Storage"
     status: open
     selected: null
     confidence:
@@ -115,7 +112,6 @@ decisions:
   packaging:
     label: "Release Artifact"
     type: select
-    category: "Operations"
     status: "open"
     selected: null
     confidence:

@@ -5,7 +5,6 @@ decisions:
   auth_mode:
     label: "Authentication Mode"
     type: select
-    category: "Security"
     status: open
     selected: jwt_oidc
     confidence:
@@ -32,7 +31,6 @@ decisions:
   rate_limiter:
     label: "Rate Limiting Strategy"
     type: select
-    category: "Traffic"
     status: "open"
     selected: null
     confidence:
@@ -59,7 +57,6 @@ decisions:
   exposure:
     label: "Ingress Exposure"
     type: select
-    category: "Networking"
     status: "open"
     selected: null
     rationale: ""

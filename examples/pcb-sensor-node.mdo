@@ -5,9 +5,8 @@ decisions:
   mcu:
     label: "Microcontroller (MCU)"
     type: select
-    category: "Compute"
     status: open
-    selected: stm32u5
+    selected: esp32s3
     confidence:
       stm32u5: 45
       nrf52840: 35
@@ -59,9 +58,8 @@ decisions:
   ram:
     label: "External Memory / RAM"
     type: select
-    category: "Memory"
     status: open
-    selected: none_internal
+    selected: fram_2mb
     confidence:
       none_internal: 40
       psram_8mb: 40
@@ -111,9 +109,8 @@ decisions:
   sensors:
     label: "Sensor Suite"
     type: select
-    category: "Sensing"
     status: open
-    selected: env_imu
+    selected: env_imu_lidar
     confidence:
       env_basic: 45
       env_imu: 35
@@ -162,7 +159,6 @@ decisions:
   battery:
     label: "Battery & Power Rail"
     type: select
-    category: "Power"
     status: open
     selected: null
     confidence:
