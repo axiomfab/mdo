@@ -626,10 +626,14 @@ test("html-styles & native Markdown preview layout — happy path & failure path
   assert.match(html, /--markdown-line-height:\s*1\.75;/);
   assert.match(html, /\.mdo-when-branch-panel\s*\{\s*padding:\s*8px 0 2px 0;/);
   assert.doesNotMatch(html, /\.mdo-when-branch-caption/);
-  // #45: Unified Amber-Dot + Left-Accent Soft Chips
-  assert.match(html, /mdo-when-group\s*\{[^}]*border-left:\s*2px solid color-mix\(in srgb,\s*var\(--warning\)\s*75%,\s*transparent\);[^}]*border-radius:\s*0 6px 6px 0;[^}]*background:\s*linear-gradient\(90deg,\s*color-mix\(in srgb,\s*var\(--warning\)\s*6%,\s*transparent\),\s*transparent 65%\);/);
+  // #45 / #46: Unified Amber-Dot + Left-Accent Soft Chips with C1 Neutral Hover + Steady Amber & flush alignment
+  assert.match(html, /mdo-when-group\s*\{[^}]*margin:\s*12px 0 12px -12px;[^}]*padding:\s*6px 12px 6px 10px;[^}]*border-left:\s*2px solid color-mix\(in srgb,\s*var\(--warning\)\s*75%,\s*transparent\);[^}]*border-radius:\s*0 6px 6px 0;[^}]*background:\s*linear-gradient\(90deg,\s*color-mix\(in srgb,\s*var\(--warning\)\s*6%,\s*transparent\),\s*transparent 65%\);/);
+  assert.match(html, /mdo-when-group\.mdo-when-group-preview\s*\{[^}]*border-left-color:\s*color-mix\(in srgb,\s*var\(--foreground\)\s*45%,\s*transparent\);[^}]*background:\s*linear-gradient\(90deg,\s*color-mix\(in srgb,\s*var\(--foreground\)\s*5%,\s*transparent\),\s*transparent 65%\);/);
   assert.match(html, /\.mdo-when-branch-btn\s*\{[^}]*border-radius:\s*6px;[^}]*border:\s*1px solid transparent;[^}]*background:\s*color-mix\(in srgb,\s*var\(--foreground\)\s*8%,\s*transparent\);/);
-  assert.match(html, /\.mdo-when-branch-btn:hover,\s*\.mdo-when-branch-btn\.mdo-when-branch-btn-preview\s*\{[^}]*background:\s*color-mix\(in srgb,\s*var\(--success\)\s*34%,\s*transparent\);/);
+  assert.match(html, /\.mdo-when-branch-btn:hover,\s*\.mdo-when-branch-btn\.mdo-when-branch-btn-preview\s*\{[^}]*background:\s*color-mix\(in srgb,\s*var\(--foreground\)\s*18%,\s*transparent\);[^}]*color:\s*var\(--foreground\);/);
+  assert.match(html, /\.mdo-when-inline-group-preview\s*\{[^}]*background:\s*color-mix\(in srgb,\s*var\(--foreground\)\s*15%,\s*transparent\);[^}]*color:\s*var\(--foreground\);/);
+  assert.match(html, /\.mdo-when-preview-spotlight\s*\{[^}]*background:\s*color-mix\(in srgb,\s*var\(--foreground\)\s*15%,\s*transparent\);[^}]*color:\s*var\(--foreground\);/);
+  assert.match(html, /\.mdo-decision-pill\.mdo-pill-undecided\.mdo-decision-hover-target,\s*\.mdo-decision-pill\.mdo-decision-hover-preview\s*\{[^}]*background:\s*color-mix\(in srgb,\s*var\(--warning\)\s*38%,\s*transparent\);[^}]*box-shadow:\s*0 0 0 1px color-mix\(in srgb,\s*var\(--warning\)\s*75%,\s*transparent\);/);
 
   // Borderless soft chips with Vibrant (~36%) tint tier and normal foreground text color (#40, #44)
   assert.match(html, /\.mdo-decision-pill\s*\{[^}]*border:\s*1px solid transparent;[^}]*border-radius:\s*5px;[^}]*font-weight:\s*500;[^}]*color:\s*var\(--foreground\);/);
@@ -1343,8 +1347,10 @@ Locked branch.
 </When>
 `;
   const html = renderInteractiveHtml(doc, { vscodeWebview: true });
-  // #45: inline variant trigger uses rounded soft pill with 6px amber dot & 1px solid transparent A11Y border
-  assert.match(html, /\.mdo-when-inline-group-trigger\s*\{[^}]*border-radius:\s*999px;[^}]*border:\s*1px solid transparent;[^}]*background:\s*color-mix\(in srgb,\s*var\(--foreground\)\s*8%,\s*transparent\);[^}]*font-size:\s*11\.5px;/);
+  // #45 / #46: inline variant trigger uses rounded soft pill with 6px amber dot, matched font & 1px solid transparent A11Y border
+  assert.match(html, /\.mdo-when-inline-group-trigger\s*\{[^}]*border-radius:\s*999px;[^}]*border:\s*1px solid transparent;[^}]*background:\s*color-mix\(in srgb,\s*var\(--foreground\)\s*8%,\s*transparent\);[^}]*font-family:\s*inherit;[^}]*font-size:\s*12\.5px;/);
+  assert.match(html, /\.mdo-when-inline-group-trigger\.mdo-when-inline-group-code\s*\{[^}]*font-family:\s*var\(--monaco-monospace-font/);
+  assert.match(html, /\.mdo-when-inline-group-count\s*\{[^}]*font-size:\s*inherit;/);
   assert.match(html, /\.mdo-when-amber-dot,\s*\.mdo-when-inline-group-icon\s*\{[^}]*width:\s*6px;[^}]*height:\s*6px;[^}]*border-radius:\s*999px;[^}]*background:\s*var\(--warning\);/);
   // #26 / #45: standalone conditional section has amber dot + WHEN micro-label and no chevron
   assert.match(html, /<span class="mdo-when-group-title"><span class="mdo-when-amber-dot" aria-hidden="true"><\/span>WHEN<\/span>/);
@@ -2320,6 +2326,149 @@ Potatoes (<Decision id="potatoes" />): <When expr="potatoes == none">No prep.</W
   for (const fn of documentListeners.click || []) fn({ target: pickDiced });
   assert.doesNotMatch(paneInteractive.innerHTML, /<mdo-when-inline-group\b/);
   assert.match(paneInteractive.innerHTML, /Pan-fry cubes\./);
+});
+
+test("renderInteractiveHtml <When> branch hover VM — previews option label in linked <Decision> pill and toggles mdo-when-group-preview", () => {
+  const doc = `---
+title: Hover Preview Test
+decisions:
+  protocol:
+    label: Wire Protocol
+    status: open
+    selected: null
+    options:
+      grpc:
+        label: gRPC (Protobuf over HTTP/2)
+      http1:
+        label: HTTP/1.1
+---
+
+Select <Decision id="protocol" />.
+
+<When expr="protocol == grpc">
+- Wire Contract: \`4317/tcp\`
+</When>
+
+<When expr="protocol == http1">
+- Wire Contract: \`8080/tcp\`
+</When>
+`;
+  const html = renderInteractiveHtml(doc, { vscodeWebview: true });
+  const scriptMatch = html.match(/<script>([\s\S]*?)<\/script>/);
+  assert.ok(scriptMatch);
+
+  const makeClassList = (initial = []) => {
+    const set = new Set(initial);
+    return {
+      add: (...names) => names.forEach((n) => set.add(n)),
+      remove: (...names) => names.forEach((n) => set.delete(n)),
+      toggle: (name, force) => {
+        if (force === undefined) {
+          if (set.has(name)) set.delete(name);
+          else set.add(name);
+        } else if (force) set.add(name);
+        else set.delete(name);
+      },
+      contains: (name) => set.has(name),
+    };
+  };
+
+  const makeNode = (attrs = {}, classes = [], textContent = "") => {
+    const map = new Map(Object.entries(attrs));
+    return {
+      classList: makeClassList(classes),
+      textContent,
+      innerHTML: "",
+      value: "",
+      style: {},
+      getAttribute: (k) => (map.has(k) ? map.get(k) : null),
+      setAttribute: (k, v) => map.set(k, String(v)),
+      removeAttribute: (k) => map.delete(k),
+      closest: () => null,
+      addEventListener: () => {},
+      querySelector: () => null,
+      querySelectorAll: () => [],
+      getBoundingClientRect: () => ({ top: 100, left: 100, bottom: 120, right: 200, width: 100, height: 20 }),
+    };
+  };
+
+  const pillLabelEl = makeNode({}, ["mdo-pill-title"], "Wire Protocol?");
+  const decisionPill = makeNode({ "data-decision-trigger": "protocol", "data-decision-id": "protocol" }, [
+    "mdo-decision-pill",
+    "mdo-pill-undecided",
+  ]);
+  decisionPill.querySelector = (sel) => (sel.includes("mdo-pill-title") ? pillLabelEl : null);
+
+  const whenGroupEl = makeNode({ "data-group-id": "when-group-0" }, ["mdo-when-group"]);
+  const branchBtnGrpc = makeNode({
+    "data-decision-id": "protocol",
+    "data-option-id": "grpc",
+    "data-when-group": "when-group-0",
+    "data-when-branch": "when-group-0:0",
+  }, ["mdo-when-branch-btn"]);
+  branchBtnGrpc.closest = (sel) => (sel.includes("mdo-when-branch-btn") ? branchBtnGrpc : null);
+  const branchPanelGrpc = makeNode({
+    "data-when-group-panel": "when-group-0",
+    "data-when-branch-panel": "when-group-0:0",
+  }, ["mdo-when-branch-panel", "hidden"]);
+
+  const paneInteractive = makeNode({});
+  paneInteractive.querySelectorAll = (sel) => {
+    if (sel === "mdo-when-group[data-group-id]") return [whenGroupEl];
+    if (sel === "[data-when-branch]") return [branchBtnGrpc];
+    if (sel === "[data-when-branch-panel]") return [branchPanelGrpc];
+    return [];
+  };
+
+  const elements = new Map();
+  const getEl = (id) => {
+    if (id === "pane-interactive") return paneInteractive;
+    if (!elements.has(id)) elements.set(id, makeNode({ id }));
+    return elements.get(id);
+  };
+
+  const documentListeners = {};
+  const ctx = vm.createContext({
+    console,
+    setTimeout,
+    clearTimeout,
+    acquireVsCodeApi: () => ({ postMessage: () => {} }),
+    document: {
+      getElementById: getEl,
+      querySelector: () => null,
+      querySelectorAll: (sel) => {
+        if (sel === '[data-decision-trigger="protocol"]') return [decisionPill];
+        if (sel === "[data-decision-trigger].mdo-decision-hover-target") {
+          return decisionPill.classList.contains("mdo-decision-hover-target") ? [decisionPill] : [];
+        }
+        if (sel === "[data-decision-trigger].mdo-decision-hover-preview") {
+          return decisionPill.classList.contains("mdo-decision-hover-preview") ? [decisionPill] : [];
+        }
+        return [];
+      },
+      addEventListener: (type, fn) => {
+        documentListeners[type] = documentListeners[type] || [];
+        documentListeners[type].push(fn);
+      },
+    },
+    window: { innerWidth: 1024, innerHeight: 768, location: { search: "" }, addEventListener: () => {} },
+  });
+
+  vm.runInContext(scriptMatch[1], ctx);
+
+  // Hovering gRPC option chip previews label in Wire Protocol pill and activates mdo-when-group-preview
+  for (const fn of documentListeners.mouseover || []) fn({ target: branchBtnGrpc });
+  assert.equal(whenGroupEl.classList.contains("mdo-when-group-preview"), true);
+  assert.equal(decisionPill.classList.contains("mdo-decision-hover-target"), true);
+  assert.equal(decisionPill.classList.contains("mdo-decision-hover-preview"), true);
+  assert.equal(pillLabelEl.textContent, "gRPC (Protobuf over HTTP/2)");
+
+  // Leaving restores original label and clears preview classes
+  for (const fn of documentListeners.mouseout || []) fn({ target: branchBtnGrpc, relatedTarget: null });
+  assert.equal(whenGroupEl.classList.contains("mdo-when-group-preview"), false);
+  assert.equal(decisionPill.classList.contains("mdo-decision-hover-target"), false);
+  assert.equal(decisionPill.classList.contains("mdo-decision-hover-preview"), false);
+  assert.equal(pillLabelEl.textContent, "Wire Protocol?");
 });
 
 test("renderInteractiveHtml VM — visually distinguishes SAT/PB-implied options from user selections", () => {

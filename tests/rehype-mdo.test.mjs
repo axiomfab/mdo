@@ -449,7 +449,8 @@ RocksDB TTL config.
   assert.match(groups[1], /data-branch-count="2"/);
 
   assert.match(html, /<span class="mdo-when-group-title"><span class="mdo-when-amber-dot" aria-hidden="true"><\/span>Wire Protocol<\/span>/);
-  assert.match(html, /class="mdo-when-branch-btn" title="Wire Protocol = gRPC" data-decision-id="protocol"/);
+  assert.match(html, /class="mdo-when-branch-btn" data-decision-id="protocol"/);
+  assert.doesNotMatch(html, /class="mdo-when-branch-btn"[^>]*\btitle=/);
   assert.match(html, /<span class="mdo-when-group-title"><span class="mdo-when-amber-dot" aria-hidden="true"><\/span>Local Store<\/span>/);
   assert.doesNotMatch(html, /◇/);
   assert.doesNotMatch(html, /mdo-when-branch-caption/);
@@ -1046,4 +1047,29 @@ HTTP/1.1 block details.
   assert.equal(blockGroups.length, 1);
   assert.match(blockGroups[0], /data-cardinality="exactly_one"/);
   assert.match(blockGroups[0], /data-branch-count="2"/);
+});
+
+test("renderMdastToHtml adds mdo-when-inline-group-code when all inline branches are code elements", () => {
+  const codeInlineDoc = `---
+title: Code Inline Test
+decisions:
+  protocol:
+    label: Wire Protocol
+    status: open
+    selected: null
+    options:
+      grpc:
+        label: gRPC
+      http1:
+        label: HTTP/1.1
+---
+
+Listen on <When expr="protocol == grpc">\`4317/tcp\`</When><When expr="protocol == http1">\`8080/tcp\`</When>.
+`;
+  const parsed = parseMdoAst(codeInlineDoc);
+  const html = renderMdastToHtml(parsed.tree, {
+    metadata: parsed.metadata,
+    resolved: parsed.constraintGraph.resolved,
+  });
+  assert.match(html, /class="mdo-when-inline-group-trigger mdo-when-inline-group-code"/);
 });

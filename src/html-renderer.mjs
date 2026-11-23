@@ -490,6 +490,51 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
       });
     }
 
+    function clearDecisionPillPreviews() {
+      document.querySelectorAll("[data-decision-trigger].mdo-decision-hover-preview").forEach((el) => {
+        if (el.classList) el.classList.remove("mdo-decision-hover-preview");
+        const labelEl = el.querySelector ? el.querySelector(".mdo-pill-title, .mdo-pill-value") : null;
+        if (labelEl) {
+          const orig = labelEl.getAttribute ? labelEl.getAttribute("data-orig-text") : null;
+          if (orig !== null) {
+            labelEl.textContent = orig;
+            if (labelEl.removeAttribute) labelEl.removeAttribute("data-orig-text");
+          }
+        }
+      });
+    }
+
+    function previewDecisionPillLabel(decisionId, optionId) {
+      clearDecisionPillPreviews();
+      if (!decisionId || !optionId) return;
+      const dec = parsedAst && parsedAst.metadata && parsedAst.metadata.decisions
+        ? parsedAst.metadata.decisions[decisionId]
+        : null;
+      if (!dec) return;
+      let previewText = null;
+      if (dec.options && typeof dec.options === "object") {
+        const opt = Array.isArray(dec.options)
+          ? dec.options.find((o) => o.id === optionId)
+          : dec.options[optionId];
+        if (opt && opt.label) previewText = opt.label;
+      } else if (dec.type === "boolean") {
+        if (optionId === "true" || optionId === "false") {
+          previewText = dec.label || decisionId;
+        }
+      }
+      if (!previewText) return;
+      document.querySelectorAll('[data-decision-trigger="' + decisionId + '"]').forEach((el) => {
+        if (el.classList) el.classList.add("mdo-decision-hover-preview");
+        const labelEl = el.querySelector ? el.querySelector(".mdo-pill-title, .mdo-pill-value") : null;
+        if (labelEl) {
+          if (labelEl.getAttribute && labelEl.getAttribute("data-orig-text") === null && labelEl.setAttribute) {
+            labelEl.setAttribute("data-orig-text", labelEl.textContent || "");
+          }
+          labelEl.textContent = previewText;
+        }
+      });
+    }
+
     function closeDecisionMenu() {
       if (state.openTriggerEl) {
         state.openTriggerEl.classList.remove("mdo-pill-active-trigger");
@@ -498,6 +543,7 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
       state.openTriggerEl = null;
       hideHoverCard();
       clearInlineWhenPreviews();
+      clearDecisionPillPreviews();
       document.getElementById("menu-backdrop").classList.add("hidden");
       const menu = document.getElementById("decision-menu");
       menu.classList.add("hidden");
@@ -894,6 +940,17 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
       if (!pane || typeof pane.querySelectorAll !== "function") return;
 
       const hovered = state.hoveredWhenBranch;
+
+      pane.querySelectorAll("mdo-when-group[data-group-id]").forEach((groupEl) => {
+        const groupId = groupEl.getAttribute("data-group-id");
+        const pinnedBranch = groupId ? state.openWhenBranches[groupId] : null;
+        const isGroupPreview = Boolean(
+          hovered && groupId && hovered.groupId === groupId && hovered.branchId !== pinnedBranch
+        );
+        if (groupEl.classList && typeof groupEl.classList.toggle === "function") {
+          groupEl.classList.toggle("mdo-when-group-preview", isGroupPreview);
+        }
+      });
 
       pane.querySelectorAll("[data-when-branch]").forEach((btn) => {
         const groupId = btn.getAttribute("data-when-group");
@@ -1335,6 +1392,7 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
         const branchOptionId = branchBtn.getAttribute("data-option-id");
         if (branchDecisionId && branchOptionId) {
           previewInlineWhenBranches(branchDecisionId, branchOptionId);
+          previewDecisionPillLabel(branchDecisionId, branchOptionId);
         }
       }
     });
@@ -1369,12 +1427,15 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
             const relatedOptionId = relatedBtn.getAttribute("data-option-id");
             if (relatedDecisionId && relatedOptionId) {
               previewInlineWhenBranches(relatedDecisionId, relatedOptionId);
+              previewDecisionPillLabel(relatedDecisionId, relatedOptionId);
             } else {
               clearInlineWhenPreviews();
+              clearDecisionPillPreviews();
             }
           } else {
             state.hoveredWhenBranch = null;
             clearInlineWhenPreviews();
+            clearDecisionPillPreviews();
           }
           syncWhenPeekDom();
         }
