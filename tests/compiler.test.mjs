@@ -1681,6 +1681,7 @@ decisions:
 Potatoes (<Decision id="potatoes" />): <When expr="potatoes == none">No prep.</When><When expr="potatoes == diced">Pan-fry cubes.</When><When expr="potatoes == hashed">Crisp shredded.</When>
 `;
   const html = renderInteractiveHtml(inlineGroupDoc);
+  assert.match(html, /\.mdo-when-preview-spotlight\s*\{[^}]*z-index:\s*45/);
   const scriptMatch = html.match(/<script>([\s\S]*?)<\/script>/);
   assert.ok(scriptMatch);
 
@@ -1889,24 +1890,33 @@ Potatoes (<Decision id="potatoes" />): <When expr="potatoes == none">No prep.</W
   assert.match(menu.innerHTML, /data-pick-decision="potatoes"/);
 
   // 3. Hovering an option row in the dropdown live-previews that option's <When> text in place
+  // and spotlights it above the blur backdrop
   mockOptionRows[1].trigger("mouseenter"); // diced
   assert.equal(groupTrigger.classList.contains("hidden"), true);
   assert.equal(panelNone.classList.contains("hidden"), true);
   assert.equal(panelDiced.classList.contains("hidden"), false);
   assert.equal(panelHashed.classList.contains("hidden"), true);
+  assert.equal(panelNone.classList.contains("mdo-when-preview-spotlight"), false);
+  assert.equal(panelDiced.classList.contains("mdo-when-preview-spotlight"), true);
+  assert.equal(panelHashed.classList.contains("mdo-when-preview-spotlight"), false);
 
-  // 4. Hovering another option switches the in-place preview
+  // 4. Hovering another option switches the in-place preview and spotlight
   mockOptionRows[2].trigger("mouseenter"); // hashed
   assert.equal(groupTrigger.classList.contains("hidden"), true);
   assert.equal(panelDiced.classList.contains("hidden"), true);
   assert.equal(panelHashed.classList.contains("hidden"), false);
+  assert.equal(panelDiced.classList.contains("mdo-when-preview-spotlight"), false);
+  assert.equal(panelHashed.classList.contains("mdo-when-preview-spotlight"), true);
 
-  // 5. Leaving the options list restores the compact badge and hides all preview spans
+  // 5. Leaving the options list restores the compact badge, hides all preview spans, and clears spotlight
   getEl("decision-options-list").trigger("mouseleave");
   assert.equal(groupTrigger.classList.contains("hidden"), false);
   assert.equal(panelNone.classList.contains("hidden"), true);
   assert.equal(panelDiced.classList.contains("hidden"), true);
   assert.equal(panelHashed.classList.contains("hidden"), true);
+  assert.equal(panelNone.classList.contains("mdo-when-preview-spotlight"), false);
+  assert.equal(panelDiced.classList.contains("mdo-when-preview-spotlight"), false);
+  assert.equal(panelHashed.classList.contains("mdo-when-preview-spotlight"), false);
 
   // 6. Selecting an option in the opened menu expands the active branch and removes the collapsed group
   const pickDiced = makeNode({ "data-pick-decision": "potatoes", "data-pick-option": "diced" });

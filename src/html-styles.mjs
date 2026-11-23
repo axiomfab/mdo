@@ -906,6 +906,11 @@ export function renderViewerStylesheet(options) {
       border-radius: 3px;
       padding: 0 3px;
     }
+    .mdo-when-preview-spotlight {
+      position: relative;
+      z-index: 45;
+      background: color-mix(in srgb, var(--accent) 14%, var(--card));
+    }
     mdo-when-inline-group {
       display: inline;
     }
