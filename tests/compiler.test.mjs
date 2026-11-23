@@ -1111,6 +1111,68 @@ HTTP details.
   assert.equal(branchPanel0.classList.contains("hidden"), true);
   assert.equal(branchBtn0.classList.contains("mdo-when-branch-btn-active"), false);
   assert.equal(branchBtn0.getAttribute("aria-expanded"), "false");
+
+  const dispatchMouse = (type, btn, relatedBtn = null) => {
+    const matchBtn = (targetBtn, selector) =>
+      targetBtn && selector.includes(".mdo-when-branch-btn") ? targetBtn : null;
+    for (const handler of documentListeners[type] || []) {
+      handler({
+        target: { closest: (selector) => matchBtn(btn, selector) },
+        relatedTarget: relatedBtn
+          ? { closest: (selector) => matchBtn(relatedBtn, selector) }
+          : null,
+      });
+    }
+  };
+
+  // Hover branch 0 -> temporarily previews panel 0 with preview classes
+  dispatchMouse("mouseover", branchBtn0);
+  assert.equal(branchPanel0.classList.contains("hidden"), false);
+  assert.equal(branchPanel0.classList.contains("mdo-when-branch-panel-preview"), true);
+  assert.equal(branchPanel1.classList.contains("hidden"), true);
+  assert.equal(branchBtn0.classList.contains("mdo-when-branch-btn-preview"), true);
+  assert.equal(branchBtn0.classList.contains("mdo-when-branch-btn-active"), false);
+  assert.equal(branchBtn0.getAttribute("aria-expanded"), "true");
+
+  // Move directly from branch 0 to branch 1 -> switches preview to panel 1
+  dispatchMouse("mouseout", branchBtn0, branchBtn1);
+  assert.equal(branchPanel0.classList.contains("hidden"), true);
+  assert.equal(branchPanel0.classList.contains("mdo-when-branch-panel-preview"), false);
+  assert.equal(branchPanel1.classList.contains("hidden"), false);
+  assert.equal(branchPanel1.classList.contains("mdo-when-branch-panel-preview"), true);
+  assert.equal(branchBtn1.classList.contains("mdo-when-branch-btn-preview"), true);
+
+  // Mouse leave branch 1 -> hides unpinned preview
+  dispatchMouse("mouseout", branchBtn1, null);
+  assert.equal(branchPanel1.classList.contains("hidden"), true);
+  assert.equal(branchPanel1.classList.contains("mdo-when-branch-panel-preview"), false);
+  assert.equal(branchBtn1.classList.contains("mdo-when-branch-btn-preview"), false);
+  assert.equal(branchBtn1.getAttribute("aria-expanded"), "false");
+
+  // Click branch 0 to pin it, then hover branch 1 -> previews branch 1 temporarily, mouseout restores pinned branch 0
+  for (const handler of documentListeners.click || []) {
+    handler({
+      target: {
+        closest(selector) {
+          return selector === "[data-when-branch]" ? branchBtn0 : null;
+        },
+      },
+    });
+  }
+  assert.equal(branchPanel0.classList.contains("hidden"), false);
+  assert.equal(branchPanel0.classList.contains("mdo-when-branch-panel-preview"), false);
+
+  dispatchMouse("mouseover", branchBtn1);
+  assert.equal(branchPanel0.classList.contains("hidden"), true);
+  assert.equal(branchPanel1.classList.contains("hidden"), false);
+  assert.equal(branchPanel1.classList.contains("mdo-when-branch-panel-preview"), true);
+  assert.equal(branchBtn0.classList.contains("mdo-when-branch-btn-active"), true);
+
+  dispatchMouse("mouseout", branchBtn1, null);
+  assert.equal(branchPanel1.classList.contains("hidden"), true);
+  assert.equal(branchPanel0.classList.contains("hidden"), false);
+  assert.equal(branchPanel0.classList.contains("mdo-when-branch-panel-preview"), false);
+  assert.equal(branchBtn0.classList.contains("mdo-when-branch-btn-active"), true);
 });
 
 test("renderInteractiveHtml decision menu & hover card VM — formats conflict & constraint formulas with boxed pills", () => {
