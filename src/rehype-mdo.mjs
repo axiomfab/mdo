@@ -1749,8 +1749,6 @@ function buildInlineWhenGroupElement(group, groupId, groupInfo, metadata) {
   const decisionLabel = metadata.decisions[decisionId]?.label || decisionId;
 
   /** @type {HastElement[]} */
-  const tabButtons = [];
-  /** @type {HastElement[]} */
   const previewPanels = [];
 
   for (let bIdx = 0; bIdx < group.length; bIdx += 1) {
@@ -1759,30 +1757,25 @@ function buildInlineWhenGroupElement(group, groupId, groupInfo, metadata) {
       branch.properties?.dataResidualExpression || branch.properties?.dataExpression || ""
     );
     const branchId = `${groupId}:${bIdx}`;
-    const compactLabel = formatCompactBranchLabel(expr, expr, decisionId, metadata);
-
-    tabButtons.push({
-      type: "element",
-      tagName: "button",
-      properties: {
-        type: "button",
-        className: ["mdo-when-branch-btn", "mdo-when-inline-branch-btn"],
-        title: `${decisionLabel} = ${compactLabel}`,
-        dataDecisionId: decisionId,
-        dataWhenGroup: groupId,
-        dataWhenBranch: branchId,
-        ariaExpanded: "false",
-      },
-      children: [{ type: "text", value: compactLabel }],
-    });
+    let optionId = "";
+    try {
+      const ast = parseConstraintExpr(expr, metadata.decisions);
+      if (ast.type === "atom" && ast.decisionId === decisionId) {
+        optionId = String(ast.optionId);
+      }
+    } catch {
+      optionId = "";
+    }
 
     previewPanels.push({
       type: "element",
       tagName: "span",
       properties: {
-        className: ["mdo-when-inline-preview", "hidden"],
+        className: ["mdo-when-inline-preview", "mdo-when-inline-group-preview", "hidden"],
         dataWhenGroupPanel: groupId,
         dataWhenBranchPanel: branchId,
+        dataWhenPreviewDecision: decisionId,
+        dataWhenPreviewOption: optionId,
       },
       children: extractInlineWhenPreviewChildren(branch),
     });
@@ -1802,80 +1795,32 @@ function buildInlineWhenGroupElement(group, groupId, groupInfo, metadata) {
     children: [
       {
         type: "element",
-        tagName: "span",
-        properties: { className: ["mdo-when-inline-group-chip"] },
-        children: [
-          {
-            type: "element",
-            tagName: "button",
-            properties: {
-              type: "button",
-              className: ["mdo-when-inline-group-trigger"],
-              dataDecisionId: decisionId,
-              dataWhenInlineGroupTrigger: decisionId,
-              dataWhenInlineGroupTarget: groupId,
-              title: `Depends on ${decisionLabel} (${group.length} variants) — click to choose`,
-              ariaHasPopup: "listbox",
-            },
-            children: [
-              {
-                type: "element",
-                tagName: "span",
-                properties: { className: ["mdo-when-inline-group-icon"], ariaHidden: "true" },
-                children: [{ type: "text", value: "◇" }],
-              },
-              {
-                type: "element",
-                tagName: "span",
-                properties: { className: ["mdo-when-inline-group-label"] },
-                children: [{ type: "text", value: decisionLabel }],
-              },
-              {
-                type: "element",
-                tagName: "span",
-                properties: { className: ["mdo-when-inline-group-count"] },
-                children: [{ type: "text", value: `(${group.length})` }],
-              },
-            ],
-          },
-          {
-            type: "element",
-            tagName: "button",
-            properties: {
-              type: "button",
-              className: ["mdo-when-inline-group-peek"],
-              dataWhenInlineGroupPeek: groupId,
-              ariaExpanded: "false",
-              title: `Preview ${group.length} conditional variants`,
-            },
-            children: [
-              {
-                type: "element",
-                tagName: "span",
-                properties: { className: ["mdo-when-branch-chevron"], ariaHidden: "true" },
-                children: [{ type: "text", value: "▸" }],
-              },
-            ],
-          },
-        ],
-      },
-      {
-        type: "element",
-        tagName: "span",
+        tagName: "button",
         properties: {
-          className: ["mdo-when-inline-group-drawer", "hidden"],
-          dataWhenInlineGroupDrawer: groupId,
+          type: "button",
+          className: ["mdo-when-inline-group-trigger"],
+          dataDecisionId: decisionId,
+          dataWhenInlineGroupTrigger: decisionId,
+          dataWhenInlineGroupTarget: groupId,
+          title: `Depends on ${decisionLabel} (${group.length} variants) — click to choose`,
+          ariaHasPopup: "listbox",
         },
         children: [
           {
             type: "element",
             tagName: "span",
-            properties: { className: ["mdo-when-inline-group-tabs"], role: "tablist" },
-            children: tabButtons,
+            properties: { className: ["mdo-when-inline-group-icon"], ariaHidden: "true" },
+            children: [{ type: "text", value: "…" }],
           },
-          ...previewPanels,
+          {
+            type: "element",
+            tagName: "span",
+            properties: { className: ["mdo-when-inline-group-count"] },
+            children: [{ type: "text", value: `${group.length} variants` }],
+          },
         ],
       },
+      ...previewPanels,
     ],
   };
 }
