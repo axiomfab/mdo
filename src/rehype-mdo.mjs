@@ -1658,23 +1658,7 @@ function buildWhenGroupElement(group, groupId, metadata, selections) {
         dataWhenGroupPanel: groupId,
         dataWhenBranchPanel: branchId,
       },
-      children: [
-        {
-          type: "element",
-          tagName: "div",
-          properties: { className: ["mdo-when-branch-caption"] },
-          children: [
-            {
-              type: "element",
-              tagName: "span",
-              properties: { className: ["mdo-when-caption-prefix"] },
-              children: [{ type: "text", value: "Previewing undecided branch — When " }],
-            },
-            renderFormulaHast(expr, metadata.decisions),
-          ],
-        },
-        .../** @type {HastElementContent[]} */ (branch.children || []),
-      ],
+      children: /** @type {HastElementContent[]} */ (branch.children || []),
     });
   }
 

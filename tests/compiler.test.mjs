@@ -538,6 +538,8 @@ test("html-styles & native Markdown preview layout — happy path & failure path
   assert.match(html, /--markdown-font-family:\s*Georgia;/);
   assert.match(html, /--markdown-font-size:\s*16px;/);
   assert.match(html, /--markdown-line-height:\s*1\.75;/);
+  assert.match(html, /\.mdo-when-branch-panel\s*\{\s*padding:\s*8px 0 0 0;/);
+  assert.doesNotMatch(html, /\.mdo-when-branch-caption/);
 
   const normalized = validateMarkdownPreviewConfig({ fontSize: 14 });
   assert.deepEqual(normalized, { fontFamily: null, fontSize: 14, lineHeight: null });
