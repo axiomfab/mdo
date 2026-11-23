@@ -29,7 +29,6 @@ const ID_PATTERN = /^[a-z][a-z0-9_]*$/;
 /**
  * @typedef {Object} MdoDecisionConfig
  * @property {string} label
- * @property {string} category
  * @property {"choice" | "boolean" | "integer" | "number"} [type]
  * @property {"open" | "locked"} status
  * @property {string | number | null} selected
@@ -361,16 +360,6 @@ export function validateMdoMetadata(rawMetadata) {
       throw new TypeError(`CRITICAL: decisions.${decisionId}.label must be a non-empty string.`);
     }
 
-    let category = "General";
-    if (rawDecision.category !== undefined) {
-      if (typeof rawDecision.category !== "string" || !rawDecision.category.trim()) {
-        throw new TypeError(
-          `CRITICAL: decisions.${decisionId}.category must be a non-empty string when provided.`
-        );
-      }
-      category = rawDecision.category.trim();
-    }
-
     if (rawDecision.status !== "open" && rawDecision.status !== "locked") {
       throw new Error(
         `CRITICAL: decisions.${decisionId}.status must be 'open' or 'locked' (got '${String(rawDecision.status)}').`
@@ -541,7 +530,6 @@ export function validateMdoMetadata(rawMetadata) {
       /** @type {MdoDecisionConfig} */
       const numericConfig = {
         label: rawDecision.label.trim(),
-        category,
         type: decisionType,
         status: rawDecision.status,
         selected: null,
@@ -663,7 +651,6 @@ export function validateMdoMetadata(rawMetadata) {
 
     decisions[decisionId] = {
       label: rawDecision.label.trim(),
-      category,
       ...(decisionType === "boolean" ? { type: "boolean" } : {}),
       status: rawDecision.status,
       selected,

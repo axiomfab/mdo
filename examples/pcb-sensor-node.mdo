@@ -4,9 +4,8 @@ version: "0.1.0"
 decisions:
   mcu:
     label: "Microcontroller (MCU)"
-    category: "Compute"
     status: open
-    selected: stm32u5
+    selected: esp32s3
     confidence:
       stm32u5: 45
       nrf52840: 35
@@ -57,9 +56,8 @@ decisions:
           - "High Wi-Fi TX current spikes rule out coin-cell batteries"
   ram:
     label: "External Memory / RAM"
-    category: "Memory"
     status: open
-    selected: none_internal
+    selected: fram_2mb
     confidence:
       none_internal: 40
       psram_8mb: 40
@@ -108,9 +106,8 @@ decisions:
           - "Highest cost per megabyte"
   sensors:
     label: "Sensor Suite"
-    category: "Sensing"
     status: open
-    selected: env_imu
+    selected: env_imu_lidar
     confidence:
       env_basic: 45
       env_imu: 35
@@ -158,7 +155,6 @@ decisions:
           - "High BOM cost and 18 mA ranging peaks require external RAM and rechargeable cells"
   battery:
     label: "Battery & Power Rail"
-    category: "Power"
     status: open
     selected: null
     confidence:

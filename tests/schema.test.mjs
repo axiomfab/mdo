@@ -71,11 +71,9 @@ function makeValidMetadata() {
   };
 }
 
-test("validateMdoMetadata — happy path validates complete schema with constraints and defaults category to General", () => {
+test("validateMdoMetadata — happy path validates complete schema with constraints", () => {
   const validated = validateMdoMetadata(makeValidMetadata());
   assert.equal(validated.title, "Service Config");
-  assert.equal(validated.decisions.lang.category, "Runtime");
-  assert.equal(validated.decisions.store.category, "General");
   assert.equal(Object.keys(validated.decisions).length, 3);
   assert.deepEqual(validated.constraints, [
     "lang == cpp => store == rocksdb",

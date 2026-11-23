@@ -4,7 +4,6 @@ version: "0.1.0"
 decisions:
   auth_mode:
     label: "Authentication Mode"
-    category: "Security"
     status: open
     selected: jwt_oidc
     confidence:
@@ -30,7 +29,6 @@ decisions:
           - "Adds signature verification CPU cost and revocation lag"
   rate_limiter:
     label: "Rate Limiting Strategy"
-    category: "Traffic"
     status: "open"
     selected: null
     confidence:
@@ -56,7 +54,6 @@ decisions:
           - "Adds network round-trip latency and Redis availability dependency"
   exposure:
     label: "Ingress Exposure"
-    category: "Networking"
     status: "open"
     selected: null
     rationale: ""

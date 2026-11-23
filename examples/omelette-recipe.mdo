@@ -4,9 +4,8 @@ version: "0.1.0"
 decisions:
   style:
     label: "Omelette Style"
-    category: "Technique"
-    status: open
-    selected: null
+    status: locked
+    selected: country_folded
     confidence:
       french_rolled: 55
       country_folded: 45
@@ -39,7 +38,6 @@ decisions:
   people:
     label: "Number of People"
     type: integer
-    category: "Servings"
     status: open
     selected: null
     min: 1
@@ -49,7 +47,6 @@ decisions:
   eggs:
     label: "Egg Count"
     type: integer
-    category: "Base"
     status: open
     selected: null
     min: 2
@@ -58,9 +55,8 @@ decisions:
     rationale: "Use 2 to 3 large eggs per person (~72 kcal and ~$0.35 per egg)."
   fat:
     label: "Cooking Fat"
-    category: "Base"
     status: open
-    selected: null
+    selected: butter
     confidence:
       butter: 75
       olive_oil: 25
@@ -86,7 +82,6 @@ decisions:
           - "Dairy-free and slightly higher smoke point (~190 °C)"
   filling:
     label: "Filling"
-    category: "Additions"
     status: open
     selected: gruyere_herbs
     confidence:
@@ -120,7 +115,6 @@ decisions:
           - "Pre-cook mushrooms to drive off excess moisture before adding eggs"
   potatoes:
     label: "Optional Potatoes"
-    category: "Sides"
     status: open
     selected: null
     confidence:
@@ -157,7 +151,6 @@ decisions:
   toast_side:
     label: "Buttered Sourdough Toast"
     type: boolean
-    category: "Sides"
     status: open
     selected: null
     rationale: "Optional crisp sourdough slice served alongside the omelette if calorie budget allows."
