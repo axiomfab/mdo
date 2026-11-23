@@ -1652,7 +1652,6 @@ function buildWhenGroupElement(group, groupId, metadata, selections) {
             className: singleAtom.isBoolFalse
               ? ["mdo-when-branch-btn", "mdo-when-branch-btn-neg"]
               : ["mdo-when-branch-btn"],
-            title: readable,
             dataDecisionId: singleAtom.decisionId,
             dataOptionId: singleAtom.optionId,
             dataWhenGroup: groupId,
@@ -1766,7 +1765,6 @@ function buildWhenGroupElement(group, groupId, metadata, selections) {
           className: isNegatedBool
             ? ["mdo-when-branch-btn", "mdo-when-branch-btn-neg"]
             : ["mdo-when-branch-btn"],
-          title: readable,
           dataDecisionId: groupInfo.sharedDecisionId || undefined,
           dataOptionId: branchOptionId || undefined,
           dataWhenGroup: groupId,
@@ -1914,6 +1912,16 @@ function buildInlineWhenGroupElement(group, groupId, groupInfo, metadata) {
     });
   }
 
+  const isCodeOnlyInlineGroup =
+    previewPanels.length > 0 &&
+    previewPanels.every(
+      (panel) =>
+        Array.isArray(panel.children) &&
+        panel.children.length === 1 &&
+        panel.children[0].type === "element" &&
+        panel.children[0].tagName === "code"
+    );
+
   return {
     type: "element",
     tagName: "mdo-when-inline-group",
@@ -1931,7 +1939,9 @@ function buildInlineWhenGroupElement(group, groupId, groupInfo, metadata) {
         tagName: "button",
         properties: {
           type: "button",
-          className: ["mdo-when-inline-group-trigger"],
+          className: isCodeOnlyInlineGroup
+            ? ["mdo-when-inline-group-trigger", "mdo-when-inline-group-code"]
+            : ["mdo-when-inline-group-trigger"],
           dataDecisionId: decisionId,
           dataWhenInlineGroupTrigger: decisionId,
           dataWhenInlineGroupTarget: groupId,

@@ -787,6 +787,11 @@ export function renderViewerStylesheet(options) {
       outline: none;
       box-shadow: 0 0 0 1px var(--primary);
     }
+    .mdo-decision-pill.mdo-pill-undecided.mdo-decision-hover-target,
+    .mdo-decision-pill.mdo-decision-hover-preview {
+      background: color-mix(in srgb, var(--warning) 38%, transparent);
+      box-shadow: 0 0 0 1px color-mix(in srgb, var(--warning) 75%, transparent);
+    }
     .mdo-decision-pill {
       display: inline-flex;
       align-items: center;
@@ -973,11 +978,15 @@ export function renderViewerStylesheet(options) {
     }
     mdo-when-group {
       display: block;
-      margin: 12px 0;
-      padding: 6px 12px;
+      margin: 12px 0 12px -12px;
+      padding: 6px 12px 6px 10px;
       border-left: 2px solid color-mix(in srgb, var(--warning) 75%, transparent);
       border-radius: 0 6px 6px 0;
       background: linear-gradient(90deg, color-mix(in srgb, var(--warning) 6%, transparent), transparent 65%);
+    }
+    mdo-when-group.mdo-when-group-preview {
+      border-left-color: color-mix(in srgb, var(--foreground) 45%, transparent);
+      background: linear-gradient(90deg, color-mix(in srgb, var(--foreground) 5%, transparent), transparent 65%);
     }
     .mdo-when-group-bar {
       display: flex;
@@ -1035,7 +1044,8 @@ export function renderViewerStylesheet(options) {
     }
     .mdo-when-branch-btn:hover,
     .mdo-when-branch-btn.mdo-when-branch-btn-preview {
-      background: color-mix(in srgb, var(--success) 34%, transparent);
+      background: color-mix(in srgb, var(--foreground) 18%, transparent);
+      color: var(--foreground);
       border-color: transparent;
     }
     .mdo-when-branch-btn.mdo-when-branch-btn-active {
@@ -1071,7 +1081,8 @@ export function renderViewerStylesheet(options) {
     }
     .mdo-when-branch-btn.mdo-when-branch-formula:hover,
     .mdo-when-branch-btn.mdo-when-branch-formula.mdo-when-branch-btn-preview {
-      background: color-mix(in srgb, var(--success) 20%, transparent);
+      background: color-mix(in srgb, var(--foreground) 14%, transparent);
+      color: var(--foreground);
       border-color: transparent;
     }
     .mdo-when-branch-btn.mdo-when-branch-formula.mdo-when-branch-btn-active {
@@ -1169,15 +1180,17 @@ export function renderViewerStylesheet(options) {
       padding: 0 2px;
     }
     .mdo-when-inline-group-preview {
-      border-bottom: 1px dashed color-mix(in srgb, var(--accent) 70%, var(--warning));
-      background: color-mix(in srgb, var(--accent) 12%, transparent);
+      border-bottom: none;
+      background: color-mix(in srgb, var(--foreground) 15%, transparent);
+      color: var(--foreground);
       border-radius: 3px;
       padding: 0 3px;
     }
     .mdo-when-preview-spotlight {
       position: relative;
       z-index: 45;
-      background: color-mix(in srgb, var(--accent) 14%, var(--card));
+      background: color-mix(in srgb, var(--foreground) 15%, transparent);
+      color: var(--foreground);
     }
     mdo-when-inline-group {
       display: inline;
@@ -1193,11 +1206,16 @@ export function renderViewerStylesheet(options) {
       border: 1px solid transparent;
       background: color-mix(in srgb, var(--foreground) 8%, transparent);
       color: var(--vscode-descriptionForeground, var(--muted-foreground));
-      font-family: var(--vscode-font-family, -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif);
-      font-size: 11.5px;
+      font-family: inherit;
+      font-size: 12.5px;
       font-weight: 500;
       line-height: 1.35;
       cursor: pointer;
+    }
+    .mdo-when-inline-group-trigger.mdo-when-inline-group-code {
+      font-family: var(--monaco-monospace-font, var(--vscode-editor-font-family, "SF Mono", Monaco, Menlo, Consolas, "Ubuntu Mono", "Liberation Mono", "DejaVu Sans Mono", "Courier New", monospace));
+      font-size: 1em;
+      line-height: 1.357em;
     }
     .mdo-when-inline-group-trigger:hover,
     .mdo-when-inline-group-trigger.mdo-decision-hover-target {
@@ -1208,7 +1226,7 @@ export function renderViewerStylesheet(options) {
       border-color: transparent;
     }
     .mdo-when-inline-group-count {
-      font-size: 11.5px;
+      font-size: inherit;
     }
     mdo-constraint[hidden] { display: none; }
     .mdo-popover-surface {
