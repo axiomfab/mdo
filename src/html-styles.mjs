@@ -974,60 +974,76 @@ export function renderViewerStylesheet(options) {
     mdo-when-group {
       display: block;
       margin: 12px 0;
+      padding: 6px 12px;
+      border-left: 2px solid color-mix(in srgb, var(--warning) 75%, transparent);
+      border-radius: 0 6px 6px 0;
+      background: linear-gradient(90deg, color-mix(in srgb, var(--warning) 6%, transparent), transparent 65%);
     }
     .mdo-when-group-bar {
       display: flex;
       flex-wrap: wrap;
       align-items: center;
-      gap: 6px;
-      padding: 5px 10px;
-      border: 1px dashed var(--vscode-panel-border, var(--border));
-      border-radius: 4px;
-      background: color-mix(in srgb, var(--card) 75%, transparent);
+      gap: 8px;
+      padding: 0;
+      border: none;
+      background: transparent;
       font-family: var(--vscode-font-family, -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif);
       font-size: 12px;
       line-height: 1.4;
     }
+    .mdo-when-amber-dot,
+    .mdo-when-inline-group-icon {
+      display: inline-block;
+      width: 6px;
+      height: 6px;
+      border-radius: 999px;
+      background: var(--warning);
+      flex-shrink: 0;
+    }
     .mdo-when-group-title {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
       color: var(--vscode-descriptionForeground, var(--muted-foreground));
-      font-weight: 500;
+      font-size: 10.5px;
+      font-weight: 600;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      white-space: nowrap;
     }
     .mdo-when-group-tabs {
       display: inline-flex;
       flex-wrap: wrap;
       align-items: center;
-      gap: 4px;
+      gap: 6px;
     }
     .mdo-when-branch-btn {
-      padding: 1px 7px;
-      border-radius: 4px;
-      border: 1px solid color-mix(in srgb, var(--accent) 42%, var(--vscode-widget-border, var(--border)));
-      background: var(--vscode-editor-background, var(--background));
+      padding: 2px 9px;
+      border-radius: 6px;
+      border: 1px solid transparent;
+      background: color-mix(in srgb, var(--foreground) 8%, transparent);
       color: var(--vscode-foreground, var(--foreground));
       font-size: 11.5px;
-      font-weight: 600;
+      font-weight: 500;
       line-height: 1.4;
       display: inline-flex;
       align-items: center;
       gap: 6px;
       text-align: left;
       cursor: pointer;
+      transition: background 120ms ease, color 120ms ease;
     }
-    .mdo-when-branch-btn:hover {
-      background: color-mix(in srgb, var(--accent) 12%, var(--vscode-editor-background, var(--background)));
-      border-color: color-mix(in srgb, var(--accent) 70%, var(--vscode-widget-border, var(--border)));
+    .mdo-when-branch-btn:hover,
+    .mdo-when-branch-btn.mdo-when-branch-btn-preview {
+      background: color-mix(in srgb, var(--success) 34%, transparent);
+      border-color: transparent;
     }
     .mdo-when-branch-btn.mdo-when-branch-btn-active {
-      border-color: var(--vscode-focusBorder, var(--primary));
-      background: color-mix(in srgb, var(--primary) 18%, var(--card));
+      border-color: transparent;
+      background: color-mix(in srgb, var(--success) 34%, transparent);
       font-weight: 600;
     }
-    .mdo-when-branch-btn.mdo-when-branch-btn-preview {
-      border-color: color-mix(in srgb, var(--accent) 70%, var(--vscode-widget-border, var(--border)));
-      background: color-mix(in srgb, var(--accent) 12%, var(--vscode-editor-background, var(--background)));
-    }
     .mdo-when-branch-btn.mdo-when-branch-btn-neg {
-      border-color: color-mix(in srgb, var(--warning) 48%, var(--vscode-widget-border, var(--border)));
       text-decoration: line-through;
       text-decoration-thickness: 1.5px;
       color: color-mix(in srgb, var(--warning) 80%, var(--vscode-foreground, var(--foreground)));
@@ -1036,7 +1052,7 @@ export function renderViewerStylesheet(options) {
       flex-direction: column;
       align-items: stretch;
       gap: 6px;
-      padding: 7px 10px;
+      padding: 0;
     }
     .mdo-when-group-compound .mdo-when-group-tabs {
       display: flex;
@@ -1048,18 +1064,19 @@ export function renderViewerStylesheet(options) {
     .mdo-when-branch-btn.mdo-when-branch-formula {
       width: 100%;
       padding: 4px 8px;
-      border-radius: 4px;
-      background: color-mix(in srgb, var(--foreground) 3%, transparent);
-      border: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+      border-radius: 6px;
+      background: color-mix(in srgb, var(--foreground) 6%, transparent);
+      border: 1px solid transparent;
       font-weight: 400;
     }
-    .mdo-when-branch-btn.mdo-when-branch-formula:hover {
-      background: color-mix(in srgb, var(--foreground) 6%, transparent);
-      border-color: var(--vscode-focusBorder, var(--border));
+    .mdo-when-branch-btn.mdo-when-branch-formula:hover,
+    .mdo-when-branch-btn.mdo-when-branch-formula.mdo-when-branch-btn-preview {
+      background: color-mix(in srgb, var(--success) 20%, transparent);
+      border-color: transparent;
     }
     .mdo-when-branch-btn.mdo-when-branch-formula.mdo-when-branch-btn-active {
-      border-color: var(--vscode-focusBorder, var(--primary));
-      background: color-mix(in srgb, var(--primary) 12%, var(--card));
+      border-color: transparent;
+      background: color-mix(in srgb, var(--success) 26%, transparent);
       font-weight: 400;
     }
     .mdo-when-branch-chevron {
@@ -1120,25 +1137,30 @@ export function renderViewerStylesheet(options) {
       color: var(--vscode-descriptionForeground, var(--muted-foreground));
     }
     .mdo-when-branch-panel {
-      padding: 8px 0 0 0;
+      padding: 8px 0 2px 0;
+    }
+    .mdo-when-branch-panel > :first-child {
+      margin-top: 0;
+    }
+    .mdo-when-branch-panel > :last-child {
+      margin-bottom: 0;
     }
     .mdo-when-branch-panel.mdo-when-branch-panel-preview {
-      background: color-mix(in srgb, var(--accent) 5%, transparent);
-      border-radius: 4px;
+      background: transparent;
     }
     .mdo-when-inline-badge {
       display: inline-flex;
       flex-wrap: wrap;
       align-items: center;
       gap: 5px;
-      padding: 1px 6px;
+      padding: 1px 8px;
       margin: 0 2px;
-      border-radius: 3px;
-      border: 1px dashed var(--warning);
-      background: color-mix(in srgb, var(--warning) 12%, var(--card));
+      border-radius: 999px;
+      border: 1px solid transparent;
+      background: color-mix(in srgb, var(--foreground) 8%, transparent);
       color: var(--vscode-descriptionForeground, var(--muted-foreground));
       font-family: var(--vscode-font-family, inherit);
-      font-size: 0.84em;
+      font-size: 11.5px;
       line-height: 1.35;
       cursor: pointer;
     }
@@ -1164,15 +1186,15 @@ export function renderViewerStylesheet(options) {
       display: inline-flex;
       align-items: center;
       vertical-align: baseline;
-      gap: 4px;
+      gap: 5px;
       margin: 0 2px;
-      padding: 1px 7px;
-      border-radius: 4px;
-      border: 1px dashed var(--vscode-panel-border, var(--border));
-      background: color-mix(in srgb, var(--card) 75%, transparent);
+      padding: 1px 8px;
+      border-radius: 999px;
+      border: 1px solid transparent;
+      background: color-mix(in srgb, var(--foreground) 8%, transparent);
       color: var(--vscode-descriptionForeground, var(--muted-foreground));
       font-family: var(--vscode-font-family, -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif);
-      font-size: 0.84em;
+      font-size: 11.5px;
       font-weight: 500;
       line-height: 1.35;
       cursor: pointer;
@@ -1181,16 +1203,12 @@ export function renderViewerStylesheet(options) {
     .mdo-when-inline-group-trigger.mdo-decision-hover-target {
       position: relative;
       z-index: 10;
-      background: color-mix(in srgb, var(--card) 90%, var(--accent) 10%);
+      background: color-mix(in srgb, var(--foreground) 14%, transparent);
       color: var(--vscode-foreground, var(--foreground));
-      border-color: color-mix(in srgb, var(--accent) 55%, var(--vscode-panel-border, var(--border)));
-    }
-    .mdo-when-inline-group-icon {
-      color: inherit;
-      font-weight: 500;
+      border-color: transparent;
     }
     .mdo-when-inline-group-count {
-      font-size: 0.92em;
+      font-size: 11.5px;
     }
     mdo-constraint[hidden] { display: none; }
     .mdo-popover-surface {

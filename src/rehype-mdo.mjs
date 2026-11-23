@@ -1698,7 +1698,15 @@ function buildWhenGroupElement(group, groupId, metadata, selections) {
               type: "element",
               tagName: "span",
               properties: { className: ["mdo-when-group-title"] },
-              children: [{ type: "text", value: "◇ Conditional section (undecided) — When" }],
+              children: [
+                {
+                  type: "element",
+                  tagName: "span",
+                  properties: { className: ["mdo-when-amber-dot"], ariaHidden: "true" },
+                  children: [],
+                },
+                { type: "text", value: "WHEN" },
+              ],
             },
             conditionChip,
           ],
@@ -1720,13 +1728,7 @@ function buildWhenGroupElement(group, groupId, metadata, selections) {
   const sharedLabel = groupInfo.sharedDecisionId
     ? metadata.decisions[groupInfo.sharedDecisionId]?.label || groupInfo.sharedDecisionId
     : null;
-  const countPrefix =
-    groupInfo.cardinality === "exactly_one"
-      ? `1 of ${group.length} branches`
-      : `0–1 of ${group.length} branches`;
-  const titleText = sharedLabel
-    ? `◇ ${countPrefix} pending ${sharedLabel}:`
-    : `◇ ${countPrefix} will render (undecided):`;
+  const titleText = sharedLabel || "WHEN";
 
   const allSimpleSharedAtoms = isAllSimpleSharedAtoms(
     expressions,
@@ -1829,7 +1831,15 @@ function buildWhenGroupElement(group, groupId, metadata, selections) {
             type: "element",
             tagName: "span",
             properties: { className: ["mdo-when-group-title"] },
-            children: [{ type: "text", value: titleText }],
+            children: [
+              {
+                type: "element",
+                tagName: "span",
+                properties: { className: ["mdo-when-amber-dot"], ariaHidden: "true" },
+                children: [],
+              },
+              { type: "text", value: titleText },
+            ],
           },
           {
             type: "element",
@@ -1933,7 +1943,7 @@ function buildInlineWhenGroupElement(group, groupId, groupInfo, metadata) {
             type: "element",
             tagName: "span",
             properties: { className: ["mdo-when-inline-group-icon"], ariaHidden: "true" },
-            children: [{ type: "text", value: "◇" }],
+            children: [],
           },
           {
             type: "element",
