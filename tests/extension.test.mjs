@@ -503,7 +503,7 @@ test("MdoCustomEditorProvider — happy path supports direct edit, live disk syn
   await provider.resolveCustomTextEditor(harness.document, harness.webviewPanel);
 
   // Direct editor tab: no file-picker dropdown, native undo/redo + raw source buttons present
-  assert.doesNotMatch(harness.webviewPanel.webview.html, /id="sidecar-file-select"/);
+  assert.doesNotMatch(harness.webviewPanel.webview.html, /id="sidecar-file-pill"/);
   assert.doesNotMatch(harness.webviewPanel.webview.html, /id="btn-open-file"/);
   assert.match(harness.webviewPanel.webview.html, /id="btn-undo"/);
   assert.match(harness.webviewPanel.webview.html, /id="btn-redo"/);

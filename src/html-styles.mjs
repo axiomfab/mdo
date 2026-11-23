@@ -195,41 +195,37 @@ export function renderViewerStylesheet(options) {
     }
     .hidden { display: none !important; }
 
-    /* Native docked IDE top panel */
+    /* Single-row docked IDE top panel (40px) */
     #mdo-top-panel {
       position: sticky;
       top: 0;
       z-index: 20;
       width: 100%;
       box-sizing: border-box;
-      min-height: 34px;
-      padding: 0 26px;
+      height: 40px;
+      padding: 0 12px;
       display: flex;
-      flex-wrap: wrap;
+      flex-wrap: nowrap;
       align-items: center;
       justify-content: space-between;
-      gap: 8px;
+      gap: 12px;
       background: var(--vscode-editorGroupHeader-tabsBackground, var(--vscode-editorWidget-background, var(--card)));
-      border-bottom: 1px solid var(--vscode-panel-border, var(--vscode-editorGroup-border, var(--border)));
+      border-bottom: 1px solid var(--vscode-panel-border, var(--vscode-editorGroup-border, var(--card-border, var(--border))));
       font-family: var(--vscode-font-family, -apple-system, BlinkMacSystemFont, "Segoe WPC", "Segoe UI", system-ui, sans-serif);
       font-size: 12px;
       line-height: 1.4;
       user-select: none;
     }
-    #mdo-top-panel .mdo-panel-group {
-      display: flex;
-      align-items: center;
-      gap: 6px;
-      flex-wrap: wrap;
-    }
     #mdo-top-panel .mdo-panel-tabs {
       display: flex;
       align-items: stretch;
-      gap: 6px;
+      height: 100%;
+      gap: 16px;
+      flex-shrink: 0;
     }
     #mdo-top-panel .tab-btn {
-      height: 34px;
-      padding: 0 8px;
+      height: 100%;
+      padding: 0 2px;
       margin: 0;
       border: none;
       border-bottom: 2px solid transparent;
@@ -241,6 +237,8 @@ export function renderViewerStylesheet(options) {
       cursor: pointer;
       display: inline-flex;
       align-items: center;
+      white-space: nowrap;
+      transition: color 0.12s, border-color 0.12s;
     }
     #mdo-top-panel .tab-btn:hover {
       color: var(--vscode-panelTitle-activeForeground, var(--vscode-foreground, var(--foreground)));
@@ -248,17 +246,83 @@ export function renderViewerStylesheet(options) {
     #mdo-top-panel .tab-btn.tab-btn-active {
       color: var(--vscode-panelTitle-activeForeground, var(--vscode-foreground, var(--foreground)));
       border-bottom-color: var(--vscode-panelTitle-activeBorder, var(--vscode-focusBorder, var(--primary)));
+      font-weight: 600;
+    }
+    #mdo-top-panel .mdo-toolbar-center {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      min-width: 0;
+      flex: 1 1 auto;
+    }
+    #mdo-top-panel .mdo-toolbar-actions {
+      display: flex;
+      align-items: center;
+      gap: 2px;
+      flex-shrink: 0;
     }
     #mdo-top-panel .mdo-toolbar-sep {
       width: 1px;
+      height: 16px;
+      background: var(--vscode-panel-border, var(--card-border, var(--border)));
+      margin: 0 4px;
+      opacity: 0.85;
+    }
+    #mdo-top-panel .mdo-toolbar-svg {
+      width: 14px;
       height: 14px;
-      background: var(--vscode-panel-border, var(--border));
-      opacity: 0.8;
+      flex-shrink: 0;
+    }
+    #mdo-top-panel .mdo-icon-btn {
+      position: relative;
+      width: 28px;
+      height: 28px;
+      padding: 0;
+      border-radius: 6px;
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--vscode-descriptionForeground, var(--muted-foreground));
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      transition: background-color 0.12s, color 0.12s, opacity 0.12s;
+    }
+    #mdo-top-panel .mdo-icon-btn:hover:not(:disabled) {
+      background: var(--vscode-toolbar-hoverBackground, rgba(90, 93, 94, 0.24));
+      color: var(--vscode-foreground, var(--foreground));
+    }
+    #mdo-top-panel .mdo-icon-btn.mdo-toolbar-btn-active {
+      background: color-mix(in srgb, var(--primary) 15%, transparent);
+      color: var(--primary);
+      border-color: color-mix(in srgb, var(--primary) 30%, transparent);
+    }
+    #mdo-top-panel .mdo-icon-btn:disabled,
+    #mdo-top-panel .mdo-icon-btn.mdo-icon-btn-disabled {
+      opacity: 0.4;
+      cursor: default;
+    }
+    #mdo-top-panel .mdo-icon-badge {
+      position: absolute;
+      top: 1px;
+      right: 1px;
+      min-width: 14px;
+      height: 14px;
+      padding: 0 3px;
+      border-radius: 9999px;
+      background: var(--primary);
+      color: var(--primary-foreground, #ffffff);
+      font-size: 9.5px;
+      font-weight: 600;
+      line-height: 14px;
+      text-align: center;
+      pointer-events: none;
     }
     #mdo-top-panel .mdo-toolbar-btn {
-      height: 22px;
-      padding: 0 7px;
-      border-radius: 3px;
+      height: 24px;
+      padding: 0 8px;
+      border-radius: 4px;
       border: 1px solid transparent;
       background: transparent;
       color: var(--vscode-foreground, var(--foreground));
@@ -270,42 +334,108 @@ export function renderViewerStylesheet(options) {
       cursor: pointer;
     }
     #mdo-top-panel .mdo-toolbar-btn:hover {
-      background: var(--vscode-toolbar-hoverBackground, rgba(90, 93, 94, 0.31));
+      background: var(--vscode-toolbar-hoverBackground, rgba(90, 93, 94, 0.24));
     }
-    #mdo-top-panel .mdo-toolbar-btn.mdo-toolbar-btn-active {
-      background: var(--vscode-toolbar-activeBackground, rgba(99, 102, 103, 0.31));
-      border-color: var(--vscode-contrastActiveBorder, transparent);
+    #mdo-top-panel .mdo-file-picker {
+      position: relative;
+      min-width: 0;
+      max-width: 260px;
     }
-    #mdo-top-panel .mdo-toolbar-toggle {
-      height: 22px;
-      padding: 0 6px;
-      border-radius: 3px;
-      color: var(--vscode-descriptionForeground, var(--muted-foreground));
-      font-size: 11.5px;
+    #mdo-top-panel .mdo-file-pill {
       display: inline-flex;
       align-items: center;
-      gap: 5px;
+      gap: 6px;
+      max-width: 100%;
+      padding: 3px 10px;
+      border-radius: 6px;
+      border: 1px solid var(--vscode-dropdown-border, var(--card-border, var(--border)));
+      background: var(--vscode-dropdown-background, color-mix(in srgb, var(--background) 80%, var(--card)));
+      color: var(--vscode-dropdown-foreground, var(--foreground));
+      font-family: var(--monaco-monospace-font, var(--vscode-editor-font-family, ui-monospace, monospace));
+      font-size: 11.5px;
+      line-height: 1.35;
+      cursor: pointer;
+      transition: border-color 0.12s, background-color 0.12s;
+    }
+    #mdo-top-panel .mdo-file-pill:hover {
+      border-color: var(--vscode-focusBorder, var(--primary));
+      background: var(--vscode-toolbar-hoverBackground, color-mix(in srgb, var(--card) 92%, var(--foreground) 8%));
+    }
+    #mdo-top-panel .mdo-file-pill-label {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    #mdo-top-panel .mdo-file-chevron {
+      width: 12px;
+      height: 12px;
+      flex-shrink: 0;
+      opacity: 0.7;
+    }
+    #mdo-top-panel .mdo-file-menu {
+      position: absolute;
+      top: calc(100% + 4px);
+      left: 50%;
+      transform: translateX(-50%);
+      min-width: 220px;
+      max-width: 340px;
+      max-height: 280px;
+      overflow-y: auto;
+      padding: 4px;
+      border-radius: 8px;
+      border: 1px solid var(--vscode-menu-border, var(--card-border, var(--border)));
+      background: var(--vscode-menu-background, var(--card));
+      color: var(--vscode-menu-foreground, var(--foreground));
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.25);
+      z-index: 40;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+    #mdo-top-panel .mdo-file-option {
+      width: 100%;
+      text-align: left;
+      padding: 5px 8px;
+      border: none;
+      border-radius: 5px;
+      background: transparent;
+      color: inherit;
+      font-family: var(--monaco-monospace-font, var(--vscode-editor-font-family, ui-monospace, monospace));
+      font-size: 11.5px;
+      line-height: 1.35;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
       cursor: pointer;
     }
-    #mdo-top-panel .mdo-toolbar-toggle:hover {
-      background: var(--vscode-toolbar-hoverBackground, rgba(90, 93, 94, 0.31));
-      color: var(--vscode-foreground, var(--foreground));
+    #mdo-top-panel .mdo-file-option:hover {
+      background: var(--vscode-menu-selectionBackground, var(--vscode-list-hoverBackground, rgba(128, 128, 128, 0.16)));
+      color: var(--vscode-menu-selectionForeground, var(--foreground));
+    }
+    #mdo-top-panel .mdo-file-option.mdo-file-option-active {
+      background: color-mix(in srgb, var(--primary) 16%, transparent);
+      color: var(--primary);
+      font-weight: 600;
     }
     #mdo-top-panel #maturity-badge {
-      color: var(--vscode-descriptionForeground, var(--muted-foreground));
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 2px 8px;
+      border-radius: 9999px;
       font-family: var(--monaco-monospace-font, var(--vscode-editor-font-family, ui-monospace, monospace));
       font-size: 11px;
-      padding: 0 4px;
+      line-height: 1.3;
+      white-space: nowrap;
+      flex-shrink: 0;
+      background: color-mix(in srgb, var(--success) 12%, transparent);
+      color: var(--success);
+      border: 1px solid color-mix(in srgb, var(--success) 25%, transparent);
     }
-    #sidecar-file-select {
-      height: 22px;
-      padding: 0 6px;
-      border-radius: 2px;
-      font-size: 11.5px;
-      background: var(--vscode-dropdown-background, var(--background));
-      color: var(--vscode-dropdown-foreground, var(--foreground));
-      border: 1px solid var(--vscode-dropdown-border, var(--border));
-      max-width: 240px;
+    #mdo-top-panel .mdo-lock-icon {
+      width: 11px;
+      height: 11px;
+      flex-shrink: 0;
     }
 
     /* Docked comments drawer directly below the top panel */
