@@ -189,6 +189,7 @@ export function renderFormulaHast(expr, decisions) {
    */
   function buildAtomElement(decId, optId, negated) {
     const decDef = decisions[decId];
+    const isBoolDecision = isPlainObject(decDef) && decDef.type === "boolean";
     const optDef = decDef && isPlainObject(decDef.options) ? decDef.options[optId] : null;
     const decLabel =
       decDef && typeof decDef.label === "string" && decDef.label.trim()
@@ -198,12 +199,18 @@ export function renderFormulaHast(expr, decisions) {
       isPlainObject(optDef) && typeof optDef.label === "string" && optDef.label.trim()
         ? optDef.label.trim()
         : optId;
+    const isBoolTrue = (optId === "true") !== negated;
+    const isNegated = isBoolDecision ? !isBoolTrue : negated;
+    const displayLabel = isBoolDecision ? decLabel : optLabel;
+    const titleText = isBoolDecision
+      ? `${decLabel} = ${isBoolTrue ? "true" : "false"}`
+      : `${decLabel} ${negated ? "≠" : "="} ${optLabel}`;
     return {
       type: "element",
       tagName: "span",
       properties: {
-        className: negated ? ["mdo-formula-atom", "mdo-formula-atom-neg"] : ["mdo-formula-atom"],
-        title: `${decLabel} ${negated ? "≠" : "="} ${optLabel}`,
+        className: isNegated ? ["mdo-formula-atom", "mdo-formula-atom-neg"] : ["mdo-formula-atom"],
+        title: titleText,
         dataDecisionId: decId,
         dataOptionId: optId,
       },
@@ -212,7 +219,7 @@ export function renderFormulaHast(expr, decisions) {
           type: "element",
           tagName: "span",
           properties: { className: ["mdo-formula-val"] },
-          children: [{ type: "text", value: optLabel }],
+          children: [{ type: "text", value: displayLabel }],
         },
       ],
     };
@@ -1491,7 +1498,15 @@ function formatCompactBranchLabel(expr, readable, sharedDecisionId, metadata) {
     try {
       const ast = parseConstraintExpr(expr, metadata.decisions);
       if (ast.type === "atom" && ast.decisionId === sharedDecisionId) {
-        const optDef = metadata.decisions[sharedDecisionId]?.options?.[String(ast.optionId)];
+        const decDef = metadata.decisions[sharedDecisionId];
+        if (decDef?.type === "boolean") {
+          const decLabel =
+            typeof decDef.label === "string" && decDef.label.trim()
+              ? decDef.label.trim()
+              : sharedDecisionId;
+          return ast.optionId === "false" ? `¬ ${decLabel}` : decLabel;
+        }
+        const optDef = decDef?.options?.[String(ast.optionId)];
         if (optDef && typeof optDef.label === "string" && optDef.label.trim()) {
           return optDef.label.trim();
         }

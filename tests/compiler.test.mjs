@@ -1198,9 +1198,9 @@ decisions:
     selected: null
     options:
       true:
-        label: "Include Buttered Sourdough Toast"
+        summary: "Include buttered sourdough toast"
       false:
-        label: "No Toast"
+        summary: "No toast"
   locked_choice:
     label: "Locked Choice"
     status: "locked"
@@ -1363,7 +1363,7 @@ Locked branch.
     }
   };
 
-  // Click [Include Buttered Sourdough Toast] -> sets toast_side = true
+  // Click [Toast] -> sets toast_side = true
   clickNode(toastBtn);
   assert.equal(postedMessages.length, 1);
   assert.equal(postedMessages[0].type, "syncDocument");
