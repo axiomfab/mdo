@@ -131,6 +131,7 @@ export function renderViewerStylesheet(options) {
       --accent: #3794ff;
       --success: #22c55e;
       --implied: #14b8a6;
+      --chart-2: #14b8a6;
       --warning: #eab308;
       --error: #ef4444;
       --code-foreground: #d7ba7d;`;
@@ -148,6 +149,7 @@ export function renderViewerStylesheet(options) {
       --accent: var(--vscode-textLink-foreground, #3794ff);
       --success: var(--vscode-testing-iconPassed, #22c55e);
       --implied: #14b8a6;
+      --chart-2: #14b8a6;
       --warning: var(--vscode-editorWarning-foreground, #eab308);
       --error: var(--vscode-errorForeground, #ef4444);
       --code-foreground: var(--vscode-textPreformat-foreground, #d7ba7d);
@@ -174,6 +176,7 @@ export function renderViewerStylesheet(options) {
         --accent: #0969da;
         --success: #1a7f37;
         --implied: #0d9488;
+        --chart-2: #0d9488;
         --warning: #9a6700;
         --error: #cf222e;
         --code-foreground: #953800;
@@ -183,6 +186,8 @@ export function renderViewerStylesheet(options) {
     }` : ""}
     ${options.vscodeWebview ? webviewSemanticTokens : ""}
     body.vscode-light, html.light {
+      --implied: #0d9488;
+      --chart-2: #0d9488;
       --mdo-md-rule-border: rgba(0, 0, 0, 0.18);
       --mdo-md-th-border: rgba(0, 0, 0, 0.69);
     }
@@ -732,50 +737,49 @@ export function renderViewerStylesheet(options) {
 
     /* Interactive MDO pills, choice chips, and reactive bounds */
     .mdo-pill-open {
-      background: color-mix(in srgb, var(--success) 11%, color-mix(in srgb, var(--foreground) 6%, var(--card)));
-      border: 1px solid color-mix(in srgb, var(--success) 52%, var(--muted-foreground));
-      color: color-mix(in srgb, var(--success) 32%, var(--foreground));
+      background: color-mix(in srgb, var(--success) 16%, transparent);
+      color: var(--foreground);
     }
     .mdo-pill-open:hover {
-      background: color-mix(in srgb, var(--success) 16%, color-mix(in srgb, var(--foreground) 8%, var(--card)));
+      background: color-mix(in srgb, var(--success) 22%, transparent);
     }
     .mdo-pill-implied {
-      background: color-mix(in srgb, var(--implied, #14b8a6) 9%, color-mix(in srgb, var(--success) 5%, var(--card)));
-      border: 1px dashed color-mix(in srgb, var(--implied, #14b8a6) 48%, color-mix(in srgb, var(--success) 28%, var(--muted-foreground)));
-      color: color-mix(in srgb, var(--implied, #14b8a6) 28%, color-mix(in srgb, var(--success) 16%, var(--foreground)));
+      background: color-mix(in srgb, var(--chart-2, var(--implied, #14b8a6)) 15%, transparent);
+      color: var(--foreground);
     }
     .mdo-pill-implied:hover {
-      background: color-mix(in srgb, var(--implied, #14b8a6) 14%, color-mix(in srgb, var(--success) 7%, var(--card)));
+      background: color-mix(in srgb, var(--chart-2, var(--implied, #14b8a6)) 21%, transparent);
     }
     .mdo-pill-undecided {
-      background: color-mix(in srgb, var(--warning) 10%, color-mix(in srgb, var(--foreground) 5%, var(--card)));
-      border: 1px dashed color-mix(in srgb, var(--warning) 55%, var(--muted-foreground));
-      color: color-mix(in srgb, var(--warning) 42%, var(--foreground));
+      background: color-mix(in srgb, var(--warning) 16%, transparent);
+      color: var(--foreground);
+    }
+    .mdo-pill-undecided:hover {
+      background: color-mix(in srgb, var(--warning) 22%, transparent);
     }
     .mdo-pill-locked {
-      background: color-mix(in srgb, var(--success) 4%, color-mix(in srgb, var(--foreground) 8%, var(--card)));
-      border: 1px solid color-mix(in srgb, var(--success) 18%, color-mix(in srgb, var(--foreground) 34%, var(--border)));
-      color: color-mix(in srgb, var(--success) 10%, var(--foreground));
+      background: color-mix(in srgb, var(--foreground) 9%, transparent);
+      color: var(--foreground);
     }
     .mdo-pill-locked:hover {
-      background: color-mix(in srgb, var(--success) 6%, color-mix(in srgb, var(--foreground) 12%, var(--card)));
+      background: color-mix(in srgb, var(--foreground) 14%, transparent);
     }
     .mdo-pill-conflict {
-      background: color-mix(in srgb, var(--error) 12%, color-mix(in srgb, var(--foreground) 5%, var(--card)));
-      border: 1px solid color-mix(in srgb, var(--error) 58%, var(--muted-foreground));
-      color: color-mix(in srgb, var(--error) 48%, var(--foreground));
+      background: color-mix(in srgb, var(--error) 18%, transparent);
+      color: var(--foreground);
     }
     .mdo-pill-conflict:hover {
-      background: color-mix(in srgb, var(--error) 18%, color-mix(in srgb, var(--foreground) 7%, var(--card)));
+      background: color-mix(in srgb, var(--error) 24%, transparent);
     }
     .mdo-pill-active-trigger { position: relative; z-index: 45; }
+    .mdo-decision-pill:hover,
+    .mdo-decision-pill:focus-visible,
     .mdo-decision-pill.mdo-decision-hover-target,
     .mdo-numeric-pill:has(.mdo-decision-hover-target) {
       position: relative;
-      z-index: 10;
-      outline: 1px solid var(--accent);
-      outline-offset: 1px;
-      box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 24%, transparent);
+      z-index: 2;
+      outline: none;
+      box-shadow: 0 0 0 1px var(--primary);
     }
     .mdo-decision-pill {
       display: inline-flex;
@@ -784,12 +788,14 @@ export function renderViewerStylesheet(options) {
       font-family: var(--vscode-font-family, inherit);
       font-size: 0.88em;
       line-height: 1.35;
-      padding: 1px 8px;
+      padding: 1px 7px;
       margin: 0 2px;
-      border-radius: 4px;
-      font-weight: 600;
+      border: none;
+      border-radius: 5px;
+      font-weight: 500;
+      color: var(--foreground);
       cursor: pointer;
-      transition: background 120ms ease, border-color 120ms ease;
+      transition: background 120ms ease, box-shadow 120ms ease;
       vertical-align: baseline;
     }
     .mdo-decision-boolean {
@@ -798,12 +804,12 @@ export function renderViewerStylesheet(options) {
       vertical-align: baseline;
     }
     .mdo-pill-boolean-false {
-      background: color-mix(in srgb, var(--muted-foreground) 9%, var(--card));
-      border: 1px solid color-mix(in srgb, var(--muted-foreground) 48%, var(--border));
-      color: color-mix(in srgb, var(--foreground) 85%, var(--muted-foreground));
+      background: color-mix(in srgb, var(--foreground) 5%, transparent);
+      color: var(--muted-foreground);
+      text-decoration: line-through;
     }
     .mdo-pill-boolean-false:hover {
-      background: color-mix(in srgb, var(--muted-foreground) 15%, var(--card));
+      background: color-mix(in srgb, var(--foreground) 9%, transparent);
     }
     .mdo-boolean-false .mdo-pill-title {
       text-decoration: line-through;
@@ -813,7 +819,24 @@ export function renderViewerStylesheet(options) {
       align-items: center;
       justify-content: center;
       flex-shrink: 0;
-      color: var(--implied, #14b8a6);
+      color: var(--chart-2, var(--implied, #14b8a6));
+      line-height: 1;
+    }
+    .mdo-conflict-icon {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      color: var(--error);
+      font-weight: 800;
+      line-height: 1;
+    }
+    .mdo-decision-pill .mdo-lock-icon {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      opacity: 0.65;
       line-height: 1;
     }
     .mdo-boolean-menu-btn {
@@ -825,8 +848,8 @@ export function renderViewerStylesheet(options) {
       padding: 1px 4px;
       margin-left: -1px;
       margin-right: 2px;
-      border-radius: 4px;
-      border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
+      border-radius: 5px;
+      border: none;
       background: transparent;
       color: var(--muted-foreground);
       cursor: pointer;
@@ -879,12 +902,6 @@ export function renderViewerStylesheet(options) {
       line-height: 1.35;
       cursor: pointer;
       user-select: none;
-    }
-    .mdo-stepper-dec {
-      border-right: 1px solid color-mix(in srgb, currentColor 25%, transparent);
-    }
-    .mdo-stepper-inc {
-      border-left: 1px solid color-mix(in srgb, currentColor 25%, transparent);
     }
     .mdo-stepper-btn:hover:not(:disabled) {
       background: color-mix(in srgb, var(--foreground) 12%, transparent);

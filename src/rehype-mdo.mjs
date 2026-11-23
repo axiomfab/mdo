@@ -551,6 +551,23 @@ export function resolveChoiceValue(node, metadata, resolved) {
 }
 
 /**
+ * Creates a pure-HAST conflict exclamation icon `<span class="mdo-conflict-icon" title="Constraint conflict">!</span>`.
+ * @returns {HastElement}
+ */
+function buildConflictIconElement() {
+  return {
+    type: "element",
+    tagName: "span",
+    properties: {
+      className: ["mdo-conflict-icon"],
+      ariaHidden: "true",
+      title: "Constraint conflict",
+    },
+    children: [{ type: "text", value: "!" }],
+  };
+}
+
+/**
  * Creates a pure-HAST padlock icon `<span class="mdo-lock-icon" aria-label="Locked">` without raw HTML strings.
  * @returns {HastElement}
  */
@@ -794,6 +811,9 @@ export function createMdoToHastHandlers(context) {
 
       /** @type {HastElementContent[]} */
       const numBtnChildren = [];
+      if (hasConflict) {
+        numBtnChildren.push(buildConflictIconElement());
+      }
       if (isLocked) {
         numBtnChildren.push(buildLockIconElement());
       } else if (hasImplied && curNum !== null) {
@@ -922,6 +942,9 @@ export function createMdoToHastHandlers(context) {
       const ariaChecked = effectiveId === "true" ? "true" : effectiveId === "false" ? "false" : "mixed";
       /** @type {HastElementContent[]} */
       const boolBtnChildren = [];
+      if (hasConflict) {
+        boolBtnChildren.push(buildConflictIconElement());
+      }
       if (isLocked) {
         boolBtnChildren.push(buildLockIconElement());
       } else if (hasImplied) {
@@ -1009,6 +1032,9 @@ export function createMdoToHastHandlers(context) {
 
     /** @type {HastElementContent[]} */
     const buttonChildren = [];
+    if (hasConflict) {
+      buttonChildren.push(buildConflictIconElement());
+    }
     if (isLocked) {
       buttonChildren.push(buildLockIconElement());
     } else if (hasImplied && selectedOption) {
