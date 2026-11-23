@@ -974,3 +974,74 @@ Use <Decision id="power" />, <Decision id="flag" />, and <Decision id="count" />
   assert.match(html, /class="mdo-decision-pill mdo-boolean-pill mdo-boolean-true mdo-pill-conflict"[^>]*data-decision-id="flag"[^>]*><span class="mdo-conflict-icon"[^>]*>!<\/span>/);
   assert.match(html, /class="mdo-decision-pill mdo-numeric-pill mdo-pill-conflict"[^>]*data-decision-id="count"[^>]*>.*?<span class="mdo-conflict-icon"[^>]*>!<\/span>/);
 });
+
+test("renderMdastToHtml keeps mutually exclusive inline and block <When> groups collapsed during a conflict state", () => {
+  const src = `---
+title: "Conflict When Group Collapsing Test"
+version: "0.1.0"
+decisions:
+  lang:
+    label: "Language"
+    status: "open"
+    selected: "cpp"
+    options:
+      cpp:
+        label: "C++20"
+      python:
+        label: "Python 3.12"
+  state_store:
+    label: "State Store"
+    status: "open"
+    selected: "duckdb"
+    options:
+      rocksdb:
+        label: "RocksDB"
+      duckdb:
+        label: "DuckDB"
+  protocol:
+    label: "Protocol"
+    status: "open"
+    selected: null
+    options:
+      grpc:
+        label: "gRPC"
+      http_json:
+        label: "HTTP/1.1"
+constraints:
+  - "lang == cpp => state_store == rocksdb"
+---
+
+- **Protocol (<Decision id="protocol" />):** <When expr="protocol == grpc">Uses HTTP/2 framing.</When><When expr="protocol == http_json">Uses text headers.</When>
+
+<When expr="protocol == grpc">
+
+gRPC block details.
+
+</When>
+<When expr="protocol == http_json">
+
+HTTP/1.1 block details.
+
+</When>
+`;
+
+  const parsed = parseMdoAst(src);
+  assert.ok(parsed.constraintGraph.resolved.conflicts.length > 0);
+
+  const html = renderMdastToHtml(parsed.tree, {
+    metadata: parsed.metadata,
+    resolved: parsed.constraintGraph.resolved,
+  });
+
+  const inlineGroups = Array.from(html.matchAll(/<mdo-when-inline-group\b[^>]*>/g)).map((m) => m[0]);
+  assert.equal(inlineGroups.length, 1);
+  assert.match(inlineGroups[0], /data-decision-id="protocol"/);
+  assert.match(inlineGroups[0], /data-cardinality="exactly_one"/);
+  assert.match(inlineGroups[0], /data-branch-count="2"/);
+  assert.match(html, /<span class="mdo-when-inline-group-count">2 variants<\/span>/);
+
+  const blockGroups = Array.from(html.matchAll(/<mdo-when-group\b[^>]*>/g)).map((m) => m[0]);
+  assert.equal(blockGroups.length, 1);
+  assert.match(blockGroups[0], /data-cardinality="exactly_one"/);
+  assert.match(blockGroups[0], /data-branch-count="2"/);
+});

@@ -740,3 +740,60 @@ test("evaluateValueExpression — supports division (/) in <Value> expressions (
     /Division by zero/
   );
 });
+
+test("analyzeWhenBranchGroup falls back to domainClauses when selections are in an infeasible conflict state", () => {
+  // Global conflict: lang == cpp requires state_store == rocksdb, so selecting duckdb is UNSAT
+  const conflictSelections = { lang: "cpp", state_store: "duckdb" };
+
+  // Unrelated exhaustive 2-way partition remains collapsed (exactly_one)
+  const protocolPartition = analyzeWhenBranchGroup(
+    ["protocol == grpc", "protocol == http_json"],
+    BASE_META,
+    conflictSelections
+  );
+  assert.equal(protocolPartition.mutuallyExclusive, true);
+  assert.equal(protocolPartition.exhaustive, true);
+  assert.equal(protocolPartition.cardinality, "exactly_one");
+  assert.equal(protocolPartition.sharedDecisionId, "protocol");
+
+  // Unrelated partial disjoint group remains collapsed (at_most_one)
+  const conflictWithPackaging = { lang: "python", packaging: "single_static_binary" };
+  const partialStore = analyzeWhenBranchGroup(
+    ["state_store == rocksdb", "state_store == duckdb"],
+    BASE_META,
+    conflictWithPackaging
+  );
+  assert.equal(partialStore.mutuallyExclusive, true);
+  assert.equal(partialStore.exhaustive, false);
+  assert.equal(partialStore.cardinality, "at_most_one");
+  assert.equal(partialStore.sharedDecisionId, "state_store");
+
+  // Independent cross-decision branches remain independent
+  const independent = analyzeWhenBranchGroup(
+    ["protocol == grpc", "packaging == distroless_oci"],
+    BASE_META,
+    conflictSelections
+  );
+  assert.equal(independent.mutuallyExclusive, false);
+  assert.equal(independent.exhaustive, false);
+  assert.equal(independent.cardinality, "independent");
+  assert.equal(independent.sharedDecisionId, null);
+
+  // Branches that were only mutually exclusive via global constraintRules fall back to domainClauses
+  const constraintMeta = validateMdoMetadata({
+    title: "Constraint Fallback Test",
+    version: "0.1.0",
+    decisions: {
+      a: { label: "A", status: "open", selected: "x", options: { x: { label: "X" }, y: { label: "Y" } } },
+      b: { label: "B", status: "open", selected: "p", options: { p: { label: "P" }, q: { label: "Q" } } },
+      c: { label: "C", status: "open", selected: null, options: { c1: { label: "C1" }, c2: { label: "C2" } } },
+      d: { label: "D", status: "open", selected: null, options: { d1: { label: "D1" }, d2: { label: "D2" } } },
+    },
+    constraints: ["a == x => b == q", "c == c1 => d == d2"],
+  });
+  const constraintOnly = analyzeWhenBranchGroup(["c == c1", "d == d1"], constraintMeta);
+  assert.equal(constraintOnly.mutuallyExclusive, false);
+  assert.equal(constraintOnly.exhaustive, false);
+  assert.equal(constraintOnly.cardinality, "independent");
+  assert.equal(constraintOnly.sharedDecisionId, null);
+});

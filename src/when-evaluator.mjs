@@ -372,7 +372,8 @@ export function evaluateWhenExpression(expr, metadata, selections) {
 
 /**
  * Verifies via DPLL SAT whether `expressions` are pairwise mutually exclusive and/or exhaustive
- * across all valid completions of undecided choices under global constraints.
+ * across all valid completions of undecided choices under global constraints (falling back to
+ * domain clauses alone when current selections are in an infeasible conflict state).
  * @param {string[]} expressions
  * @param {ValidatedMdoMetadata} metadata
  * @param {Record<string, string | number | boolean | null>} [selections]
@@ -426,14 +427,7 @@ export function analyzeWhenBranchGroup(expressions, metadata, selections) {
     };
   }
 
-  if (!baseSat.satisfiable) {
-    return {
-      mutuallyExclusive: false,
-      exhaustive: false,
-      cardinality: "independent",
-      sharedDecisionId: null,
-    };
-  }
+  const activeConstraints = baseSat.satisfiable ? baseConstraints : domainClauses;
 
   const posCompiled = asts.map((ast, idx) =>
     compileAstConstraints(ast, `__grp_pos_${idx}`, validMeta.decisions)
@@ -446,7 +440,7 @@ export function analyzeWhenBranchGroup(expressions, metadata, selections) {
     for (let j = i + 1; j < posCompiled.length; j += 1) {
       const pairSat = solveSatAssignment(
         validMeta.decisions,
-        [...baseConstraints, posCompiled[i], posCompiled[j]],
+        [...activeConstraints, posCompiled[i], posCompiled[j]],
         effective
       );
       if (pairSat.satisfiable) {
@@ -462,7 +456,7 @@ export function analyzeWhenBranchGroup(expressions, metadata, selections) {
 
   const canAllBeFalse = solveSatAssignment(
     validMeta.decisions,
-    [...baseConstraints, ...negCompiled],
+    [...activeConstraints, ...negCompiled],
     effective
   ).satisfiable;
   const exhaustive = !canAllBeFalse;
