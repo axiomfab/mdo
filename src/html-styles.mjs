@@ -761,6 +761,10 @@ export function renderViewerStylesheet(options) {
       background: color-mix(in srgb, var(--primary) 18%, var(--card));
       font-weight: 600;
     }
+    .mdo-when-branch-btn.mdo-when-branch-btn-preview {
+      border-color: color-mix(in srgb, var(--accent) 70%, var(--vscode-widget-border, var(--border)));
+      background: color-mix(in srgb, var(--accent) 12%, var(--vscode-editor-background, var(--background)));
+    }
     .mdo-when-group-compound .mdo-when-group-bar {
       flex-direction: column;
       align-items: stretch;
@@ -799,6 +803,7 @@ export function renderViewerStylesheet(options) {
       flex-shrink: 0;
     }
     .mdo-when-branch-btn-active .mdo-when-branch-chevron,
+    .mdo-when-branch-btn-preview .mdo-when-branch-chevron,
     .mdo-when-single-toggle[aria-expanded="true"] .mdo-when-branch-chevron {
       transform: rotate(90deg);
       color: var(--vscode-foreground, var(--foreground));
@@ -869,6 +874,10 @@ export function renderViewerStylesheet(options) {
     .mdo-when-branch-panel {
       border-top: 1px dashed var(--vscode-panel-border, var(--border));
       padding: 12px 14px 4px 14px;
+    }
+    .mdo-when-branch-panel.mdo-when-branch-panel-preview {
+      border-top-color: color-mix(in srgb, var(--accent) 55%, var(--vscode-panel-border, var(--border)));
+      background: color-mix(in srgb, var(--accent) 5%, transparent);
     }
     .mdo-when-branch-caption {
       font-family: var(--vscode-font-family, -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif);
