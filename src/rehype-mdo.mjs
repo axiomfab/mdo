@@ -745,26 +745,27 @@ export function createMdoToHastHandlers(context) {
           type: "element",
           tagName: "span",
           properties: { className: ["mdo-pill-title"] },
-          children: [{ type: "text", value: `${displayName}: ` }],
+          children: [{ type: "text", value: `${displayName}?` }],
+        });
+      } else {
+        numBtnChildren.push({
+          type: "element",
+          tagName: "span",
+          properties: {
+            className: [
+              "mdo-pill-value",
+              "mdo-numeric-value",
+              ...(hasImplied ? ["mdo-pill-implied-tag"] : []),
+            ],
+          },
+          children: [
+            {
+              type: "text",
+              value: `${String(curNum)}${hasImplied ? " (implied)" : ""}`,
+            },
+          ],
         });
       }
-      numBtnChildren.push({
-        type: "element",
-        tagName: "span",
-        properties: {
-          className: [
-            "mdo-pill-value",
-            "mdo-numeric-value",
-            ...(hasImplied ? ["mdo-pill-implied-tag"] : []),
-          ],
-        },
-        children: [
-          {
-            type: "text",
-            value: curNum !== null ? `${String(curNum)}${hasImplied ? " (implied)" : ""}` : "—",
-          },
-        ],
-      });
 
       groupChildren.push({
         type: "element",
@@ -869,19 +870,16 @@ export function createMdoToHastHandlers(context) {
       if (isLocked) {
         boolBtnChildren.push(buildLockIconElement());
       }
-      if (boolStateClass === "mdo-boolean-undecided") {
-        boolBtnChildren.push({
-          type: "element",
-          tagName: "span",
-          properties: { className: ["mdo-boolean-undecided-mark"], ariaHidden: "true" },
-          children: [{ type: "text", value: "?" }],
-        });
-      }
       boolBtnChildren.push({
         type: "element",
         tagName: "span",
         properties: { className: ["mdo-pill-title"] },
-        children: [{ type: "text", value: displayName }],
+        children: [
+          {
+            type: "text",
+            value: boolStateClass === "mdo-boolean-undecided" ? `${displayName}?` : displayName,
+          },
+        ],
       });
       if (hasImplied) {
         boolBtnChildren.push({
@@ -960,29 +958,31 @@ export function createMdoToHastHandlers(context) {
       pillClasses.push("mdo-pill-undecided");
     }
 
-    const displayValue = selectedOption
-      ? `${selectedOption.label}${hasImplied ? " (implied)" : ""}`
-      : "Choose...";
-
     /** @type {HastElementContent[]} */
     const buttonChildren = [];
     if (isLocked) {
       buttonChildren.push(buildLockIconElement());
     }
-    if (!selectedOption) {
+    if (selectedOption) {
+      buttonChildren.push({
+        type: "element",
+        tagName: "span",
+        properties: { className: ["mdo-pill-value"] },
+        children: [
+          {
+            type: "text",
+            value: `${selectedOption.label}${hasImplied ? " (implied)" : ""}`,
+          },
+        ],
+      });
+    } else {
       buttonChildren.push({
         type: "element",
         tagName: "span",
         properties: { className: ["mdo-pill-title"] },
-        children: [{ type: "text", value: `${displayName}: ` }],
+        children: [{ type: "text", value: `${displayName}?` }],
       });
     }
-    buttonChildren.push({
-      type: "element",
-      tagName: "span",
-      properties: { className: ["mdo-pill-value"] },
-      children: [{ type: "text", value: displayValue }],
-    });
 
     /** @type {HastElement} */
     const el = {

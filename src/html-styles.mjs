@@ -570,10 +570,6 @@ export function renderViewerStylesheet(options) {
     .mdo-pill-boolean-false:hover {
       background: color-mix(in srgb, var(--muted-foreground) 15%, var(--card));
     }
-    .mdo-boolean-undecided-mark {
-      font-weight: 700;
-      opacity: 0.9;
-    }
     .mdo-boolean-false .mdo-pill-title {
       text-decoration: line-through;
     }
