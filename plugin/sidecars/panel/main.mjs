@@ -236,7 +236,7 @@ if (isSidecar) {
               const fetchFn = window.sidecar && typeof window.sidecar.fetch === "function"
                 ? window.sidecar.fetch.bind(window.sidecar)
                 : fetch;
-              const res = await fetchFn("/api/render?" + params.toString());
+              const res = await fetchFn("/api/render?" + params.toString(), { cache: "no-store" });
               const html = await res.text();
               document.open();
               document.write(html);
@@ -275,44 +275,63 @@ if (isSidecar) {
 
   app.api("/api/render", (data) => renderDocPage(data), "GET");
 
+  const jsonResponse = (body, status = 200) =>
+    new Response(JSON.stringify(body), {
+      contentType: "application/json",
+      status,
+      headers: NO_CACHE_HEADERS,
+    });
+
   app.api("/api/list", (data) => {
     const ws = resolveSidecarWorkspace(data);
-    return listWorkspaceDocuments(ws);
+    return jsonResponse(listWorkspaceDocuments(ws));
   }, "GET");
 
   app.api("/api/doc", (data) => {
     const ws = resolveSidecarWorkspace(data);
-    const payload = readWorkspaceDocumentPayload(ws, typeof data?.file === "string" ? data.file : undefined);
+    const requestedFile =
+      typeof data?.file === "string" && data.file.trim() ? data.file.trim() : undefined;
+    const payload = readWorkspaceDocumentPayload(ws, requestedFile);
     if (!payload) {
-      return new Response(JSON.stringify({ error: "No .mdo or .opt.md document found." }), {
-        contentType: "application/json",
-        status: 404,
-      });
+      return jsonResponse({ error: "No .mdo or .opt.md document found." }, 404);
     }
-    return payload;
+    if (requestedFile) {
+      const normalizedRequested = path
+        .relative(ws, path.resolve(ws, requestedFile))
+        .replace(/\\/g, "/");
+      if (payload.file !== normalizedRequested) {
+        return jsonResponse(
+          { error: `Requested document not found in workspace: ${requestedFile}` },
+          404
+        );
+      }
+    }
+    return jsonResponse(payload);
   }, "GET");
 
   app.api("/api/poll", (data) => {
     const ws = resolveSidecarWorkspace(data);
     const payload = readWorkspaceDocumentPayload(ws, typeof data?.file === "string" ? data.file : undefined);
     if (!payload) {
-      return { files: [] };
+      return jsonResponse({ files: [] });
     }
-    return payload;
+    return jsonResponse(payload);
   }, "GET");
 
   app.api("/api/save", (data) => {
     try {
       const ws = resolveSidecarWorkspace(data);
-      return saveWorkspaceDocumentPayload(
-        ws,
-        typeof data?.file === "string" ? data.file : "",
-        typeof data?.content === "string" ? data.content : ""
+      return jsonResponse(
+        saveWorkspaceDocumentPayload(
+          ws,
+          typeof data?.file === "string" ? data.file : "",
+          typeof data?.content === "string" ? data.content : ""
+        )
       );
     } catch (err) {
-      return new Response(
-        JSON.stringify({ error: err instanceof Error ? err.message : String(err) }),
-        { contentType: "application/json", status: 400 }
+      return jsonResponse(
+        { error: err instanceof Error ? err.message : String(err) },
+        400
       );
     }
   }, "POST");

@@ -195,6 +195,8 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
     let sidecarUndoStack = [];
     let sidecarRedoStack = [];
     let pendingSidecarSaves = 0;
+    let pendingSidecarSwitches = 0;
+    let sidecarSwitchSeq = 0;
 
     let state = {
       activeFile: INITIAL.activeFile || "",
@@ -268,6 +270,8 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
         state.openWhenBranches = {};
         state.hoveredWhenBranch = null;
         state.openInlineWhens = new Set();
+        state.findMatches = [];
+        state.findActiveIndex = -1;
         state.sourceError = null;
         state.showComments = Array.isArray(nextAst.metadata.comments) && nextAst.metadata.comments.length > 0;
         document.title = nextAst.metadata.title + " — MDO";
@@ -329,7 +333,10 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
       if (fromUrl) return fromUrl;
       if (typeof window !== "undefined" && window.sidecar && typeof window.sidecar.getWorkspaceUris === "function") {
         try {
-          const uris = await window.sidecar.getWorkspaceUris();
+          const uris = await Promise.race([
+            window.sidecar.getWorkspaceUris(),
+            new Promise((resolve) => setTimeout(() => resolve(null), 2500))
+          ]);
           if (uris && uris.length > 0) return uris[0];
         } catch {}
       }
@@ -1716,55 +1723,102 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
       const currentOptions = Array.from(sel.querySelectorAll ? sel.querySelectorAll("option") : []).map((o) => o.value);
       const changed = currentOptions.length !== filePaths.length || currentOptions.some((v, idx) => v !== filePaths[idx]);
       if (changed) {
+        const selectedTarget = pendingSidecarSwitches > 0 ? sel.value : state.activeFile;
         sel.innerHTML = filePaths.map((f) =>
-          '<option value="' + escapeHtml(f) + '"' + (f === state.activeFile ? " selected" : "") + ">" + escapeHtml(f) + "</option>"
+          '<option value="' + escapeHtml(f) + '"' + (f === selectedTarget ? " selected" : "") + ">" + escapeHtml(f) + "</option>"
         ).join("");
+        if (selectedTarget) sel.value = selectedTarget;
+      } else if (pendingSidecarSwitches === 0) {
+        sel.value = state.activeFile;
       }
-      sel.value = state.activeFile;
     }
 
     if (INITIAL.sidecarMode) {
       const fileSel = document.getElementById("sidecar-file-select");
       if (fileSel) {
         fileSel.addEventListener("change", async () => {
+          const prevFile = state.activeFile;
           const nextFile = fileSel.value;
           if (!nextFile || nextFile === state.activeFile) return;
           const fetchFn = getSidecarFetch();
-          if (!fetchFn) return;
+          if (!fetchFn) {
+            fileSel.value = prevFile;
+            showViewerFileError("Sidecar fetch bridge is unavailable.");
+            return;
+          }
+          const requestSeq = ++sidecarSwitchSeq;
+          pendingSidecarSwitches += 1;
           try {
+            const searchStr = typeof window !== "undefined" && window.location && typeof window.location.search === "string"
+              ? window.location.search
+              : "";
+            const search = new URLSearchParams(searchStr);
             const params = new URLSearchParams();
             const wsUri = await getSidecarWorkspaceUri();
             if (wsUri) params.set("workspaceUri", wsUri);
+            const token = search.get("token") || "";
+            if (token) params.set("token", token);
             params.set("file", nextFile);
-            const res = await fetchFn("/api/doc?" + params.toString());
-            if (!res || !res.ok) throw new Error("Failed to load " + nextFile);
-            const payload = await res.json();
-            if (payload && typeof payload.rawSource === "string") {
-              sidecarUndoStack = [];
-              sidecarRedoStack = [];
-              applyLoadedViewerSource(payload.file || nextFile, payload.rawSource);
-              if (Array.isArray(payload.files)) syncSidecarFileOptions(payload.files);
+            const res = await fetchFn("/api/doc?" + params.toString(), { cache: "no-store" });
+            if (requestSeq !== sidecarSwitchSeq) return;
+            if (!res || !res.ok) {
+              let errMsg = "Failed to load " + nextFile;
+              if (res && typeof res.json === "function") {
+                try {
+                  const errBody = await res.json();
+                  if (errBody && typeof errBody.error === "string" && errBody.error.trim()) {
+                    errMsg = errBody.error.trim();
+                  }
+                } catch {}
+              }
+              throw new Error(errMsg);
             }
+            const payload = await res.json();
+            if (requestSeq !== sidecarSwitchSeq) return;
+            if (!payload || typeof payload.rawSource !== "string") {
+              throw new Error("Failed to load " + nextFile + ": invalid document payload.");
+            }
+            const loadedFile = payload.file || nextFile;
+            const applied = applyLoadedViewerSource(loadedFile, payload.rawSource);
+            if (!applied) {
+              fileSel.value = state.activeFile || prevFile;
+              return;
+            }
+            sidecarUndoStack = [];
+            sidecarRedoStack = [];
+            if (Array.isArray(payload.files)) syncSidecarFileOptions(payload.files);
+            fileSel.value = state.activeFile;
           } catch (err) {
-            showViewerFileError(err instanceof Error ? err.message : String(err));
+            if (requestSeq === sidecarSwitchSeq) {
+              fileSel.value = state.activeFile || prevFile;
+              showViewerFileError(err instanceof Error ? err.message : String(err));
+            }
+          } finally {
+            pendingSidecarSwitches = Math.max(0, pendingSidecarSwitches - 1);
           }
         });
       }
 
       if (typeof window !== "undefined" && window.sidecar && typeof setInterval === "function") {
         const pollTimer = setInterval(async () => {
-          if (pendingSidecarSaves > 0 || (typeof document !== "undefined" && document.hidden)) return;
+          if (pendingSidecarSaves > 0 || pendingSidecarSwitches > 0 || (typeof document !== "undefined" && document.hidden)) return;
           const fetchFn = getSidecarFetch();
           if (!fetchFn) return;
           try {
+            const searchStr = typeof window !== "undefined" && window.location && typeof window.location.search === "string"
+              ? window.location.search
+              : "";
+            const search = new URLSearchParams(searchStr);
             const params = new URLSearchParams();
             const wsUri = await getSidecarWorkspaceUri();
             if (wsUri) params.set("workspaceUri", wsUri);
+            const token = search.get("token") || "";
+            if (token) params.set("token", token);
             if (state.activeFile) params.set("file", state.activeFile);
-            const res = await fetchFn("/api/poll?" + params.toString());
+            const res = await fetchFn("/api/poll?" + params.toString(), { cache: "no-store" });
             if (!res || !res.ok) return;
             const payload = await res.json();
-            if (!payload || pendingSidecarSaves > 0) return;
+            if (!payload || pendingSidecarSaves > 0 || pendingSidecarSwitches > 0) return;
             if (Array.isArray(payload.files)) syncSidecarFileOptions(payload.files);
             if (
               typeof payload.rawSource === "string" &&
