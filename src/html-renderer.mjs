@@ -414,7 +414,10 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
         if (trigger && trigger.classList) trigger.classList.remove("hidden");
         if (groupEl.querySelectorAll) {
           groupEl.querySelectorAll("[data-when-preview-option]").forEach((panel) => {
-            if (panel.classList) panel.classList.add("hidden");
+            if (panel.classList) {
+              panel.classList.add("hidden");
+              panel.classList.remove("mdo-when-preview-spotlight");
+            }
           });
         }
       });
@@ -430,12 +433,19 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
         if (matchingPanel) {
           if (trigger && trigger.classList) trigger.classList.add("hidden");
           panels.forEach((p) => {
-            if (p.classList) p.classList.toggle("hidden", p !== matchingPanel);
+            if (p.classList) {
+              const isMatch = p === matchingPanel;
+              p.classList.toggle("hidden", !isMatch);
+              p.classList.toggle("mdo-when-preview-spotlight", isMatch);
+            }
           });
         } else {
           if (trigger && trigger.classList) trigger.classList.remove("hidden");
           panels.forEach((p) => {
-            if (p.classList) p.classList.add("hidden");
+            if (p.classList) {
+              p.classList.add("hidden");
+              p.classList.remove("mdo-when-preview-spotlight");
+            }
           });
         }
       });
