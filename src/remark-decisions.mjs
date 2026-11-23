@@ -200,6 +200,8 @@ function scanSegments(value, basePoint, mode) {
   const segments = [];
   let cursor = 0;
   let sliceStart = 0;
+  /** @type {"none" | "split" | "inline"} */
+  let valueSplitState = "none";
 
   const flushSlice = /** @param {number} endIdx */ (endIdx) => {
     if (endIdx > sliceStart) {
@@ -278,27 +280,45 @@ function scanSegments(value, basePoint, mode) {
         }
 
         const endRel = cursor + foundEnd + 1;
-        // In block HTML mode, only split out When/Value tags OR standalone tags occupying their own line
+        const rawTag = candidate.slice(0, foundEnd + 1);
+        let inner = candidate.slice(tagStartMatch[0].length, foundEnd).trim();
+        let isSelfClosing = false;
+        if (!isClosing && inner.endsWith("/")) {
+          isSelfClosing = true;
+          inner = inner.slice(0, -1).trim();
+        }
+
+        // In block HTML mode, only split out When tags OR standalone tags occupying their own line
+        // (and keep paired <Value>...</Value> splitting consistent across opening and closing tags).
         let shouldSplitHere = true;
-        if (mode.blockHtmlMode && tagName !== "When" && tagName !== "Value") {
+        if (mode.blockHtmlMode && tagName !== "When") {
           const prevChar = cursor > 0 ? value[cursor - 1] : "\n";
           const lineStartOk =
             prevChar === "\n" ||
             /^[ \t]*$/.test(value.slice(value.lastIndexOf("\n", cursor - 1) + 1, cursor));
           const afterTag = value.slice(endRel);
           const lineEndOk = /^[ \t]*(?:\r?\n|$)/.test(afterTag);
-          shouldSplitHere = lineStartOk && lineEndOk;
+          const isStandaloneLine = lineStartOk && lineEndOk;
+
+          if (tagName === "Value" && !isSelfClosing) {
+            if (!isClosing) {
+              shouldSplitHere = isStandaloneLine;
+              valueSplitState = isStandaloneLine ? "split" : "inline";
+            } else if (valueSplitState === "split") {
+              shouldSplitHere = true;
+              valueSplitState = "none";
+            } else if (valueSplitState === "inline") {
+              shouldSplitHere = false;
+              valueSplitState = "none";
+            } else {
+              shouldSplitHere = isStandaloneLine;
+            }
+          } else {
+            shouldSplitHere = isStandaloneLine;
+          }
         }
 
         if (shouldSplitHere) {
-          const rawTag = candidate.slice(0, foundEnd + 1);
-          let inner = candidate.slice(tagStartMatch[0].length, foundEnd).trim();
-          let isSelfClosing = false;
-          if (!isClosing && inner.endsWith("/")) {
-            isSelfClosing = true;
-            inner = inner.slice(0, -1).trim();
-          }
-
           flushSlice(cursor);
           segments.push({
             kind: "tag",

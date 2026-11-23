@@ -318,3 +318,70 @@ test("remarkDecisions — parses optional format attribute on <Value> and reject
     message: /Unsupported attribute 'extra' on <Value \/>/,
   });
 });
+
+test("remarkDecisions — keeps inline <Value> inside block-level <When> list items and paragraphs", () => {
+  const doc = [
+    "# Inline Value in When",
+    "",
+    '<When expr="mcu == stm32">',
+    '- **Herbs & Cheese:** Finely grate 30 g (<Value format="$0.00">mcu.cost_usd</Value>).',
+    "</When>",
+    "",
+    '<When expr="mcu == nrf52">',
+    'Self-closing inline: <Value expr="mcu.cost_usd" format="$0.00" />.',
+    "</When>",
+    "",
+    '<When expr="mcu == esp32">',
+    "Multiline inline: <Value>",
+    "  2 * mcu.cost_usd",
+    "</Value>.",
+    "</When>",
+    "",
+    '<When expr="mcu == rp2040">',
+    "<Value>",
+    "  sum(cost_usd)",
+    "</Value>",
+    "</When>",
+  ].join("\n");
+
+  const { tree } = parseWithRemarkDecisions(doc);
+  const whenNodes = tree.children.filter((node) => node.type === "when");
+  assert.equal(whenNodes.length, 4);
+
+  // 1. List item inside <When> keeps <Value> inline inside the listItem paragraph
+  const listWhen = whenNodes[0];
+  assert.equal(listWhen.children.length, 1);
+  assert.equal(listWhen.children[0].type, "list");
+  const listPara = listWhen.children[0].children[0].children[0];
+  assert.equal(listPara.type, "paragraph");
+  const listParaTypes = listPara.children.map((c) => c.type);
+  assert.deepEqual(listParaTypes, ["strong", "text", "value", "text"]);
+  assert.equal(listPara.children[2].expression, "mcu.cost_usd");
+  assert.equal(listPara.children[2].format, "$0.00");
+
+  // 2. Self-closing <Value /> inside <When> paragraph stays inline
+  const selfClosingWhen = whenNodes[1];
+  assert.equal(selfClosingWhen.children.length, 1);
+  assert.equal(selfClosingWhen.children[0].type, "paragraph");
+  assert.deepEqual(
+    selfClosingWhen.children[0].children.map((c) => c.type),
+    ["text", "value", "text"]
+  );
+  assert.equal(selfClosingWhen.children[0].children[1].expression, "mcu.cost_usd");
+
+  // 3. Multiline <Value> starting inline inside <When> stays paired inline
+  const multilineInlineWhen = whenNodes[2];
+  assert.equal(multilineInlineWhen.children.length, 1);
+  assert.equal(multilineInlineWhen.children[0].type, "paragraph");
+  assert.deepEqual(
+    multilineInlineWhen.children[0].children.map((c) => c.type),
+    ["text", "value", "text"]
+  );
+  assert.equal(multilineInlineWhen.children[0].children[1].expression, "2 * mcu.cost_usd");
+
+  // 4. Standalone multiline <Value> on its own lines inside <When> still parses
+  const standaloneWhen = whenNodes[3];
+  assert.equal(standaloneWhen.children.length, 1);
+  assert.equal(standaloneWhen.children[0].type, "value");
+  assert.equal(standaloneWhen.children[0].expression, "sum(cost_usd)");
+});

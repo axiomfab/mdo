@@ -6,7 +6,7 @@ decisions:
     label: "Omelette Style"
     category: "Technique"
     status: open
-    selected: country_folded
+    selected: null
     confidence:
       french_rolled: 55
       country_folded: 45
@@ -36,35 +36,31 @@ decisions:
           - "Texture: tender set curds with lightly crisp golden edges"
         pros:
           - "Forgiving technique that holds chunky sautéed fillings well"
+  people:
+    label: "Number of People"
+    type: integer
+    category: "Servings"
+    status: open
+    selected: null
+    min: 1
+    max: 6
+    step: 1
+    rationale: "Sets the serving count and scales the 480 kcal/person calorie cap."
   eggs:
     label: "Egg Count"
+    type: integer
     category: "Base"
     status: open
-    selected: two_eggs
-    confidence:
-      three_eggs: 65
-      two_eggs: 35
-    rationale: "Three eggs give the ideal 8-inch skillet thickness for folding."
-    options:
-      two_eggs:
-        label: "2 Large Eggs"
-        summary: "Lighter single-serving portion suited to a 6–7 inch skillet."
-        attributes:
-          calories: 145
-          prep_min: 1
-          cost_usd: 0.7
-      three_eggs:
-        label: "3 Large Eggs"
-        summary: "Standard café portion with enough volume for a plush center in an 8-inch skillet."
-        attributes:
-          calories: 215
-          prep_min: 1
-          cost_usd: 1.05
+    selected: null
+    min: 2
+    max: 18
+    step: 1
+    rationale: "Use 2 to 3 large eggs per person (~72 kcal and ~$0.35 per egg)."
   fat:
     label: "Cooking Fat"
     category: "Base"
     status: open
-    selected: olive_oil
+    selected: null
     confidence:
       butter: 75
       olive_oil: 25
@@ -92,7 +88,7 @@ decisions:
     label: "Filling"
     category: "Additions"
     status: open
-    selected: mushroom_spinach
+    selected: gruyere_herbs
     confidence:
       gruyere_herbs: 50
       mushroom_spinach: 30
@@ -126,7 +122,7 @@ decisions:
     label: "Optional Potatoes"
     category: "Sides"
     status: open
-    selected: no_potatoes
+    selected: null
     confidence:
       no_potatoes: 50
       diced_pan_fried: 30
@@ -158,24 +154,48 @@ decisions:
           cost_usd: 0.85
         details:
           - "Squeeze excess starch and moisture in a clean towel before frying"
+  toast_side:
+    label: "Buttered Sourdough Toast"
+    type: boolean
+    category: "Sides"
+    status: open
+    selected: null
+    rationale: "Optional crisp sourdough slice served alongside the omelette if calorie budget allows."
+    options:
+      true:
+        label: "Include Buttered Sourdough Toast"
+        summary: "1 toasted slice of country sourdough brushed with a thin pat of butter."
+        attributes:
+          calories: 140
+          prep_min: 3
+          cost_usd: 0.75
+      false:
+        label: "No Toast"
+        summary: "Skip the toast to save calories and keep the dish low-carb."
+        attributes:
+          calories: 0
+          prep_min: 0
+          cost_usd: 0
 constraints:
   - "style == french_rolled => filling != mushroom_spinach"
-  - "sum(calories) <= 480"
+  - "eggs >= 2 * people"
+  - "eggs <= 3 * people"
+  - "eggs * 72 + sum(calories) <= people * 480"
 ---
 
 # Customizable Omelette Recipe
 
-Configure technique, portion size, fat, filling, and optional potatoes while keeping the dish under 480 kcal.
+Configure servings, egg count, technique, fat, filling, optional potatoes, and toast while keeping calories under 480 kcal per person.
 
 ## Nutrition, Cost & Timing
 
-- **Estimated Calories:** <Value>sum(calories)</Value> kcal *(cap: 480 kcal)*
-- **Ingredient Cost:** <Value format="$0.00">sum(cost_usd)</Value>
+- **Estimated Calories:** <Value>eggs * 72 + sum(calories)</Value> kcal *(cap: 480 kcal/person)*
+- **Ingredient Cost:** <Value format="$0.00">eggs * 0.35 + sum(cost_usd)</Value>
 - **Active Prep & Cook Time:** <Value>sum(prep_min)</Value> min
 
 ## 1. Prep
 
-Crack <Decision id="eggs" /> (<Value>eggs.calories</Value> kcal, <Value format="$0.00">eggs.cost_usd</Value>) into a bowl with a pinch of kosher salt and beat with a fork until uniform with no trailing whites.
+For <Decision id="people" />, crack <Decision id="eggs" /> (<Value>eggs * 72</Value> kcal, <Value format="$0.00">eggs * 0.35</Value>) into a bowl with a pinch of kosher salt and beat with a fork until uniform with no trailing whites.
 
 <When expr="filling == gruyere_herbs">
 - **Herbs & Cheese:** Finely grate 30 g Gruyère and mince 1 tbsp chives/parsley (<Value format="$0.00">filling.cost_usd</Value>).
@@ -186,6 +206,11 @@ Crack <Decision id="eggs" /> (<Value>eggs.calories</Value> kcal, <Value format="
 </When>
 
 - **Potatoes (<Decision id="potatoes" />):** <When expr="potatoes == no_potatoes">No potato prep needed.</When><When expr="potatoes == diced_pan_fried">Peel and dice 120 g Yukon Gold potatoes into 1 cm cubes; pan-fry until golden and tender (<Value>potatoes.prep_min</Value> min, <Value>potatoes.calories</Value> kcal, <Value format="$0.00">potatoes.cost_usd</Value>), then transfer to a warm plate.</When><When expr="potatoes == crispy_hashbrowns">Grate 150 g russet potato, squeeze dry in a towel, and crisp in a thin film of oil until golden on both sides (<Value>potatoes.prep_min</Value> min, <Value>potatoes.calories</Value> kcal, <Value format="$0.00">potatoes.cost_usd</Value>).</When>
+- **Toast:** <Decision id="toast_side" /> (<Value>toast_side.calories</Value> kcal, <Value format="$0.00">toast_side.cost_usd</Value>)
+
+<When expr="toast_side == true">
+- **Toast Prep:** Toast 1 slice of sourdough until golden (<Value>toast_side.prep_min</Value> min) and serve warm alongside the omelette.
+</When>
 
 ## 2. Pan & Cooking (<Decision id="style" />)
 

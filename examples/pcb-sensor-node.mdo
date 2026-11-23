@@ -59,7 +59,7 @@ decisions:
     label: "External Memory / RAM"
     category: "Memory"
     status: open
-    selected: fram_2mb
+    selected: none_internal
     confidence:
       none_internal: 40
       psram_8mb: 40
@@ -110,7 +110,7 @@ decisions:
     label: "Sensor Suite"
     category: "Sensing"
     status: open
-    selected: env_basic
+    selected: env_imu
     confidence:
       env_basic: 45
       env_imu: 35
@@ -160,7 +160,7 @@ decisions:
     label: "Battery & Power Rail"
     category: "Power"
     status: open
-    selected: cr2032
+    selected: null
     confidence:
       cr2032: 25
       lipo_1000: 50
