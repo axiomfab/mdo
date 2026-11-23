@@ -87,6 +87,18 @@ function safeJsonEmbed(payload) {
 }
 
 /**
+ * Extracts a compact display filename from a path.
+ * @param {string} filePath
+ * @returns {string}
+ */
+function getDisplayFileName(filePath) {
+  if (typeof filePath !== "string" || !filePath.trim()) return "Untitled.mdo";
+  const trimmed = filePath.trim();
+  const slashIdx = Math.max(trimmed.lastIndexOf("/"), trimmed.lastIndexOf("\\"));
+  return slashIdx >= 0 ? trimmed.slice(slashIdx + 1) : trimmed;
+}
+
+/**
  * Validates `renderInteractiveHtml` options strictly.
  * @param {unknown} options
  * @returns {{
@@ -200,6 +212,8 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
 
     let state = {
       activeFile: INITIAL.activeFile || "",
+      sidecarFiles: Array.isArray(INITIAL.sidecarFiles) ? INITIAL.sidecarFiles : [],
+      fileMenuOpen: false,
       materializedSet: new Set(),
       highlightReactive: INITIAL.highlightReactiveDefault,
       activeTab: "interactive",
@@ -217,6 +231,13 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
       findActiveIndex: -1,
       sourceError: null
     };
+
+    function getDisplayFileName(filePath) {
+      if (typeof filePath !== "string" || !filePath.trim()) return "Untitled.mdo";
+      const trimmed = filePath.trim();
+      const slashIdx = Math.max(trimmed.lastIndexOf("/"), trimmed.lastIndexOf(String.fromCharCode(92)));
+      return slashIdx >= 0 ? trimmed.slice(slashIdx + 1) : trimmed;
+    }
 
     function getActiveSourceExtLabel() {
       const name = typeof state.activeFile === "string" ? state.activeFile.trim().toLowerCase() : "";
@@ -274,6 +295,10 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
         state.findActiveIndex = -1;
         state.sourceError = null;
         state.showComments = Array.isArray(nextAst.metadata.comments) && nextAst.metadata.comments.length > 0;
+        const viewerFileLabel = document.getElementById("viewer-file-label");
+        if (viewerFileLabel) viewerFileLabel.textContent = getDisplayFileName(fileName);
+        const openFileBtn = document.getElementById("btn-open-file");
+        if (openFileBtn) openFileBtn.title = fileName;
         document.title = nextAst.metadata.title + " — MDO";
         hideViewerFileError();
         closeDecisionMenu();
@@ -837,7 +862,14 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
 
     function renderCommentsPanel() {
       const comments = Array.isArray(parsedAst.metadata.comments) ? parsedAst.metadata.comments : [];
-      document.getElementById("comments-count").textContent = String(comments.filter((c) => !c.resolved).length);
+      const unresolvedCount = comments.filter((c) => !c.resolved).length;
+      const countEl = document.getElementById("comments-count");
+      if (countEl) {
+        countEl.textContent = String(unresolvedCount);
+        if (countEl.classList) countEl.classList.toggle("hidden", unresolvedCount === 0);
+      }
+      const commentsBtn = document.getElementById("btn-toggle-comments");
+      if (commentsBtn) commentsBtn.title = "Comments (" + unresolvedCount + ")";
       document.getElementById("comments-panel").classList.toggle("hidden", !state.showComments);
       const selectEl = document.getElementById("comment-target");
       const prev = selectEl.value;
@@ -913,8 +945,30 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
     function renderAll() {
       const allIds = Object.keys(parsedAst.metadata.decisions);
       const lockedCount = allIds.filter((id) => parsedAst.metadata.decisions[id].status === "locked" || state.materializedSet.has(id)).length;
-      document.getElementById("toggle-reactive").checked = state.highlightReactive;
-      document.getElementById("maturity-badge").textContent = lockedCount + "/" + allIds.length + " locked";
+      const reactiveBtn = document.getElementById("toggle-reactive");
+      if (reactiveBtn) {
+        if (reactiveBtn.classList) reactiveBtn.classList.toggle("mdo-toolbar-btn-active", state.highlightReactive);
+        if (typeof reactiveBtn.setAttribute === "function") {
+          reactiveBtn.setAttribute("aria-checked", state.highlightReactive ? "true" : "false");
+        }
+      }
+      const maturityCountEl = document.getElementById("maturity-count");
+      if (maturityCountEl) maturityCountEl.textContent = lockedCount + "/" + allIds.length;
+      const maturityBadge = document.getElementById("maturity-badge");
+      if (maturityBadge) maturityBadge.title = lockedCount + "/" + allIds.length + " decisions locked";
+      if (INITIAL.sidecarMode) {
+        syncSidecarFileUi(state.activeFile);
+        const undoBtn = document.getElementById("btn-undo");
+        const redoBtn = document.getElementById("btn-redo");
+        if (undoBtn) {
+          undoBtn.disabled = sidecarUndoStack.length === 0;
+          if (undoBtn.classList) undoBtn.classList.toggle("mdo-icon-btn-disabled", sidecarUndoStack.length === 0);
+        }
+        if (redoBtn) {
+          redoBtn.disabled = sidecarRedoStack.length === 0;
+          if (redoBtn.classList) redoBtn.classList.toggle("mdo-icon-btn-disabled", sidecarRedoStack.length === 0);
+        }
+      }
       const extLabel = getActiveSourceExtLabel();
       const sourceTabBtn = document.getElementById("tab-btn-source");
       if (sourceTabBtn) sourceTabBtn.textContent = extLabel;
@@ -1228,12 +1282,6 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
     }
 
     document.addEventListener("change", (e) => {
-      if (e.target && e.target.id === "toggle-reactive") {
-        state.highlightReactive = e.target.checked;
-        closeDecisionMenu();
-        renderAll();
-        return;
-      }
       handleSliderMutation(e.target);
     });
 
@@ -1506,6 +1554,23 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
 
       const btn = e.target.closest("button");
       if (btn) {
+        if (btn.id === "toggle-reactive") {
+          state.highlightReactive = !state.highlightReactive;
+          closeDecisionMenu();
+          renderAll();
+          return;
+        }
+        if (btn.id === "sidecar-file-pill") {
+          if (state.fileMenuOpen) closeSidecarFileMenu();
+          else openSidecarFileMenu();
+          return;
+        }
+        const fileOption = btn.getAttribute("data-file-option");
+        if (fileOption) {
+          closeSidecarFileMenu();
+          switchSidecarFile(fileOption);
+          return;
+        }
         if (btn.id === "btn-open-file") { const el = document.getElementById("viewer-file-input"); if (el) el.click(); return; }
         if (btn.id === "btn-dismiss-file-error") { hideViewerFileError(); return; }
         if (btn.id === "btn-toggle-comments") { state.showComments = !state.showComments; renderAll(); return; }
@@ -1608,6 +1673,9 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
         if (unmat) { state.materializedSet.delete(unmat); closeDecisionMenu(); renderAll(); notifyHostSync(); return; }
       }
 
+      if (!e.target.closest("#sidecar-file-picker") && state.fileMenuOpen) {
+        closeSidecarFileMenu();
+      }
       if (!e.target.closest("#decision-menu") && state.openMenuDecisionId !== null) {
         closeDecisionMenu();
         renderAll();
@@ -1631,6 +1699,10 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
         }
       }
       if (e.key === "Escape") {
+        if (state.fileMenuOpen) {
+          closeSidecarFileMenu();
+          return;
+        }
         if (state.openMenuDecisionId !== null) {
           closeDecisionMenu();
           renderAll();
@@ -1717,88 +1789,118 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
       });
     }
 
+    function syncSidecarFileUi(activePath) {
+      const target = typeof activePath === "string" && activePath ? activePath : state.activeFile;
+      const pill = document.getElementById("sidecar-file-pill");
+      const labelEl = document.getElementById("sidecar-file-label");
+      if (labelEl) labelEl.textContent = getDisplayFileName(target);
+      if (pill) pill.title = target || "";
+      const menu = document.getElementById("sidecar-file-menu");
+      if (menu && typeof menu.querySelectorAll === "function") {
+        menu.querySelectorAll("[data-file-option]").forEach((optEl) => {
+          const val = optEl.getAttribute("data-file-option");
+          const isSelected = val === target;
+          if (optEl.classList) optEl.classList.toggle("mdo-file-option-active", isSelected);
+          if (typeof optEl.setAttribute === "function") optEl.setAttribute("aria-selected", isSelected ? "true" : "false");
+        });
+      }
+    }
+
+    function openSidecarFileMenu() {
+      closeDecisionMenu();
+      state.fileMenuOpen = true;
+      const menu = document.getElementById("sidecar-file-menu");
+      const pill = document.getElementById("sidecar-file-pill");
+      if (menu && menu.classList) menu.classList.remove("hidden");
+      if (pill && typeof pill.setAttribute === "function") pill.setAttribute("aria-expanded", "true");
+    }
+
+    function closeSidecarFileMenu() {
+      state.fileMenuOpen = false;
+      const menu = document.getElementById("sidecar-file-menu");
+      const pill = document.getElementById("sidecar-file-pill");
+      if (menu && menu.classList) menu.classList.add("hidden");
+      if (pill && typeof pill.setAttribute === "function") pill.setAttribute("aria-expanded", "false");
+    }
+
     function syncSidecarFileOptions(filePaths) {
       if (!Array.isArray(filePaths)) return;
-      const sel = document.getElementById("sidecar-file-select");
-      if (!sel) return;
-      const currentOptions = Array.from(sel.querySelectorAll ? sel.querySelectorAll("option") : []).map((o) => o.value);
-      const changed = currentOptions.length !== filePaths.length || currentOptions.some((v, idx) => v !== filePaths[idx]);
-      if (changed) {
-        const selectedTarget = pendingSidecarSwitches > 0 ? sel.value : state.activeFile;
-        sel.innerHTML = filePaths.map((f) =>
-          '<option value="' + escapeHtml(f) + '"' + (f === selectedTarget ? " selected" : "") + ">" + escapeHtml(f) + "</option>"
+      state.sidecarFiles = filePaths.slice();
+      const menu = document.getElementById("sidecar-file-menu");
+      if (menu) {
+        const selectedTarget = state.activeFile;
+        menu.innerHTML = filePaths.map((f) =>
+          '<button type="button" role="option" data-file-option="' + escapeHtml(f) + '" aria-selected="' + (f === selectedTarget ? "true" : "false") + '" class="mdo-file-option' + (f === selectedTarget ? " mdo-file-option-active" : "") + '" title="' + escapeHtml(f) + '">' + escapeHtml(f) + "</button>"
         ).join("");
-        if (selectedTarget) sel.value = selectedTarget;
-      } else if (pendingSidecarSwitches === 0) {
-        sel.value = state.activeFile;
+      }
+      if (pendingSidecarSwitches === 0) {
+        syncSidecarFileUi(state.activeFile);
+      }
+    }
+
+    async function switchSidecarFile(nextFile) {
+      const prevFile = state.activeFile;
+      if (!nextFile || nextFile === state.activeFile) return;
+      const fetchFn = getSidecarFetch();
+      if (!fetchFn) {
+        syncSidecarFileUi(prevFile);
+        showViewerFileError("Sidecar fetch bridge is unavailable.");
+        return;
+      }
+      const requestSeq = ++sidecarSwitchSeq;
+      pendingSidecarSwitches += 1;
+      syncSidecarFileUi(nextFile);
+      try {
+        const searchStr = typeof window !== "undefined" && window.location && typeof window.location.search === "string"
+          ? window.location.search
+          : "";
+        const search = new URLSearchParams(searchStr);
+        const params = new URLSearchParams();
+        const wsUri = await getSidecarWorkspaceUri();
+        if (wsUri) params.set("workspaceUri", wsUri);
+        const token = search.get("token") || "";
+        if (token) params.set("token", token);
+        params.set("file", nextFile);
+        const res = await fetchFn("/api/doc?" + params.toString(), { cache: "no-store" });
+        if (requestSeq !== sidecarSwitchSeq) return;
+        if (!res || !res.ok) {
+          let errMsg = "Failed to load " + nextFile;
+          if (res && typeof res.json === "function") {
+            try {
+              const errBody = await res.json();
+              if (errBody && typeof errBody.error === "string" && errBody.error.trim()) {
+                errMsg = errBody.error.trim();
+              }
+            } catch {}
+          }
+          throw new Error(errMsg);
+        }
+        const payload = await res.json();
+        if (requestSeq !== sidecarSwitchSeq) return;
+        if (!payload || typeof payload.rawSource !== "string") {
+          throw new Error("Failed to load " + nextFile + ": invalid document payload.");
+        }
+        const loadedFile = payload.file || nextFile;
+        const applied = applyLoadedViewerSource(loadedFile, payload.rawSource);
+        if (!applied) {
+          syncSidecarFileUi(state.activeFile || prevFile);
+          return;
+        }
+        sidecarUndoStack = [];
+        sidecarRedoStack = [];
+        if (Array.isArray(payload.files)) syncSidecarFileOptions(payload.files);
+        syncSidecarFileUi(state.activeFile);
+      } catch (err) {
+        if (requestSeq === sidecarSwitchSeq) {
+          syncSidecarFileUi(state.activeFile || prevFile);
+          showViewerFileError(err instanceof Error ? err.message : String(err));
+        }
+      } finally {
+        pendingSidecarSwitches = Math.max(0, pendingSidecarSwitches - 1);
       }
     }
 
     if (INITIAL.sidecarMode) {
-      const fileSel = document.getElementById("sidecar-file-select");
-      if (fileSel) {
-        fileSel.addEventListener("change", async () => {
-          const prevFile = state.activeFile;
-          const nextFile = fileSel.value;
-          if (!nextFile || nextFile === state.activeFile) return;
-          const fetchFn = getSidecarFetch();
-          if (!fetchFn) {
-            fileSel.value = prevFile;
-            showViewerFileError("Sidecar fetch bridge is unavailable.");
-            return;
-          }
-          const requestSeq = ++sidecarSwitchSeq;
-          pendingSidecarSwitches += 1;
-          try {
-            const searchStr = typeof window !== "undefined" && window.location && typeof window.location.search === "string"
-              ? window.location.search
-              : "";
-            const search = new URLSearchParams(searchStr);
-            const params = new URLSearchParams();
-            const wsUri = await getSidecarWorkspaceUri();
-            if (wsUri) params.set("workspaceUri", wsUri);
-            const token = search.get("token") || "";
-            if (token) params.set("token", token);
-            params.set("file", nextFile);
-            const res = await fetchFn("/api/doc?" + params.toString(), { cache: "no-store" });
-            if (requestSeq !== sidecarSwitchSeq) return;
-            if (!res || !res.ok) {
-              let errMsg = "Failed to load " + nextFile;
-              if (res && typeof res.json === "function") {
-                try {
-                  const errBody = await res.json();
-                  if (errBody && typeof errBody.error === "string" && errBody.error.trim()) {
-                    errMsg = errBody.error.trim();
-                  }
-                } catch {}
-              }
-              throw new Error(errMsg);
-            }
-            const payload = await res.json();
-            if (requestSeq !== sidecarSwitchSeq) return;
-            if (!payload || typeof payload.rawSource !== "string") {
-              throw new Error("Failed to load " + nextFile + ": invalid document payload.");
-            }
-            const loadedFile = payload.file || nextFile;
-            const applied = applyLoadedViewerSource(loadedFile, payload.rawSource);
-            if (!applied) {
-              fileSel.value = state.activeFile || prevFile;
-              return;
-            }
-            sidecarUndoStack = [];
-            sidecarRedoStack = [];
-            if (Array.isArray(payload.files)) syncSidecarFileOptions(payload.files);
-            fileSel.value = state.activeFile;
-          } catch (err) {
-            if (requestSeq === sidecarSwitchSeq) {
-              fileSel.value = state.activeFile || prevFile;
-              showViewerFileError(err instanceof Error ? err.message : String(err));
-            }
-          } finally {
-            pendingSidecarSwitches = Math.max(0, pendingSidecarSwitches - 1);
-          }
-        });
-      }
 
       if (typeof window !== "undefined" && window.sidecar && typeof setInterval === "function") {
         const pollTimer = setInterval(async () => {
@@ -1939,28 +2041,38 @@ export function renderInteractiveHtml(rawSource, options = {}) {
 </head>
 <body class="mdo-viewer-body antialiased min-h-screen">
   <header id="mdo-top-panel">
-    <div class="mdo-panel-group">
-      <nav class="mdo-panel-tabs" role="tablist">
-        <button data-tab="interactive" type="button" class="tab-btn tab-btn-active">Preview</button>
-        <button data-tab="markdown" type="button" class="tab-btn">Compiled .md</button>
-        <button id="tab-btn-source" data-tab="source" type="button" class="tab-btn">${initialSourceExt}</button>
-      </nav>
+    <nav class="mdo-panel-tabs" role="tablist">
+      <button data-tab="interactive" type="button" class="tab-btn tab-btn-active">Preview</button>
+      <button data-tab="markdown" type="button" class="tab-btn">.md</button>
+      <button id="tab-btn-source" data-tab="source" type="button" class="tab-btn">${initialSourceExt}</button>
+    </nav>
+    <div class="mdo-toolbar-center">
       ${opts.sidecarMode
-        ? `<select id="sidecar-file-select" aria-label="Active workspace document">${sidecarSelectFiles.map((f) => `<option value="${escapeHtmlText(f)}"${f === opts.activeFile ? " selected" : ""}>${escapeHtmlText(f)}</option>`).join("")}</select>`
-        : ""}
-      <span class="mdo-toolbar-sep" aria-hidden="true"></span>
-      <span id="maturity-badge"></span>
+        ? `<div id="sidecar-file-picker" class="mdo-file-picker">
+             <button id="sidecar-file-pill" type="button" class="mdo-file-pill" aria-haspopup="listbox" aria-expanded="false" title="${escapeHtmlText(opts.activeFile || sidecarSelectFiles[0] || "")}">
+               <svg class="mdo-toolbar-svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.5 2H4.5A1.5 1.5 0 0 0 3 3.5v9A1.5 1.5 0 0 0 4.5 14h7a1.5 1.5 0 0 0 1.5-1.5V5.5L9.5 2Z"/><path d="M9.5 2v3.5H13"/></svg>
+               <span id="sidecar-file-label" class="mdo-file-pill-label">${escapeHtmlText(getDisplayFileName(opts.activeFile || sidecarSelectFiles[0] || ""))}</span>
+               <svg class="mdo-file-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4.5 6 3.5 3.5L11.5 6"/></svg>
+             </button>
+             <div id="sidecar-file-menu" class="mdo-file-menu hidden" role="listbox" aria-label="Active workspace document">${sidecarSelectFiles.map((f) => `<button type="button" role="option" data-file-option="${escapeHtmlText(f)}" aria-selected="${f === opts.activeFile ? "true" : "false"}" class="mdo-file-option${f === opts.activeFile ? " mdo-file-option-active" : ""}" title="${escapeHtmlText(f)}">${escapeHtmlText(f)}</button>`).join("")}</div>
+           </div>`
+        : (!embeddedHost
+            ? `<input id="viewer-file-input" type="file" accept=".mdo,.opt.md" class="hidden" /><button id="btn-open-file" type="button" class="mdo-file-pill" title="${escapeHtmlText(opts.activeFile || "Open .mdo or .opt.md file")}"><svg class="mdo-toolbar-svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.5 2H4.5A1.5 1.5 0 0 0 3 3.5v9A1.5 1.5 0 0 0 4.5 14h7a1.5 1.5 0 0 0 1.5-1.5V5.5L9.5 2Z"/><path d="M9.5 2v3.5H13"/></svg><span id="viewer-file-label" class="mdo-file-pill-label">${escapeHtmlText(opts.activeFile ? getDisplayFileName(opts.activeFile) : "Open File")}</span></button>`
+            : "")}
+      <span id="maturity-badge" title="0/0 decisions locked"><svg class="mdo-lock-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="7" width="9" height="6.5" rx="1.5"/><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2"/></svg><span id="maturity-count">0/0</span></span>
     </div>
-    <div class="mdo-panel-group">
-      <label class="mdo-toolbar-toggle">
-        <input id="toggle-reactive" type="checkbox" class="accent-[var(--primary)]" /> Show reactive bounds
-      </label>
+    <div class="mdo-toolbar-actions">
+      <button id="toggle-reactive" type="button" role="switch" aria-checked="false" title="Toggle reactive bounds" aria-label="Toggle reactive bounds" class="mdo-icon-btn">
+        <svg class="mdo-toolbar-svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m8 2 6 3.2-6 3.2-6-3.2L8 2Z"/><path d="m2 8 6 3.2L14 8"/><path d="m2 10.8 6 3.2 6-3.2"/></svg>
+      </button>
+      <button id="btn-toggle-comments" type="button" title="Comments (0)" aria-label="Comments" class="mdo-icon-btn">
+        <svg class="mdo-toolbar-svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13.5 8a5 5 0 0 1-7.4 4.4L2.5 13.5l1.1-3.3A5 5 0 1 1 13.5 8Z"/></svg>
+        <span id="comments-count" class="mdo-icon-badge hidden">0</span>
+      </button>
       <span class="mdo-toolbar-sep" aria-hidden="true"></span>
-      ${!embeddedHost ? '<input id="viewer-file-input" type="file" accept=".mdo,.opt.md" class="hidden" /><button id="btn-open-file" type="button" class="mdo-toolbar-btn">Open File</button>' : ""}
-      <button id="btn-toggle-comments" type="button" class="mdo-toolbar-btn">Comments (<span id="comments-count">0</span>)</button>
       ${embeddedHost
-        ? `<button id="btn-undo" type="button" title="Undo (Ctrl+Z)" class="mdo-toolbar-btn">Undo</button><button id="btn-redo" type="button" title="Redo (Ctrl+Y / Ctrl+Shift+Z)" class="mdo-toolbar-btn">Redo</button>${opts.vscodeWebview ? '<button id="btn-open-source" type="button" class="mdo-toolbar-btn">Raw Source</button>' : ""}`
-        : '<button id="btn-reset" type="button" class="mdo-toolbar-btn">Reset</button>'}
+        ? `<button id="btn-undo" type="button" title="Undo (Ctrl+Z)" aria-label="Undo" class="mdo-icon-btn"><svg class="mdo-toolbar-svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 6.5H10a3.5 3.5 0 1 1 0 7H7.5"/><path d="M7 4 4.5 6.5 7 9"/></svg></button><button id="btn-redo" type="button" title="Redo (Ctrl+Y / Ctrl+Shift+Z)" aria-label="Redo" class="mdo-icon-btn"><svg class="mdo-toolbar-svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11.5 6.5H6a3.5 3.5 0 1 0 0 7h2.5"/><path d="M9 4l2.5 2.5L9 9"/></svg></button>${opts.vscodeWebview ? '<button id="btn-open-source" type="button" title="Raw Source" aria-label="Raw Source" class="mdo-icon-btn"><svg class="mdo-toolbar-svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5.5 5-3 3 3 3"/><path d="m10.5 5 3 3-3 3"/><path d="m9 3.5-2 9"/></svg></button>' : ""}`
+        : '<button id="btn-reset" type="button" title="Reset" aria-label="Reset" class="mdo-icon-btn"><svg class="mdo-toolbar-svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8a5 5 0 1 0 1.46-3.54L3 6"/><path d="M3 2.5V6h3.5"/></svg></button>'}
     </div>
   </header>
   <section id="comments-panel" class="hidden space-y-2.5">
@@ -2016,7 +2128,7 @@ export function renderInteractiveHtml(rawSource, options = {}) {
   <div id="menu-backdrop" class="hidden fixed inset-0 z-40 mdo-backdrop"></div>
   <div id="decision-menu" class="hidden fixed z-50 w-64 rounded-lg mdo-popover-surface overflow-hidden text-xs"></div>
   <div id="option-hover-card" class="hidden fixed z-50 w-80 rounded-lg mdo-popover-surface p-3.5 space-y-2.5 text-xs pointer-events-none"></div>
-  ${renderClientScript({ rawSource, highlightReactiveDefault: opts.highlightReactiveDefault, vscodeWebview: opts.vscodeWebview, sidecarMode: opts.sidecarMode, activeFile: opts.activeFile }, browserRuntimeBundle)}
+  ${renderClientScript({ rawSource, highlightReactiveDefault: opts.highlightReactiveDefault, vscodeWebview: opts.vscodeWebview, sidecarMode: opts.sidecarMode, activeFile: opts.activeFile, sidecarFiles: sidecarSelectFiles }, browserRuntimeBundle)}
 </body>
 </html>`;
 }

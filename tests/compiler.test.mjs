@@ -328,7 +328,7 @@ test("renderInteractiveHtml — happy path generates self-contained HTML artifac
   assert.match(html, /<!DOCTYPE html>/);
   assert.match(html, /tailwindcss\.min\.js/);
   assert.match(html, />Preview</);
-  assert.match(html, />Compiled \.md</);
+  assert.match(html, />\.md</);
   assert.match(html, /Compiled Markdown \+ Decision Records/);
   assert.match(html, /Compiler Test Document/);
   assert.match(html, /data-decision-trigger/);
@@ -359,7 +359,7 @@ test("renderInteractiveHtml — happy path generates self-contained HTML artifac
   assert.match(webviewHtml, /id="btn-redo"/);
   assert.match(webviewHtml, /id="btn-open-source"/);
   assert.doesNotMatch(webviewHtml, /id="btn-reset"/);
-  assert.doesNotMatch(webviewHtml, /id="sidecar-file-select"/);
+  assert.doesNotMatch(webviewHtml, /id="sidecar-file-pill"/);
   assert.doesNotMatch(webviewHtml, /\/api\/save/);
   assert.doesNotMatch(webviewHtml, /id="viewer-file-input"/);
   assert.doesNotMatch(webviewHtml, /id="btn-open-file"/);
@@ -373,7 +373,10 @@ test("renderInteractiveHtml — happy path generates self-contained HTML artifac
     sidecarFiles: ["examples/telemetry-engine.mdo", "examples/starter-template.opt.md"],
   });
   assert.match(sidecarHtml, /<script src="\/preload\.js"><\/script>/);
-  assert.match(sidecarHtml, /id="sidecar-file-select"/);
+  assert.match(sidecarHtml, /id="sidecar-file-pill"/);
+  assert.match(sidecarHtml, /id="sidecar-file-menu"/);
+  assert.match(sidecarHtml, /id="maturity-count"/);
+  assert.match(sidecarHtml, /id="toggle-reactive"[^>]*role="switch"/);
   assert.match(sidecarHtml, /examples\/telemetry-engine\.mdo/);
   assert.match(sidecarHtml, /examples\/starter-template\.opt\.md/);
   assert.match(sidecarHtml, /\/api\/save/);
@@ -526,10 +529,13 @@ test("renderInteractiveHtml sidecarMode VM — file-picker dropdown switches con
     sidecarFiles: ["examples/doc.mdo", "examples/pcb-sensor-node.mdo", "examples/missing.mdo"],
   });
   const { ctx, elements } = runViewerScriptInVm(html);
-  const fileSel = elements.get("sidecar-file-select");
-  assert.ok(fileSel);
-  assert.ok(Array.isArray(fileSel.listeners.change) && fileSel.listeners.change.length === 1);
-  fileSel.value = "examples/doc.mdo";
+  const filePill = elements.get("sidecar-file-pill");
+  const fileLabel = elements.get("sidecar-file-label");
+  assert.ok(filePill);
+  assert.ok(fileLabel);
+  assert.equal(typeof ctx.switchSidecarFile, "function");
+  assert.equal(elements.get("btn-undo").disabled, true);
+  assert.equal(elements.get("btn-redo").disabled, true);
 
   /** @type {Array<{ url: string, init: Record<string, unknown> }>} */
   const requests = [];
@@ -563,15 +569,14 @@ test("renderInteractiveHtml sidecarMode VM — file-picker dropdown switches con
   };
 
   // 1. Race condition: start slow-first.mdo, then immediately switch to pcb-sensor-node.mdo
-  fileSel.value = "examples/slow-first.mdo";
-  const slowPromise = fileSel.listeners.change[0]();
-  fileSel.value = "examples/pcb-sensor-node.mdo";
-  await fileSel.listeners.change[0]();
+  const slowPromise = ctx.switchSidecarFile("examples/slow-first.mdo");
+  await ctx.switchSidecarFile("examples/pcb-sensor-node.mdo");
 
   assert.match(elements.get("pane-interactive").innerHTML, /Low-Power IoT Sensor Node PCB|Sensor Node|MCU|LoRa|BLE/i);
   assert.match(ctx.document.title, /Low-Power IoT Sensor Node PCB/);
-  assert.equal(elements.get("maturity-badge").textContent, "0/4 locked");
-  assert.equal(fileSel.value, "examples/pcb-sensor-node.mdo");
+  assert.equal(elements.get("maturity-count").textContent, "0/4");
+  assert.equal(fileLabel.textContent, "pcb-sensor-node.mdo");
+  assert.equal(filePill.title, "examples/pcb-sensor-node.mdo");
   assert.equal(requests.some((r) => r.init && r.init.cache === "no-store"), true);
 
   // Resolving the stale slow-first.mdo request later must NOT overwrite pcb-sensor-node.mdo
@@ -587,12 +592,13 @@ test("renderInteractiveHtml sidecarMode VM — file-picker dropdown switches con
   }
   await slowPromise;
   assert.match(ctx.document.title, /Low-Power IoT Sensor Node PCB/);
-  assert.equal(fileSel.value, "examples/pcb-sensor-node.mdo");
+  assert.equal(fileLabel.textContent, "pcb-sensor-node.mdo");
+  assert.equal(filePill.title, "examples/pcb-sensor-node.mdo");
 
-  // 2. Failure path: selecting a missing/failing file reverts dropdown to active file and shows error
-  fileSel.value = "examples/missing.mdo";
-  await fileSel.listeners.change[0]();
-  assert.equal(fileSel.value, "examples/pcb-sensor-node.mdo");
+  // 2. Failure path: selecting a missing/failing file reverts file pill to active file and shows error
+  await ctx.switchSidecarFile("examples/missing.mdo");
+  assert.equal(fileLabel.textContent, "pcb-sensor-node.mdo");
+  assert.equal(filePill.title, "examples/pcb-sensor-node.mdo");
   assert.match(ctx.document.title, /Low-Power IoT Sensor Node PCB/);
   assert.equal(elements.get("viewer-file-error").classList.contains("hidden"), false);
   assert.match(elements.get("viewer-file-error-text").textContent, /Requested document not found/);
@@ -3286,5 +3292,44 @@ test("renderInteractiveHtml VM — allows direct editing in .mdo view with inlin
   assert.equal(sidecarCtx.performSidecarRedo(), true);
   assert.equal(scEditor.value, editedValid);
 });
+
+test("renderInteractiveHtml single-row toolbar VM — borderless underline tabs, file pill, lock badge, reactive switch, comments badge, and undo/redo disabled state", () => {
+  const html = renderInteractiveHtml(SAMPLE_MDO, {
+    sidecarMode: true,
+    activeFile: "examples/pcb-sensor-node.mdo",
+    sidecarFiles: ["examples/doc.mdo", "examples/pcb-sensor-node.mdo"],
+  });
+  assert.match(html, /height:\s*40px;/);
+  assert.match(html, /flex-wrap:\s*nowrap;/);
+  assert.doesNotMatch(html, /id="sidecar-file-select"/);
+  assert.match(html, /id="sidecar-file-pill"/);
+  assert.match(html, /id="maturity-badge"/);
+  assert.match(html, /id="maturity-count"/);
+  assert.match(html, /class="mdo-lock-icon"/);
+
+  const { ctx, elements } = runViewerScriptInVm(html);
+  assert.equal(elements.get("maturity-count").textContent, "1/2");
+  assert.equal(elements.get("maturity-badge").title, "1/2 decisions locked");
+  assert.equal(elements.get("comments-count").textContent, "0");
+  assert.equal(elements.get("comments-count").classList.contains("hidden"), true);
+  assert.equal(elements.get("btn-toggle-comments").title, "Comments (0)");
+  assert.equal(elements.get("btn-undo").disabled, true);
+  assert.equal(elements.get("btn-redo").disabled, true);
+  assert.equal(elements.get("toggle-reactive").classList.contains("mdo-toolbar-btn-active"), false);
+
+  // Toggling reactive bounds via state + renderAll updates active class
+  assert.equal(vm.runInContext("state.highlightReactive", ctx), false);
+  vm.runInContext("state.highlightReactive = true; renderAll();", ctx);
+  assert.equal(elements.get("toggle-reactive").classList.contains("mdo-toolbar-btn-active"), true);
+
+  // Applying a mutation enables Undo while keeping Redo disabled, and undoing flips them
+  vm.runInContext('applySourceMutation(spliceDecisionSelection(liveSource, "db", "postgres", parsedAst)); renderAll();', ctx);
+  assert.equal(elements.get("btn-undo").disabled, false);
+  assert.equal(elements.get("btn-redo").disabled, true);
+  assert.equal(ctx.performSidecarUndo(), true);
+  assert.equal(elements.get("btn-undo").disabled, true);
+  assert.equal(elements.get("btn-redo").disabled, false);
+});
+
 
 
