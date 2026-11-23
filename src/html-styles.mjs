@@ -433,9 +433,10 @@ export function renderViewerStylesheet(options) {
       line-height: 1.3;
       white-space: nowrap;
       flex-shrink: 0;
-      background: color-mix(in srgb, var(--success) 12%, transparent);
-      color: var(--success);
-      border: 1px solid color-mix(in srgb, var(--success) 25%, transparent);
+      background: color-mix(in srgb, var(--foreground) 18%, transparent);
+      color: var(--foreground);
+      border: 1px solid transparent;
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
     }
     #mdo-top-panel .mdo-lock-icon {
       width: 11px;
@@ -737,39 +738,44 @@ export function renderViewerStylesheet(options) {
 
     /* Interactive MDO pills, choice chips, and reactive bounds */
     .mdo-pill-open {
-      background: color-mix(in srgb, var(--success) 16%, transparent);
+      background: color-mix(in srgb, var(--success) 36%, transparent);
       color: var(--foreground);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
     }
     .mdo-pill-open:hover {
-      background: color-mix(in srgb, var(--success) 22%, transparent);
+      background: color-mix(in srgb, var(--success) 44%, transparent);
     }
     .mdo-pill-implied {
-      background: color-mix(in srgb, var(--chart-2, var(--implied, #14b8a6)) 15%, transparent);
+      background: color-mix(in srgb, var(--chart-2, var(--implied, #14b8a6)) 34%, transparent);
       color: var(--foreground);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
     }
     .mdo-pill-implied:hover {
-      background: color-mix(in srgb, var(--chart-2, var(--implied, #14b8a6)) 21%, transparent);
+      background: color-mix(in srgb, var(--chart-2, var(--implied, #14b8a6)) 42%, transparent);
     }
     .mdo-pill-undecided {
-      background: color-mix(in srgb, var(--warning) 16%, transparent);
+      background: color-mix(in srgb, var(--warning) 36%, transparent);
       color: var(--foreground);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
     }
     .mdo-pill-undecided:hover {
-      background: color-mix(in srgb, var(--warning) 22%, transparent);
+      background: color-mix(in srgb, var(--warning) 44%, transparent);
     }
     .mdo-pill-locked {
-      background: color-mix(in srgb, var(--foreground) 9%, transparent);
+      background: color-mix(in srgb, var(--foreground) 18%, transparent);
       color: var(--foreground);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
     }
     .mdo-pill-locked:hover {
-      background: color-mix(in srgb, var(--foreground) 14%, transparent);
+      background: color-mix(in srgb, var(--foreground) 24%, transparent);
     }
     .mdo-pill-conflict {
-      background: color-mix(in srgb, var(--error) 18%, transparent);
+      background: color-mix(in srgb, var(--error) 38%, transparent);
       color: var(--foreground);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
     }
     .mdo-pill-conflict:hover {
-      background: color-mix(in srgb, var(--error) 24%, transparent);
+      background: color-mix(in srgb, var(--error) 46%, transparent);
     }
     .mdo-pill-active-trigger { position: relative; z-index: 45; }
     .mdo-decision-pill:hover,
@@ -790,7 +796,7 @@ export function renderViewerStylesheet(options) {
       line-height: 1.35;
       padding: 1px 7px;
       margin: 0 2px;
-      border: none;
+      border: 1px solid transparent;
       border-radius: 5px;
       font-weight: 500;
       color: var(--foreground);
