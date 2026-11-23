@@ -207,7 +207,12 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
       hoveredOptionId: null,
       openWhenBranches: {},
       hoveredWhenBranch: null,
-      openInlineWhens: new Set()
+      openInlineWhens: new Set(),
+      findOpen: false,
+      findQuery: "",
+      findCaseSensitive: false,
+      findMatches: [],
+      findActiveIndex: -1
     };
 
     function getActiveSourceExtLabel() {
@@ -920,6 +925,11 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
       document.getElementById("pane-source").classList.toggle("hidden", state.activeTab !== "source");
 
       if (state.activeTab === "interactive") {
+        if (state.findOpen) {
+          state.findOpen = false;
+          const findBar = document.getElementById("mdo-find-bar");
+          if (findBar && findBar.classList) findBar.classList.add("hidden");
+        }
         document.getElementById("pane-interactive").innerHTML = renderMdastToHtml(parsedAst.tree, {
           metadata: parsedAst.metadata,
           resolved: parsedAst.constraintGraph.resolved,
@@ -928,11 +938,123 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
         });
         state.hoveredWhenBranch = null;
         syncWhenPeekDom();
-      } else if (state.activeTab === "markdown") {
-        document.getElementById("md-output").textContent = compileToMarkdown(liveSource, { requireAllSelected: false });
-      } else {
-        document.getElementById("source-output").textContent = computeLiveOutput();
+      } else if (state.activeTab === "markdown" || state.activeTab === "source") {
+        if (state.findOpen) {
+          renderFindResults();
+        } else if (state.activeTab === "markdown") {
+          document.getElementById("md-output").textContent = compileToMarkdown(liveSource, { requireAllSelected: false });
+        } else {
+          document.getElementById("source-output").textContent = computeLiveOutput();
+        }
       }
+    }
+
+    function getActiveSearchTarget() {
+      if (state.activeTab === "markdown") return document.getElementById("md-output");
+      if (state.activeTab === "source") return document.getElementById("source-output");
+      return null;
+    }
+
+    function getActiveSearchText() {
+      if (state.activeTab === "markdown") return compileToMarkdown(liveSource, { requireAllSelected: false });
+      if (state.activeTab === "source") return computeLiveOutput();
+      return "";
+    }
+
+    function renderFindResults() {
+      const targetEl = getActiveSearchTarget();
+      const findBar = document.getElementById("mdo-find-bar");
+      const countEl = document.getElementById("mdo-find-count");
+      const caseBtn = document.getElementById("mdo-find-case");
+      if (caseBtn) {
+        if (caseBtn.classList) caseBtn.classList.toggle("mdo-find-btn-active", state.findCaseSensitive);
+        if (typeof caseBtn.setAttribute === "function") caseBtn.setAttribute("aria-pressed", state.findCaseSensitive ? "true" : "false");
+      }
+      if (!targetEl) {
+        if (findBar && findBar.classList) findBar.classList.add("hidden");
+        return;
+      }
+      const rawText = getActiveSearchText();
+      if (!state.findOpen || !state.findQuery) {
+        state.findMatches = [];
+        state.findActiveIndex = -1;
+        targetEl.textContent = rawText;
+        if (countEl) countEl.textContent = state.findOpen ? "0/0" : "";
+        return;
+      }
+      const haystack = state.findCaseSensitive ? rawText : rawText.toLowerCase();
+      const needle = state.findCaseSensitive ? state.findQuery : state.findQuery.toLowerCase();
+      const matches = [];
+      let pos = 0;
+      const MAX_FIND_MATCHES = 5000;
+      while (pos <= haystack.length - needle.length && matches.length < MAX_FIND_MATCHES) {
+        const idx = haystack.indexOf(needle, pos);
+        if (idx === -1) break;
+        matches.push({ start: idx, end: idx + needle.length });
+        pos = idx + needle.length;
+      }
+      state.findMatches = matches;
+      if (matches.length === 0) {
+        state.findActiveIndex = -1;
+        targetEl.textContent = rawText;
+        if (countEl) countEl.textContent = "No results";
+        return;
+      }
+      if (state.findActiveIndex < 0 || state.findActiveIndex >= matches.length) {
+        state.findActiveIndex = 0;
+      }
+      const parts = [];
+      let cursor = 0;
+      for (let i = 0; i < matches.length; i += 1) {
+        const m = matches[i];
+        if (m.start > cursor) parts.push(escapeHtml(rawText.slice(cursor, m.start)));
+        const cls = i === state.findActiveIndex ? "mdo-find-match mdo-find-match-active" : "mdo-find-match";
+        parts.push('<mark class="' + cls + '" data-find-idx="' + i + '">' + escapeHtml(rawText.slice(m.start, m.end)) + "</mark>");
+        cursor = m.end;
+      }
+      if (cursor < rawText.length) parts.push(escapeHtml(rawText.slice(cursor)));
+      targetEl.innerHTML = parts.join("");
+      if (countEl) countEl.textContent = (state.findActiveIndex + 1) + "/" + matches.length;
+      if (typeof targetEl.querySelector === "function") {
+        const activeMark = targetEl.querySelector(".mdo-find-match-active");
+        if (activeMark && typeof activeMark.scrollIntoView === "function") {
+          activeMark.scrollIntoView({ block: "nearest", inline: "nearest" });
+        }
+      }
+    }
+
+    function openFindBar() {
+      if (state.activeTab !== "markdown" && state.activeTab !== "source") return false;
+      state.findOpen = true;
+      const findBar = document.getElementById("mdo-find-bar");
+      const findInput = document.getElementById("mdo-find-input");
+      if (findBar && findBar.classList) findBar.classList.remove("hidden");
+      if (findInput) {
+        findInput.value = state.findQuery;
+      }
+      renderFindResults();
+      if (findInput) {
+        if (typeof findInput.focus === "function") findInput.focus();
+        if (typeof findInput.select === "function") findInput.select();
+      }
+      return true;
+    }
+
+    function closeFindBar() {
+      if (!state.findOpen) return false;
+      state.findOpen = false;
+      const findBar = document.getElementById("mdo-find-bar");
+      if (findBar && findBar.classList) findBar.classList.add("hidden");
+      renderFindResults();
+      return true;
+    }
+
+    function stepFindMatch(delta) {
+      if (!state.findOpen || state.findMatches.length === 0) return false;
+      const len = state.findMatches.length;
+      state.findActiveIndex = ((state.findActiveIndex + delta) % len + len) % len;
+      renderFindResults();
+      return true;
     }
 
     function applySourceMutation(mutated) {
@@ -1306,8 +1428,13 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
           notifyHostSync(baseSource, [{ startOffset: 0, endOffset: baseSource.length, newText: liveSource }]);
           return;
         }
-        if (btn.id === "btn-copy-md") { navigator.clipboard.writeText(document.getElementById("md-output").textContent || ""); btn.textContent = "Copied!"; setTimeout(() => { btn.textContent = "Copy .md"; }, 1200); return; }
-        if (btn.id === "btn-copy-source") { navigator.clipboard.writeText(document.getElementById("source-output").textContent || ""); btn.textContent = "Copied!"; setTimeout(() => { btn.textContent = "Copy " + getActiveSourceExtLabel(); }, 1200); return; }
+        if (btn.id === "btn-find-md" || btn.id === "btn-find-source") { openFindBar(); return; }
+        if (btn.id === "mdo-find-prev") { stepFindMatch(-1); return; }
+        if (btn.id === "mdo-find-next") { stepFindMatch(1); return; }
+        if (btn.id === "mdo-find-case") { state.findCaseSensitive = !state.findCaseSensitive; state.findActiveIndex = 0; renderFindResults(); return; }
+        if (btn.id === "mdo-find-close") { closeFindBar(); return; }
+        if (btn.id === "btn-copy-md") { navigator.clipboard.writeText(compileToMarkdown(liveSource, { requireAllSelected: false })); btn.textContent = "Copied!"; setTimeout(() => { btn.textContent = "Copy .md"; }, 1200); return; }
+        if (btn.id === "btn-copy-source") { navigator.clipboard.writeText(computeLiveOutput()); btn.textContent = "Copied!"; setTimeout(() => { btn.textContent = "Copy " + getActiveSourceExtLabel(); }, 1200); return; }
         const tab = btn.getAttribute("data-tab");
         if (tab) { state.activeTab = tab; closeDecisionMenu(); renderAll(); return; }
 
@@ -1373,16 +1500,37 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
     });
 
     document.addEventListener("keydown", (e) => {
-      if (e.key === "Escape" && state.openMenuDecisionId !== null) {
-        closeDecisionMenu();
-        renderAll();
-        return;
+      const key = typeof e.key === "string" ? e.key.toLowerCase() : "";
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && key === "f") {
+        if (state.activeTab === "markdown" || state.activeTab === "source") {
+          if (typeof e.preventDefault === "function") e.preventDefault();
+          openFindBar();
+          return;
+        }
+      }
+      if (key === "f3" && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        if (state.findOpen && (state.activeTab === "markdown" || state.activeTab === "source")) {
+          if (typeof e.preventDefault === "function") e.preventDefault();
+          stepFindMatch(e.shiftKey ? -1 : 1);
+          return;
+        }
+      }
+      if (e.key === "Escape") {
+        if (state.openMenuDecisionId !== null) {
+          closeDecisionMenu();
+          renderAll();
+          return;
+        }
+        if (state.findOpen) {
+          if (typeof e.preventDefault === "function") e.preventDefault();
+          closeFindBar();
+          return;
+        }
       }
       if (!vscode && !INITIAL.sidecarMode) return;
       const inEditableField = e.target && typeof e.target.closest === "function"
         && Boolean(e.target.closest("input, textarea, select, [contenteditable='true']"));
       if (inEditableField) return;
-      const key = typeof e.key === "string" ? e.key.toLowerCase() : "";
       if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && key === "z") {
         if (typeof e.preventDefault === "function") e.preventDefault();
         closeDecisionMenu();
@@ -1547,6 +1695,26 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
       });
     }
 
+    const findInputEl = document.getElementById("mdo-find-input");
+    if (findInputEl) {
+      findInputEl.addEventListener("input", () => {
+        state.findQuery = findInputEl.value;
+        state.findActiveIndex = 0;
+        renderFindResults();
+      });
+      findInputEl.addEventListener("keydown", (e) => {
+        if (e.key === "Enter") {
+          if (typeof e.preventDefault === "function") e.preventDefault();
+          stepFindMatch(e.shiftKey ? -1 : 1);
+          return;
+        }
+        if (e.key === "Escape") {
+          if (typeof e.preventDefault === "function") e.preventDefault();
+          closeFindBar();
+        }
+      });
+    }
+
     renderAll();
   </script>`;
 }
@@ -1640,19 +1808,33 @@ export function renderInteractiveHtml(rawSource, options = {}) {
     <span id="viewer-file-error-text" class="break-words"></span>
     <button id="btn-dismiss-file-error" type="button" class="mdo-toolbar-btn shrink-0">Dismiss</button>
   </div>
+  <div id="mdo-find-bar" class="hidden" role="search" aria-label="Find in document">
+    <input id="mdo-find-input" class="mdo-find-input" type="text" placeholder="Find..." aria-label="Find text" />
+    <span id="mdo-find-count" class="mdo-find-count">0/0</span>
+    <button id="mdo-find-case" type="button" class="mdo-find-btn" title="Match Case" aria-pressed="false">Aa</button>
+    <button id="mdo-find-prev" type="button" class="mdo-find-btn" title="Previous Match (Shift+Enter)" aria-label="Previous Match">&#8593;</button>
+    <button id="mdo-find-next" type="button" class="mdo-find-btn" title="Next Match (Enter)" aria-label="Next Match">&#8595;</button>
+    <button id="mdo-find-close" type="button" class="mdo-find-btn" title="Close (Escape)" aria-label="Close">&#10005;</button>
+  </div>
   <div id="mdo-document-shell">
     <main id="pane-interactive">${initialInteractiveHtml}</main>
     <section id="pane-markdown" class="hidden">
       <div class="mdo-subpane-bar">
         <span class="text-[var(--muted-foreground)]">Compiled Markdown + Decision Records</span>
-        <button id="btn-copy-md" type="button" class="px-2.5 py-1 rounded font-medium border border-[var(--border)] bg-[var(--background)] text-[var(--foreground)]">Copy .md</button>
+        <div class="flex items-center gap-1.5">
+          <button id="btn-find-md" type="button" title="Find (Ctrl+F)" class="px-2.5 py-1 rounded font-medium border border-[var(--border)] bg-[var(--background)] text-[var(--foreground)]">Find</button>
+          <button id="btn-copy-md" type="button" class="px-2.5 py-1 rounded font-medium border border-[var(--border)] bg-[var(--background)] text-[var(--foreground)]">Copy .md</button>
+        </div>
       </div>
       <pre id="md-output"></pre>
     </section>
     <section id="pane-source" class="hidden">
       <div class="mdo-subpane-bar">
         <span class="text-[var(--muted-foreground)]">Live <code id="source-ext-label" class="text-[var(--code-foreground)]">${initialSourceExt}</code> source</span>
-        <button id="btn-copy-source" type="button" class="px-2.5 py-1 rounded font-medium border border-[var(--border)] bg-[var(--background)] text-[var(--foreground)]">Copy ${initialSourceExt}</button>
+        <div class="flex items-center gap-1.5">
+          <button id="btn-find-source" type="button" title="Find (Ctrl+F)" class="px-2.5 py-1 rounded font-medium border border-[var(--border)] bg-[var(--background)] text-[var(--foreground)]">Find</button>
+          <button id="btn-copy-source" type="button" class="px-2.5 py-1 rounded font-medium border border-[var(--border)] bg-[var(--background)] text-[var(--foreground)]">Copy ${initialSourceExt}</button>
+        </div>
       </div>
       <pre id="source-output"></pre>
     </section>

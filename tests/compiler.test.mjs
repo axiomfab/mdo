@@ -2735,3 +2735,187 @@ test("renderInteractiveHtml VM & CLI — bounded integer/numeric stepper, slider
   fireClick(clearReplicasBtn, "[data-clear-decision]");
   assert.match(ctx.computeLiveOutput(), /replicas:[\s\S]*?selected:\s*null\n/);
 });
+
+test("renderInteractiveHtml VM — Ctrl+F / Cmd+F find bar searches Compiled .md and .mdo views with highlighting and navigation", () => {
+  const html = renderInteractiveHtml(SAMPLE_MDO, { vscodeWebview: true, activeFile: "examples/doc.mdo" });
+  const scriptBlocks = Array.from(html.matchAll(/<script>([\s\S]*?)<\/script>/g));
+  assert.equal(scriptBlocks.length, 1);
+
+  const elements = new Map();
+  const documentListeners = {};
+  const makeClassList = (initial = []) => {
+    const set = new Set(initial);
+    return {
+      add: (...names) => names.forEach((n) => set.add(n)),
+      remove: (...names) => names.forEach((n) => set.delete(n)),
+      toggle: (name, force) => {
+        if (force === undefined) {
+          if (set.has(name)) { set.delete(name); return false; }
+          set.add(name); return true;
+        }
+        if (force) set.add(name); else set.delete(name);
+        return Boolean(force);
+      },
+      contains: (name) => set.has(name),
+    };
+  };
+  const getEl = (id) => {
+    if (!elements.has(id)) {
+      elements.set(id, {
+        id,
+        textContent: "",
+        innerHTML: "",
+        value: "",
+        checked: false,
+        style: {},
+        attrs: {},
+        listeners: {},
+        classList: makeClassList(["hidden"]),
+        addEventListener(type, fn) {
+          this.listeners[type] = this.listeners[type] || [];
+          this.listeners[type].push(fn);
+        },
+        setAttribute(k, v) { this.attrs[k] = v; },
+        getAttribute(k) { return this.attrs[k] ?? null; },
+        focus() {},
+        select() {},
+        querySelector: () => null,
+        querySelectorAll: () => [],
+        getBoundingClientRect: () => ({ left: 0, right: 100, top: 0, bottom: 20 }),
+      });
+    }
+    return elements.get(id);
+  };
+
+  const ctx = vm.createContext({
+    URLSearchParams,
+    acquireVsCodeApi: () => ({ postMessage() {} }),
+    document: {
+      title: "",
+      getElementById: getEl,
+      querySelector: () => null,
+      querySelectorAll: () => [],
+      addEventListener(type, fn) {
+        documentListeners[type] = documentListeners[type] || [];
+        documentListeners[type].push(fn);
+      },
+    },
+    window: { innerWidth: 1024, innerHeight: 768, addEventListener() {} },
+    navigator: { clipboard: { writeText: async () => {} } },
+    setTimeout,
+    console,
+  });
+  vm.runInContext(scriptBlocks[0][1], ctx);
+
+  const fireClick = (target) => {
+    const wrapped = {
+      ...target,
+      closest(sel) {
+        if (sel === "button" && (target.id || target.getAttribute)) return wrapped;
+        return null;
+      },
+    };
+    for (const handler of documentListeners.click || []) {
+      handler({ target: wrapped });
+    }
+  };
+
+  const findBar = getEl("mdo-find-bar");
+  const findInput = getEl("mdo-find-input");
+  const findCount = getEl("mdo-find-count");
+  const mdOutput = getEl("md-output");
+  const sourceOutput = getEl("source-output");
+  let focusCount = 0;
+  let selectCount = 0;
+  findInput.focus = () => { focusCount += 1; };
+  findInput.select = () => { selectCount += 1; };
+
+  const fireKeydown = (targetListeners, event) => {
+    let prevented = false;
+    for (const handler of targetListeners || []) {
+      handler({
+        ...event,
+        preventDefault() {
+          prevented = true;
+        },
+      });
+    }
+    return prevented;
+  };
+
+  // 1. Ctrl+F in Preview (interactive) tab does not open the find bar
+  const preventedInPreview = fireKeydown(documentListeners.keydown, { key: "f", ctrlKey: true, shiftKey: false, altKey: false });
+  assert.equal(preventedInPreview, false);
+  assert.equal(findBar.classList.contains("hidden"), true);
+
+  // 2. Switch to Compiled .md tab and press Ctrl+F
+  fireClick({ getAttribute: (a) => (a === "data-tab" ? "markdown" : null) });
+  const preventedInMd = fireKeydown(documentListeners.keydown, { key: "f", ctrlKey: true, shiftKey: false, altKey: false });
+  assert.equal(preventedInMd, true);
+  assert.equal(findBar.classList.contains("hidden"), false);
+  assert.equal(focusCount, 1);
+  assert.equal(selectCount, 1);
+  assert.equal(findCount.textContent, "0/0");
+
+  // 3. Type search query ("sqlite") into #mdo-find-input and verify case-insensitive highlights + navigation
+  findInput.value = "sqlite";
+  for (const handler of findInput.listeners.input || []) {
+    handler({ target: findInput });
+  }
+  const mdMarks = mdOutput.innerHTML.match(/<mark class="mdo-find-match/g) || [];
+  assert.ok(mdMarks.length >= 2, "Expected at least 2 matches for 'sqlite' in Compiled .md");
+  assert.equal(findCount.textContent, `1/${mdMarks.length}`);
+  assert.match(mdOutput.innerHTML, /<mark class="mdo-find-match mdo-find-match-active" data-find-idx="0">[^<]+<\/mark>/);
+
+  // Navigate next with Enter, then previous with Shift+Enter (wrapping around)
+  fireKeydown(findInput.listeners.keydown, { key: "Enter", shiftKey: false });
+  assert.equal(findCount.textContent, `2/${mdMarks.length}`);
+  assert.match(mdOutput.innerHTML, /<mark class="mdo-find-match mdo-find-match-active" data-find-idx="1">/);
+
+  fireKeydown(findInput.listeners.keydown, { key: "Enter", shiftKey: true });
+  assert.equal(findCount.textContent, `1/${mdMarks.length}`);
+  fireKeydown(findInput.listeners.keydown, { key: "Enter", shiftKey: true });
+  assert.equal(findCount.textContent, `${mdMarks.length}/${mdMarks.length}`);
+
+  // 4. Case-sensitive toggle filters out lowercase "sqlite" in Compiled .md (only "SQLite" exists there)
+  fireClick({ id: "mdo-find-case", getAttribute: () => null });
+  assert.equal(findCount.textContent, "No results");
+  assert.equal(getEl("mdo-find-case").classList.contains("mdo-find-btn-active"), true);
+
+  // Toggle case sensitivity back off and verify matches return
+  fireClick({ id: "mdo-find-case", getAttribute: () => null });
+  assert.equal(findCount.textContent, `1/${mdMarks.length}`);
+
+  // 5. No-match query displays "No results"
+  findInput.value = "zzz_nonexistent_token_zzz";
+  for (const handler of findInput.listeners.input || []) {
+    handler({ target: findInput });
+  }
+  assert.equal(findCount.textContent, "No results");
+
+  // 6. Switch to .mdo source tab, search for "sqlite", and test Escape + Cmd+F re-open
+  findInput.value = "sqlite";
+  for (const handler of findInput.listeners.input || []) {
+    handler({ target: findInput });
+  }
+  fireClick({ getAttribute: (a) => (a === "data-tab" ? "source" : null) });
+  assert.equal(findBar.classList.contains("hidden"), false);
+  const srcMarks = sourceOutput.innerHTML.match(/<mark class="mdo-find-match/g) || [];
+  assert.ok(srcMarks.length >= 1, "Expected matches in .mdo source tab");
+  assert.equal(findCount.textContent, `1/${srcMarks.length}`);
+
+  // Escape closes find bar and clears <mark> tags
+  fireKeydown(findInput.listeners.keydown, { key: "Escape" });
+  assert.equal(findBar.classList.contains("hidden"), true);
+  assert.match(sourceOutput.textContent, /selected: "?sqlite"?/);
+
+  // Cmd+F (metaKey) re-opens find bar in .mdo view
+  const preventedCmdF = fireKeydown(documentListeners.keydown, { key: "f", metaKey: true, ctrlKey: false, shiftKey: false, altKey: false });
+  assert.equal(preventedCmdF, true);
+  assert.equal(findBar.classList.contains("hidden"), false);
+
+  // 7. Switching back to Preview tab hides the find bar
+  fireClick({ getAttribute: (a) => (a === "data-tab" ? "interactive" : null) });
+  assert.equal(findBar.classList.contains("hidden"), true);
+});
+
