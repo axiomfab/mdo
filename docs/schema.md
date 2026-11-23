@@ -25,18 +25,18 @@ Documents must begin on line 1 with `---`, use 2-space indentation (tabs are for
 ### Decision Object (`decisions.<id>`)
 
 - `label` *(string, required)* — Display label for the decision pill.
-- `type` *(`"choice" | "boolean" | "integer" | "number"`, optional)* — Defaults to `"choice"` (or inferred as `"integer"` / `"number"` when `min`/`max` or `values` is defined without `options`).
+- `type` *(`"select" | "boolean" | "integer" | "number"`, optional)* — Defaults to `"select"` (or inferred as `"integer"` / `"number"` when `min`/`max` or `values` is defined without `options`). `"choice"` is accepted as a deprecated alias for `"select"`.
 - `category` *(string, optional, default `"General"`)* — Grouping label.
 - `status` *(`"open" | "locked"`, required)* — Locked decisions require a non-null `selected` value and pass a SAT satisfiability guard before locking in the UI.
-- `selected` *(`string | boolean | number | null`, required if locked)* — Active option ID (`"choice"`), `true`/`false` (`"boolean"`), domain number (`"integer"` / `"number"`), or `null`.
+- `selected` *(`string | boolean | number | null`, required if locked)* — Active option ID (`"select"`), `true`/`false` (`"boolean"`), domain number (`"integer"` / `"number"`), or `null`.
 - `rationale` *(string, optional)* — Decision rationale shown in the dropdown/popover header and emitted in compiled Decision Records.
-- `confidence` *(Record<string, number>, optional, `"choice"` / `"boolean"` only)* — Relative non-negative preference weights across option IDs (with positive sum), normalized to `0%–100%` badges in dropdown menus, hover cards, and Decision Records (e.g., `80 / 15 / 5`, `50 / 50`, or `1 / 1 / 1` -> `33% / 33% / 33%`). Omitted options default to `0`.
+- `confidence` *(Record<string, number>, optional, `"select"` / `"boolean"` only)* — Relative non-negative preference weights across option IDs (with positive sum), normalized to `0%–100%` badges in dropdown menus, hover cards, and Decision Records (e.g., `80 / 15 / 5`, `50 / 50`, or `1 / 1 / 1` -> `33% / 33% / 33%`). Omitted options default to `0`.
 - **Bounded Integer / Numeric Fields (`type: "integer" | "number"`):**
   - `min` & `max` *(number, mutually exclusive with `values`)* — Inclusive numeric bounds (`max > min`; safe integers when `type: "integer"`), with optional positive `step` (default `1`; `max - min` must be an exact multiple of `step`).
   - `values` *(number[], >= 2 distinct numbers, mutually exclusive with `min`/`max`/`step`)* — Explicit discrete numeric domain (e.g., `[8, 16, 32, 64]`), normalized in ascending order.
   - `attributes` *(Record<string, number | string | boolean>, optional)* — Per-unit metadata keys for numeric decisions; numeric keys scale linearly (`decisionId * attr`) inside `<decisionId>.<attr>` and `sum(<attr>)`.
-- `options` *(object, required for `"choice"` with >= 2 entries; optional `"true"`/`"false"` metadata overrides for `"boolean"`; forbidden on `"integer"`/`"number"`)* — Map of `<optionId>` keys (matching `/^[a-z][a-z0-9_]*$/`) to option configurations:
-  - `label` *(string, required for `"choice"`; optional/omitted for `"boolean"`, which uses the parent decision's `label` in UI & condition chips)*
+- `options` *(object, required for `"select"` with >= 2 entries; optional `"true"`/`"false"` metadata overrides for `"boolean"`; forbidden on `"integer"`/`"number"`)* — Map of `<optionId>` keys (matching `/^[a-z][a-z0-9_]*$/`) to option configurations:
+  - `label` *(string, required for `"select"`; optional/omitted for `"boolean"`, which uses the parent decision's `label` in UI & condition chips)*
   - `summary` *(string, optional)* — Short 1–2 sentence overview.
   - `details` *(string[], optional)* — Neutral factual bullets (parameters, quotas, pricing, fit conditions).
   - `pros` *(string[], optional)* — Positive trade-off bullets (`[]` or omitted when not applicable).
@@ -82,7 +82,7 @@ Each entry has required `id`, `target` (`"general"` or a decision ID), `text`, a
 
 Tags inside fenced code blocks (```` ``` ````, `~~~`) and inline backtick spans are ignored so code snippets containing angle brackets (such as C++ templates or Java generics) never interfere with parsing.
 
-- `<Decision id="<decisionId>" />` — Self-closing tag rendered as an interactive dropdown pill (`"choice"`), tri-state checkbox (`"boolean"`), or stepper/slider pill showing feasible `[min, max]` bounds (`"integer"` / `"number"`), and materialized to `**<Option Label>**` or a plain scalar number (`4`) when compiled to `.md`.
+- `<Decision id="<decisionId>" />` — Self-closing tag rendered as an interactive dropdown pill (`"select"`), tri-state checkbox (`"boolean"`), or stepper/slider pill showing feasible `[min, max]` bounds (`"integer"` / `"number"`), and materialized to `**<Option Label>**` or a plain scalar number (`4`) when compiled to `.md`.
 - `<Choice id="<decisionId>" />` — Self-closing reactive substitution that renders the selected option's `label` or the resolved numeric scalar. Use `<When expr="...">...</When>` for conditional fields or derived values.
 - `<When expr="<booleanExpr>">...</When>` — Conditional block sharing the same boolean formula grammar (`==`, `!=`, `!`, `&&`, `||`, `=>`, `<=>`, `(...)`) and DPLL SAT graph as frontmatter `constraints:` and `<Constraint expr="..." />`:
   - **Entailed `true` (`canBeTrue && !canBeFalse`):** Rendered directly in the preview; unwrapped cleanly during partial or full materialization.

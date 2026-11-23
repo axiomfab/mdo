@@ -30,7 +30,7 @@ const ID_PATTERN = /^[a-z][a-z0-9_]*$/;
  * @typedef {Object} MdoDecisionConfig
  * @property {string} label
  * @property {string} category
- * @property {"choice" | "boolean" | "integer" | "number"} [type]
+ * @property {"select" | "boolean" | "integer" | "number"} [type]
  * @property {"open" | "locked"} status
  * @property {string | number | null} selected
  * @property {string} rationale
@@ -377,20 +377,21 @@ export function validateMdoMetadata(rawMetadata) {
       );
     }
 
-    /** @type {"choice" | "boolean" | "integer" | "number"} */
-    let decisionType = "choice";
+    /** @type {"select" | "boolean" | "integer" | "number"} */
+    let decisionType = "select";
     if (rawDecision.type !== undefined) {
       if (
+        rawDecision.type !== "select" &&
         rawDecision.type !== "choice" &&
         rawDecision.type !== "boolean" &&
         rawDecision.type !== "integer" &&
         rawDecision.type !== "number"
       ) {
         throw new Error(
-          `CRITICAL: decisions.${decisionId}.type must be 'choice', 'boolean', 'integer', or 'number' (got '${String(rawDecision.type)}').`
+          `CRITICAL: decisions.${decisionId}.type must be 'select', 'boolean', 'integer', or 'number' (got '${String(rawDecision.type)}').`
         );
       }
-      decisionType = rawDecision.type;
+      decisionType = rawDecision.type === "choice" ? "select" : rawDecision.type;
     } else if (
       rawDecision.options === undefined &&
       (rawDecision.min !== undefined ||
@@ -664,7 +665,7 @@ export function validateMdoMetadata(rawMetadata) {
     decisions[decisionId] = {
       label: rawDecision.label.trim(),
       category,
-      ...(decisionType === "boolean" ? { type: "boolean" } : {}),
+      type: decisionType,
       status: rawDecision.status,
       selected,
       rationale,

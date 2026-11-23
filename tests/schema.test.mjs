@@ -461,7 +461,7 @@ test("validateMdoMetadata & resolveDecisionState — supports type: boolean deci
           bad: { label: "Bad", type: "tristate", status: "open", selected: null },
         },
       }),
-    /must be 'choice', 'boolean', 'integer', or 'number'/
+    /must be 'select', 'boolean', 'integer', or 'number'/
   );
 
   // Rejects non-boolean option keys on boolean decision
@@ -627,5 +627,63 @@ test("validateMdoMetadata & resolveDecisionState — supports bounded integer an
         },
       }),
     /status 'locked' but selected is null/
+  );
+});
+
+test("validateMdoMetadata — supports type: select, defaults omitted type with options to select, and aliases choice to select", () => {
+  const validated = validateMdoMetadata({
+    title: "Select Type Validation",
+    decisions: {
+      explicit_select: {
+        label: "Explicit Select",
+        type: "select",
+        status: "open",
+        selected: "a",
+        options: {
+          a: { label: "Option A" },
+          b: { label: "Option B" },
+        },
+      },
+      inferred_select: {
+        label: "Inferred Select",
+        status: "open",
+        selected: null,
+        options: {
+          x: { label: "Option X" },
+          y: { label: "Option Y" },
+        },
+      },
+      legacy_choice: {
+        label: "Legacy Choice Alias",
+        // @ts-expect-error testing deprecated 'choice' alias normalization
+        type: "choice",
+        status: "locked",
+        selected: "one",
+        options: {
+          one: { label: "One" },
+          two: { label: "Two" },
+        },
+      },
+    },
+  });
+
+  assert.equal(validated.decisions.explicit_select.type, "select");
+  assert.equal(validated.decisions.inferred_select.type, "select");
+  assert.equal(validated.decisions.legacy_choice.type, "select");
+
+  assert.throws(
+    () =>
+      validateMdoMetadata({
+        title: "Select Without Options",
+        decisions: {
+          missing_opts: {
+            label: "Missing Options",
+            type: "select",
+            status: "open",
+            selected: null,
+          },
+        },
+      }),
+    /options must be a plain object/
   );
 });
