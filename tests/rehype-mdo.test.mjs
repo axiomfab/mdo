@@ -660,9 +660,9 @@ decisions:
     selected: null
     options:
       true:
-        label: "Include Buttered Sourdough Toast"
+        summary: "1 toasted slice of sourdough."
       false:
-        label: "No Toast"
+        summary: "Skip the toast."
 ---
 
 Toast: <Decision id="toast_side" />
@@ -683,8 +683,58 @@ Toast: <Decision id="toast_side" />
   assert.doesNotMatch(html, /mdo-when-single-toggle/);
   assert.match(
     html,
-    /<button[^>]*class="mdo-when-branch-btn"[^>]*data-decision-id="toast_side"[^>]*data-option-id="true"[^>]*>Include Buttered Sourdough Toast<\/button>/
+    /<button[^>]*class="mdo-when-branch-btn"[^>]*data-decision-id="toast_side"[^>]*data-option-id="true"[^>]*>Toast<\/button>/
   );
+});
+
+test("renderFormulaHtml & renderMdastToHtml — boolean condition chips use parent decision label with strikethrough or ¬ prefix for false", () => {
+  const boolWhenDoc = `---
+title: "Boolean Chips Spec"
+version: "0.1.0"
+decisions:
+  toast_side:
+    label: "Buttered Sourdough Toast"
+    type: boolean
+    status: "open"
+    selected: null
+    options:
+      true:
+        summary: "1 toasted slice."
+      false:
+        summary: "Skip toast."
+---
+
+<When expr="toast_side == false">
+No toast today.
+</When>
+`;
+  const parsed = parseMdoAst(boolWhenDoc);
+  const html = renderMdastToHtml(parsed.tree, {
+    metadata: parsed.metadata,
+    resolved: parsed.constraintGraph.resolved,
+  });
+  assert.match(
+    html,
+    /<button[^>]*class="mdo-when-branch-btn"[^>]*data-decision-id="toast_side"[^>]*data-option-id="false"[^>]*>¬ Buttered Sourdough Toast<\/button>/
+  );
+
+  const posFormula = renderFormulaHtml("toast_side == true", parsed.metadata.decisions);
+  assert.match(posFormula, /class="mdo-formula-atom"/);
+  assert.doesNotMatch(posFormula, /mdo-formula-atom-neg/);
+  assert.match(posFormula, />Buttered Sourdough Toast</);
+
+  const negEqFormula = renderFormulaHtml("toast_side == false", parsed.metadata.decisions);
+  assert.match(negEqFormula, /class="mdo-formula-atom mdo-formula-atom-neg"/);
+  assert.match(negEqFormula, />Buttered Sourdough Toast</);
+
+  const negBangFormula = renderFormulaHtml("!toast_side", parsed.metadata.decisions);
+  assert.match(negBangFormula, /class="mdo-formula-atom mdo-formula-atom-neg"/);
+  assert.match(negBangFormula, />Buttered Sourdough Toast</);
+
+  const doubleNegFormula = renderFormulaHtml("toast_side != false", parsed.metadata.decisions);
+  assert.match(doubleNegFormula, /class="mdo-formula-atom"/);
+  assert.doesNotMatch(doubleNegFormula, /mdo-formula-atom-neg/);
+  assert.match(doubleNegFormula, />Buttered Sourdough Toast</);
 });
 
 test("renderMdastToHtml & renderFormulaHtml — renders numeric stepper/slider pills with feasible [min, max] bounds and implied vs. explicit states", () => {

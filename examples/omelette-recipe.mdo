@@ -163,14 +163,12 @@ decisions:
     rationale: "Optional crisp sourdough slice served alongside the omelette if calorie budget allows."
     options:
       true:
-        label: "Include Buttered Sourdough Toast"
         summary: "1 toasted slice of country sourdough brushed with a thin pat of butter."
         attributes:
           calories: 140
           prep_min: 3
           cost_usd: 0.75
       false:
-        label: "No Toast"
         summary: "Skip the toast to save calories and keep the dish low-carb."
         attributes:
           calories: 0

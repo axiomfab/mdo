@@ -35,8 +35,8 @@ Documents must begin on line 1 with `---`, use 2-space indentation (tabs are for
   - `min` & `max` *(number, mutually exclusive with `values`)* — Inclusive numeric bounds (`max > min`; safe integers when `type: "integer"`), with optional positive `step` (default `1`; `max - min` must be an exact multiple of `step`).
   - `values` *(number[], >= 2 distinct numbers, mutually exclusive with `min`/`max`/`step`)* — Explicit discrete numeric domain (e.g., `[8, 16, 32, 64]`), normalized in ascending order.
   - `attributes` *(Record<string, number | string | boolean>, optional)* — Per-unit metadata keys for numeric decisions; numeric keys scale linearly (`decisionId * attr`) inside `<decisionId>.<attr>` and `sum(<attr>)`.
-- `options` *(object, required for `"choice"` with >= 2 entries; optional `"true"`/`"false"` overrides for `"boolean"`; forbidden on `"integer"`/`"number"`)* — Map of `<optionId>` keys (matching `/^[a-z][a-z0-9_]*$/`) to option configurations:
-  - `label` *(string, required)*
+- `options` *(object, required for `"choice"` with >= 2 entries; optional `"true"`/`"false"` metadata overrides for `"boolean"`; forbidden on `"integer"`/`"number"`)* — Map of `<optionId>` keys (matching `/^[a-z][a-z0-9_]*$/`) to option configurations:
+  - `label` *(string, required for `"choice"`; optional/omitted for `"boolean"`, which uses the parent decision's `label` in UI & condition chips)*
   - `summary` *(string, optional)* — Short 1–2 sentence overview.
   - `details` *(string[], optional)* — Neutral factual bullets (parameters, quotas, pricing, fit conditions).
   - `pros` *(string[], optional)* — Positive trade-off bullets (`[]` or omitted when not applicable).

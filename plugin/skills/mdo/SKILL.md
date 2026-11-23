@@ -41,11 +41,11 @@ Authoring errors fail fast during validation. Follow every rule below literally:
 - `category` *(optional, default `"General"`)*: non-empty string.
 - `rationale` *(optional)*: string explaining the decision recommendation or lock reason.
 - `confidence` *(optional, `"choice"` / `"boolean"` only)*: mapping of defined `<optionId>` -> non-negative finite number (`>= 0`) with a **positive total (`> 0`)**, normalized to `0%–100%` (e.g., `{ redis_cluster: 70, local_lru: 30 }` or `{ a: 50, b: 50 }`). Unknown option IDs, negative/NaN weights, or zero-sum maps fail validation. Omit `confidence` on purely stylistic choices.
-- `options` *(required for `"choice"`)*: mapping containing **at least 2 options** (`>= 2` entries; single-option maps fail validation). Optional `"true"`/`"false"` label overrides on `"boolean"`; forbidden on `"integer"` / `"number"`.
+- `options` *(required for `"choice"`)*: mapping containing **at least 2 options** (`>= 2` entries; single-option maps fail validation). Optional `"true"`/`"false"` metadata overrides (`summary`, `details`, `pros`, `cons`, `attributes`) on `"boolean"`; forbidden on `"integer"` / `"number"`.
 - **Bounded integer / numeric fields (`type: "integer" | "number"`):** define either `min` & `max` (`max > min`, optional positive `step` defaulting to `1` where `max - min` is an exact multiple of `step`) **or** `values: [n1, n2, ...]` (`>= 2` distinct numbers, mutually exclusive with `min`/`max`/`step`), plus optional per-unit `attributes`. Numeric `<Decision />` and `<Choice />` tags render an interactive stepper + range slider with live feasible `[min, max]` bounds and materialize to plain scalar numbers in `.md`.
 
 ### 5. Option Object (`decisions.<decisionId>.options.<optionId>`)
-- `label` *(required)*: non-empty string.
+- `label` *(required for `"choice"`; optional/omitted for `"boolean"`)*: non-empty string. Boolean decisions use the parent decision's `label` in pills, condition chips, and hover cards, so omit redundant `label:` fields on `options.true` / `options.false`.
 - `summary` *(optional)*: string.
 - `details`, `pros`, `cons` *(optional)*: `string[]` where **every entry must be a non-empty string** (`[]` or omitted is valid; empty `""` entries fail validation).
   - Use `summary` + `details` (`string[]`) for neutral facts/parameters, and include `pros` and/or `cons` (`string[]`) only when genuine trade-offs exist—never invent filler downsides on simple choices.

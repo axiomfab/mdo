@@ -605,10 +605,11 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
           }).join("") +
           "</div></div>"
         : "";
+      const hoverTitle = d.type === "boolean" ? (optId === "false" ? "¬ " + d.label : d.label) : opt.label;
       const hoverCard = document.getElementById("option-hover-card");
       hoverCard.innerHTML =
         '<div class="space-y-0.5' + headerDividerClass + '">' +
-        '<div class="font-semibold">' + escapeHtml(opt.label) + "</div>" +
+        '<div class="font-semibold">' + escapeHtml(hoverTitle) + "</div>" +
         confidenceBadgeHtml +
         attributesPillsHtml +
         (hasSummary ? '<div class="text-[var(--muted-foreground)]">' + escapeHtml(opt.summary) + "</div>" : "") + "</div>" +
@@ -780,13 +781,14 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
         const rightHint = starsHtml || statusHint
           ? '<span class="flex items-center gap-1.5 shrink-0">' + statusHint + starsHtml + "</span>"
           : "";
+        const rowLabel = d.type === "boolean" ? (optId === "false" ? "¬ " + d.label : d.label) : opt.label;
         return '<button type="button" data-pick-decision="' + escapeHtml(decisionId) + '" data-pick-option="' + escapeHtml(optId) + '" ' +
           (isExplicitSelected ? 'data-selected-opt="true" ' : "") +
           (isImpliedOpt ? 'data-implied-opt="true" ' : "") +
           (canDeselect ? 'title="Click again to leave undecided" ' : isImpliedOpt ? 'title="Implied by constraints (click to select explicitly)" ' : "") +
           (isLocked ? 'data-disabled-opt="true" ' : "") +
           'class="option-row mdo-option-row ' + (canDeselect ? "mdo-option-toggleable " : "") + 'w-full text-left px-3 py-2 flex items-center justify-between gap-2 ' + rowBg + '">' +
-          '<span class="flex items-center gap-2 min-w-0"><span class="w-4 shrink-0 inline-flex items-center justify-center">' + sym + '</span><span class="truncate">' + escapeHtml(opt.label) + '</span></span>' +
+          '<span class="flex items-center gap-2 min-w-0"><span class="w-4 shrink-0 inline-flex items-center justify-center">' + sym + '</span><span class="truncate">' + escapeHtml(rowLabel) + '</span></span>' +
           rightHint + "</button>";
       }).join("");
 
