@@ -622,10 +622,11 @@ decisions:
   assert.match(inlineGroups[1], /data-cardinality="at_most_one"/);
   assert.match(inlineGroups[1], /data-branch-count="2"/);
 
-  // Compact placeholder chip linked to Potatoes with branch count and peek toggle
+  // Compact unobtrusive inline badge linked to Potatoes + hidden hover-to-preview spans
   assert.match(html, /class="mdo-when-inline-group-trigger"[^>]*data-decision-id="potatoes"[^>]*data-when-inline-group-trigger="potatoes"/);
-  assert.match(html, /<span class="mdo-when-inline-group-label">Potatoes<\/span><span class="mdo-when-inline-group-count">\(3\)<\/span>/);
-  assert.match(html, /class="mdo-when-inline-group-peek"[^>]*data-when-inline-group-peek="when-inline-group-0"/);
+  assert.match(html, /<span class="mdo-when-inline-group-icon" aria-hidden="true">…<\/span><span class="mdo-when-inline-group-count">3 variants<\/span>/);
+  assert.doesNotMatch(html, /mdo-when-inline-group-peek|mdo-when-inline-group-drawer/);
+  assert.match(html, /data-when-preview-decision="potatoes"[^>]*data-when-preview-option="diced_pan_fried"/);
   assert.match(html, /<code class="mdo-inline-code">1 cm<\/code>/);
 
   // Single, prose-separated, and compound inline <When>s remain uncollapsed .mdo-when-inline-badge
