@@ -13,6 +13,8 @@ import {
   applyMdoHastTheme,
   mdastToMdoHast,
   renderMdastToHtml,
+  buildImpliedIconElement,
+  IMPLIED_ICON_SVG,
 } from "../src/rehype-mdo.mjs";
 
 const REHYPE_DOC = `---
@@ -906,4 +908,29 @@ Cook with <Decision id="fat" />.
   const fHtml = renderFormulaHtml("replicas * 2.5 <= 15", parsed.metadata.decisions);
   assert.match(fHtml, /data-decision-id="replicas"/);
   assert.match(fHtml, /Replicas/);
+});
+
+test("buildImpliedIconElement & IMPLIED_ICON_SVG — unified implied arrow icon for pills and dropdown rows", () => {
+  const hastIcon = buildImpliedIconElement();
+  assert.equal(hastIcon.type, "element");
+  assert.equal(hastIcon.tagName, "span");
+  assert.deepEqual(hastIcon.properties.className, ["mdo-implied-icon"]);
+  assert.equal(hastIcon.properties.title, "Implied by constraints");
+
+  const svg = hastIcon.children[0];
+  assert.equal(svg.tagName, "svg");
+  assert.equal(svg.properties.width, "12");
+  assert.equal(svg.properties.height, "12");
+  assert.equal(svg.properties.strokeWidth, "2.25");
+
+  const polyline = svg.children.find((c) => c.tagName === "polyline");
+  const path = svg.children.find((c) => c.tagName === "path");
+  assert.equal(polyline.properties.points, "15 10 20 15 15 20");
+  assert.equal(path.properties.d, "M4 4v7a4 4 0 0 0 4 4h12");
+
+  // String constant for dropdown option rows contains the exact same SVG polyline & path
+  assert.match(IMPLIED_ICON_SVG, /class="mdo-implied-icon mdo-opt-implied-sym"/);
+  assert.match(IMPLIED_ICON_SVG, /points="15 10 20 15 15 20"/);
+  assert.match(IMPLIED_ICON_SVG, /d="M4 4v7a4 4 0 0 0 4 4h12"/);
+  assert.doesNotMatch(IMPLIED_ICON_SVG, /→/);
 });

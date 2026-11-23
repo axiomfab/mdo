@@ -598,11 +598,13 @@ function buildLockIconElement() {
   };
 }
 
+export const IMPLIED_ICON_SVG = '<span class="mdo-implied-icon mdo-opt-implied-sym" aria-hidden="true"><svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 10 20 15 15 20"></polyline><path d="M4 4v7a4 4 0 0 0 4 4h12"></path></svg></span>';
+
 /**
  * Creates a pure-HAST implication arrow icon `<span class="mdo-implied-icon" title="Implied by constraints">` without raw HTML strings.
  * @returns {HastElement}
  */
-function buildImpliedIconElement() {
+export function buildImpliedIconElement() {
   return {
     type: "element",
     tagName: "span",

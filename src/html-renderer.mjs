@@ -481,6 +481,7 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
 
     const LOCK_ICON_SVG = '<svg class="w-3.5 h-3.5 text-[var(--foreground)] opacity-80 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>';
     const UNLOCK_ICON_SVG = '<svg class="w-3.5 h-3.5 text-[var(--foreground)] opacity-80 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 9.9-1"/></svg>';
+    const IMPLIED_ICON_SVG = '<span class="mdo-implied-icon mdo-opt-implied-sym" aria-hidden="true"><svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 10 20 15 15 20"></polyline><path d="M4 4v7a4 4 0 0 0 4 4h12"></path></svg></span>';
     const STAR_SVG_PATH = "M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z";
 
     function renderConfidenceStarsHtml(pct) {
@@ -778,7 +779,7 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
           : isExplicitSelected
             ? (isLocked ? LOCK_ICON_SVG : '<span class="mdo-opt-sym-default">✓</span><span class="mdo-opt-sym-hover">×</span>')
             : isImpliedOpt
-              ? '<span class="mdo-opt-implied-sym" aria-hidden="true">→</span>'
+              ? IMPLIED_ICON_SVG
               : (candidateCheck.wouldConflict ? "!" : "");
         const pct = confidencePctMap ? confidencePctMap[optId] : null;
         const starsHtml = typeof pct === "number" ? renderConfidenceStarsHtml(pct) : "";

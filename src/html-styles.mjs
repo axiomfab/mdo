@@ -1055,7 +1055,7 @@ export function renderViewerStylesheet(options) {
       background: color-mix(in srgb, var(--implied, #14b8a6) 11%, color-mix(in srgb, var(--success) 6%, var(--card)));
       border-left: 2.5px dashed color-mix(in srgb, var(--implied, #14b8a6) 60%, var(--success));
     }
-    .mdo-opt-implied-sym { color: color-mix(in srgb, var(--implied, #14b8a6) 72%, var(--foreground)); font-weight: 700; }
+    .mdo-opt-implied-sym { color: var(--implied, #14b8a6); }
     .mdo-opt-implied-hint { color: color-mix(in srgb, var(--implied, #14b8a6) 55%, var(--foreground)); }
     .mdo-option-conflict { background: color-mix(in srgb, var(--error) 18%, var(--card)); }
     .mdo-constraint-conflict-row {
