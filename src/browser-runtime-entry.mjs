@@ -31,6 +31,7 @@ export {
   solveSatAssignment,
   resolveMdoSatState,
   evaluateOptionCandidate,
+  explicitSelectionsFromResolved,
   canLockDecision,
   evaluateConstraintAstKleene,
   isNumericDecision,

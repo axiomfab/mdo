@@ -191,6 +191,7 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
       spliceMaterializeDecisions,
       resolveMdoSatState,
       evaluateOptionCandidate,
+      explicitSelectionsFromResolved,
       canLockDecision,
       formatConstraintExpr,
       computeConfidencePercentages,
@@ -587,7 +588,7 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
       const confidencePctMap = computeConfidencePercentages(d);
       const optConfidencePct = confidencePctMap ? confidencePctMap[optId] : null;
       const resolved = parsedAst.constraintGraph.resolved;
-      const candidateCheck = evaluateOptionCandidate(parsedAst.metadata, resolved.effectiveSelections, decisionId, optId);
+      const candidateCheck = evaluateOptionCandidate(parsedAst.metadata, explicitSelectionsFromResolved(resolved), decisionId, optId);
       const optAttrs = opt.attributes && typeof opt.attributes === "object" ? opt.attributes : null;
       const attrEntries = optAttrs ? Object.entries(optAttrs) : [];
       const hasAttributes = attrEntries.length > 0;
@@ -832,12 +833,13 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
       }
 
       const impliedOptId = resolved.impliedSelections ? resolved.impliedSelections[decisionId] : null;
+      const candidateBaseSelections = explicitSelectionsFromResolved(resolved);
       const rowsHtml = optionEntries.map(([optId, opt]) => {
         const isSelected = activeOptId === optId;
         const isImpliedOpt = isSelected && (impliedOptId === optId || d.selected === null);
         const isExplicitSelected = isSelected && !isImpliedOpt;
         const canDeselect = isExplicitSelected && !isLocked;
-        const candidateCheck = evaluateOptionCandidate(meta, resolved.effectiveSelections, decisionId, optId);
+        const candidateCheck = evaluateOptionCandidate(meta, candidateBaseSelections, decisionId, optId);
         const rowBg = isSelected && hasConflict
           ? "mdo-option-conflict font-semibold text-[var(--error)]"
           : isExplicitSelected
@@ -1581,7 +1583,7 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
           if (d && d.status !== "locked" && isValidDomain) {
             const candidateCheck = evaluateOptionCandidate(
               parsedAst.metadata,
-              parsedAst.constraintGraph.resolved.effectiveSelections,
+              explicitSelectionsFromResolved(parsedAst.constraintGraph.resolved),
               targetDecId,
               resolvedOptVal
             );

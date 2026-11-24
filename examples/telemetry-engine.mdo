@@ -6,7 +6,7 @@ decisions:
     label: "Programming Language"
     type: select
     status: locked
-    selected: python
+    selected: cpp
     confidence:
       cpp: 70
       python: 20
@@ -49,7 +49,7 @@ decisions:
     label: "Wire Protocol"
     type: select
     status: open
-    selected: grpc
+    selected: null
     confidence:
       grpc: 80
       http_json: 20
@@ -112,8 +112,8 @@ decisions:
   packaging:
     label: "Release Artifact"
     type: select
-    status: "open"
-    selected: null
+    status: open
+    selected: single_static_binary
     confidence:
       distroless_oci: 50
       single_static_binary: 50

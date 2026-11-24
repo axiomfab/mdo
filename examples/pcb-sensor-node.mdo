@@ -6,7 +6,7 @@ decisions:
     label: "Microcontroller (MCU)"
     type: select
     status: open
-    selected: esp32s3
+    selected: stm32u5
     confidence:
       stm32u5: 45
       nrf52840: 35
@@ -110,7 +110,7 @@ decisions:
     label: "Sensor Suite"
     type: select
     status: open
-    selected: env_imu_lidar
+    selected: env_imu
     confidence:
       env_basic: 45
       env_imu: 35
