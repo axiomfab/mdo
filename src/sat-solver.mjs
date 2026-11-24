@@ -3554,6 +3554,28 @@ export function resolveMdoSatState(metadata, overrides = {}) {
 }
 
 /**
+ * Returns the selections that must be held fixed when testing alternative options: explicit user
+ * selections, overrides, and locked decisions. Values that were only SAT/PB-implied by the current
+ * selection are cleared so the solver can re-derive them for each candidate (an implication may
+ * depend on the very decision whose alternatives are being evaluated).
+ * @param {{ effectiveSelections: Record<string, string | number | null>, impliedSelections?: Record<string, string | number | null> }} resolved
+ * @returns {Record<string, string | number | null>}
+ */
+export function explicitSelectionsFromResolved(resolved) {
+  if (!resolved || typeof resolved !== "object" || !resolved.effectiveSelections) {
+    throw new TypeError("CRITICAL: explicitSelectionsFromResolved requires a resolved SAT state.");
+  }
+  const implied = resolved.impliedSelections || {};
+  /** @type {Record<string, string | number | null>} */
+  const explicit = {};
+  for (const [id, val] of Object.entries(resolved.effectiveSelections)) {
+    const isImplied = implied[id] !== null && implied[id] !== undefined;
+    explicit[id] = isImplied ? null : (val ?? null);
+  }
+  return explicit;
+}
+
+/**
  * Checks whether picking `candidateOptionId` (or numeric candidate value) for `decisionId` would conflict
  * with other currently selected decisions or leave the document unsatisfiable under CNF + PB constraints.
  * @param {{ decisions: Record<string, any>, constraints?: string[] }} metadata
