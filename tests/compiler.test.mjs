@@ -2384,7 +2384,7 @@ Potatoes (<Decision id="potatoes" />): <When expr="potatoes == none">No prep.</W
   assert.match(paneInteractive.innerHTML, /Pan-fry cubes\./);
 });
 
-test("renderInteractiveHtml <When> branch hover VM — previews option label in linked <Decision> pill and toggles mdo-when-group-preview", () => {
+test("renderInteractiveHtml <When> branch hover VM — highlights linked <Decision> pill and toggles mdo-when-group-preview without changing pill text (issue #54)", () => {
   const doc = `---
 title: Hover Preview Test
 decisions:
@@ -2512,14 +2512,14 @@ Select <Decision id="protocol" />.
 
   vm.runInContext(scriptMatch[1], ctx);
 
-  // Hovering gRPC option chip previews label in Wire Protocol pill and activates mdo-when-group-preview
+  // Hovering gRPC option chip highlights Wire Protocol pill and activates mdo-when-group-preview without mutating pill text
   for (const fn of documentListeners.mouseover || []) fn({ target: branchBtnGrpc });
   assert.equal(whenGroupEl.classList.contains("mdo-when-group-preview"), true);
   assert.equal(decisionPill.classList.contains("mdo-decision-hover-target"), true);
-  assert.equal(decisionPill.classList.contains("mdo-decision-hover-preview"), true);
-  assert.equal(pillLabelEl.textContent, "gRPC (Protobuf over HTTP/2)");
+  assert.equal(decisionPill.classList.contains("mdo-decision-hover-preview"), false);
+  assert.equal(pillLabelEl.textContent, "Wire Protocol?");
 
-  // Leaving restores original label and clears preview classes
+  // Leaving clears highlight and preview group classes while preserving pill text
   for (const fn of documentListeners.mouseout || []) fn({ target: branchBtnGrpc, relatedTarget: null });
   assert.equal(whenGroupEl.classList.contains("mdo-when-group-preview"), false);
   assert.equal(decisionPill.classList.contains("mdo-decision-hover-target"), false);
@@ -2527,7 +2527,7 @@ Select <Decision id="protocol" />.
   assert.equal(pillLabelEl.textContent, "Wire Protocol?");
 });
 
-test("renderInteractiveHtml <When> boolean branch hover VM — previews boolean decision label (without ?) and strikethrough for false (issue #47)", () => {
+test("renderInteractiveHtml <When> boolean branch hover VM — highlights boolean decision pill without mutating pill text or adding preview classes (issue #54)", () => {
   const boolDoc = [
     "---",
     'title: "Boolean Hover Preview Spec"',
@@ -2673,23 +2673,26 @@ test("renderInteractiveHtml <When> boolean branch hover VM — previews boolean 
 
   vm.runInContext(scriptMatch[1], ctx);
 
-  // Hovering true condition previews boolean label without '?' and without strikethrough (never "True")
+  // Hovering true condition highlights linked pill without mutating label or adding pill preview classes
   for (const fn of documentListeners.mouseover || []) fn({ target: branchBtnTrue });
-  assert.equal(pillLabelEl.textContent, "Buttered Sourdough Toast");
-  assert.equal(decisionPill.classList.contains("mdo-decision-hover-preview"), true);
-  assert.equal(decisionPill.classList.contains("mdo-decision-hover-preview-true"), true);
+  assert.equal(pillLabelEl.textContent, "Buttered Sourdough Toast?");
+  assert.equal(decisionPill.classList.contains("mdo-decision-hover-target"), true);
+  assert.equal(decisionPill.classList.contains("mdo-decision-hover-preview"), false);
+  assert.equal(decisionPill.classList.contains("mdo-decision-hover-preview-true"), false);
   assert.equal(decisionPill.classList.contains("mdo-decision-hover-preview-false"), false);
 
-  // Moving directly to false condition previews boolean label with strikethrough (never "False")
+  // Moving directly to false condition keeps highlight without mutating label or adding pill preview classes
   for (const fn of documentListeners.mouseout || []) fn({ target: branchBtnTrue, relatedTarget: branchBtnFalse });
-  assert.equal(pillLabelEl.textContent, "Buttered Sourdough Toast");
-  assert.equal(decisionPill.classList.contains("mdo-decision-hover-preview"), true);
-  assert.equal(decisionPill.classList.contains("mdo-decision-hover-preview-false"), true);
+  assert.equal(pillLabelEl.textContent, "Buttered Sourdough Toast?");
+  assert.equal(decisionPill.classList.contains("mdo-decision-hover-target"), true);
+  assert.equal(decisionPill.classList.contains("mdo-decision-hover-preview"), false);
+  assert.equal(decisionPill.classList.contains("mdo-decision-hover-preview-false"), false);
   assert.equal(decisionPill.classList.contains("mdo-decision-hover-preview-true"), false);
 
-  // Leaving restores original undecided label ('?') and clears all preview classes
+  // Leaving clears highlight and preserves original undecided label ('?')
   for (const fn of documentListeners.mouseout || []) fn({ target: branchBtnFalse, relatedTarget: null });
   assert.equal(pillLabelEl.textContent, "Buttered Sourdough Toast?");
+  assert.equal(decisionPill.classList.contains("mdo-decision-hover-target"), false);
   assert.equal(decisionPill.classList.contains("mdo-decision-hover-preview"), false);
   assert.equal(decisionPill.classList.contains("mdo-decision-hover-preview-true"), false);
   assert.equal(decisionPill.classList.contains("mdo-decision-hover-preview-false"), false);
@@ -3944,11 +3947,13 @@ test("renderInteractiveHtml hover simplification VM — removes shimmer/live-imp
 
   vm.runInContext(scriptMatch[1], ctx);
 
-  // Hovering "Pro" branch previews only the directly linked choice label without shimmer or downstream SAT/PB mutation
+  // Hovering "Pro" branch highlights the linked choice pill without changing its text, shimmer, or downstream SAT/PB mutation
   for (const fn of documentListeners.mouseover || []) fn({ target: branchBtnPro });
 
-  // 1. Directly hovered select chip: Pro Plan label preview, no shimmer
-  assert.equal(tierLabel.textContent, "Pro Plan");
+  // 1. Directly hovered select chip: label remains unchanged, highlighted, no shimmer
+  assert.equal(tierLabel.textContent, "Service Tier?");
+  assert.equal(tierPill.classList.contains("mdo-decision-hover-target"), true);
+  assert.equal(tierPill.classList.contains("mdo-decision-hover-preview"), false);
   assert.equal(tierPill.classList.contains("mdo-shimmer-green"), false);
 
   // 2. Downstream choice chip remains untouched

@@ -1419,7 +1419,6 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
         const branchOptionId = branchBtn.getAttribute("data-option-id");
         if (branchDecisionId && branchOptionId) {
           previewInlineWhenBranches(branchDecisionId, branchOptionId);
-          previewDecisionPillLabel(branchDecisionId, branchOptionId);
         }
       }
     });
@@ -1454,15 +1453,12 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
             const relatedOptionId = relatedBtn.getAttribute("data-option-id");
             if (relatedDecisionId && relatedOptionId) {
               previewInlineWhenBranches(relatedDecisionId, relatedOptionId);
-              previewDecisionPillLabel(relatedDecisionId, relatedOptionId);
             } else {
               clearInlineWhenPreviews();
-              clearDecisionPillPreviews();
             }
           } else {
             state.hoveredWhenBranch = null;
             clearInlineWhenPreviews();
-            clearDecisionPillPreviews();
           }
           syncWhenPeekDom();
         }
