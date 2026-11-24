@@ -631,6 +631,8 @@ decisions:
 
   // Compact unobtrusive inline badge linked to Potatoes + hidden hover-to-preview spans
   assert.match(html, /class="mdo-when-inline-group-trigger"[^>]*data-decision-id="potatoes"[^>]*data-when-inline-group-trigger="potatoes"/);
+  assert.match(html, /title="Depends on Potatoes \(3 variants\)"/);
+  assert.doesNotMatch(html, /class="mdo-when-inline-group-trigger"[^>]*aria-haspopup="listbox"/);
   assert.match(html, /<span class="mdo-when-inline-group-icon" aria-hidden="true"><\/span><span class="mdo-when-inline-group-count">3 variants<\/span>/);
   assert.doesNotMatch(html, /mdo-when-inline-group-peek|mdo-when-inline-group-drawer/);
   assert.match(html, /data-when-preview-decision="potatoes"[^>]*data-when-preview-option="diced_pan_fried"/);

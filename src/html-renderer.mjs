@@ -189,7 +189,6 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
       spliceDecisionStatus,
       spliceCommentsUpdate,
       spliceMaterializeDecisions,
-      resolveMdoSatState,
       evaluateOptionCandidate,
       explicitSelectionsFromResolved,
       canLockDecision,
@@ -199,8 +198,7 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
       getNumericDomainInfo,
       getNumericValueAtIndex,
       isNumericDecisionValueValid,
-      getAdjacentNumericValue,
-      evaluateValueExpression
+      getAdjacentNumericValue
     } = MdoRuntime;
 
     const vscode = INITIAL.vscodeWebview && typeof acquireVsCodeApi === "function" ? acquireVsCodeApi() : null;
@@ -493,17 +491,15 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
     }
 
     function clearDecisionPillPreviews() {
-      const resetPreviewEl = (el) => {
+      document.querySelectorAll("[data-decision-trigger].mdo-decision-hover-preview").forEach((el) => {
         if (el.classList) {
           el.classList.remove(
             "mdo-decision-hover-preview",
             "mdo-decision-hover-preview-true",
-            "mdo-decision-hover-preview-false",
-            "mdo-shimmer-green",
-            "mdo-shimmer-gray"
+            "mdo-decision-hover-preview-false"
           );
         }
-        const labelEl = el.querySelector ? el.querySelector(".mdo-pill-title, .mdo-pill-value") : null;
+        const labelEl = el.querySelector ? el.querySelector(".mdo-pill-title") : null;
         if (labelEl) {
           const orig = labelEl.getAttribute ? labelEl.getAttribute("data-orig-text") : null;
           if (orig !== null) {
@@ -511,44 +507,31 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
             if (labelEl.removeAttribute) labelEl.removeAttribute("data-orig-text");
           }
         }
-      };
-      document.querySelectorAll("[data-decision-trigger].mdo-decision-hover-preview").forEach(resetPreviewEl);
-      document.querySelectorAll(".mdo-decision-pill.mdo-decision-hover-preview").forEach(resetPreviewEl);
-      document.querySelectorAll(".mdo-value-chip.mdo-value-hover-preview").forEach((chip) => {
-        if (chip.classList) {
-          chip.classList.remove("mdo-value-hover-preview");
-        }
-        const orig = chip.getAttribute ? chip.getAttribute("data-orig-text") : null;
-        if (orig !== null) {
-          chip.textContent = orig;
-          if (chip.removeAttribute) chip.removeAttribute("data-orig-text");
-        }
       });
     }
 
-    function applyDecisionChipPreview(targetDecisionId, dec, optionValue) {
-      if (!targetDecisionId || !dec || optionValue === null || optionValue === undefined) return;
+    function previewDecisionPillLabel(decisionId, optionId) {
+      clearDecisionPillPreviews();
+      if (!decisionId || !optionId) return;
+      const dec = parsedAst && parsedAst.metadata && parsedAst.metadata.decisions
+        ? parsedAst.metadata.decisions[decisionId]
+        : null;
+      if (!dec) return;
       let previewText = null;
       let booleanPreviewState = null;
-      let shimmerClass = "mdo-shimmer-green";
       if (dec.type === "boolean") {
-        const strVal = String(optionValue);
-        if (strVal === "true" || strVal === "false") {
-          previewText = dec.label || targetDecisionId;
-          booleanPreviewState = strVal;
-          shimmerClass = strVal === "false" ? "mdo-shimmer-gray" : "mdo-shimmer-green";
+        if (optionId === "true" || optionId === "false") {
+          previewText = dec.label || decisionId;
+          booleanPreviewState = optionId;
         }
-      } else if (isNumericDecision(dec)) {
-        previewText = String(optionValue);
       } else if (dec.options && typeof dec.options === "object") {
-        const strVal = String(optionValue);
         const opt = Array.isArray(dec.options)
-          ? dec.options.find((o) => o.id === strVal)
-          : dec.options[strVal];
+          ? dec.options.find((o) => o.id === optionId)
+          : dec.options[optionId];
         if (opt && opt.label) previewText = opt.label;
       }
-      if (previewText === null) return;
-      document.querySelectorAll('[data-decision-trigger="' + targetDecisionId + '"]').forEach((el) => {
+      if (!previewText) return;
+      document.querySelectorAll('[data-decision-trigger="' + decisionId + '"]').forEach((el) => {
         if (el.classList) {
           el.classList.add("mdo-decision-hover-preview");
           if (booleanPreviewState === "true") {
@@ -557,14 +540,7 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
             el.classList.add("mdo-decision-hover-preview-false");
           }
         }
-        const pillEl =
-          el.classList && el.classList.contains("mdo-decision-pill")
-            ? el
-            : (el.closest ? el.closest(".mdo-decision-pill") : null) || el;
-        if (pillEl && pillEl.classList) {
-          pillEl.classList.add("mdo-decision-hover-preview", shimmerClass);
-        }
-        const labelEl = el.querySelector ? el.querySelector(".mdo-pill-title, .mdo-pill-value") : null;
+        const labelEl = el.querySelector ? el.querySelector(".mdo-pill-title") : null;
         if (labelEl) {
           if (labelEl.getAttribute && labelEl.getAttribute("data-orig-text") === null && labelEl.setAttribute) {
             labelEl.setAttribute("data-orig-text", labelEl.textContent || "");
@@ -572,77 +548,6 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
           labelEl.textContent = previewText;
         }
       });
-    }
-
-    function previewDecisionPillLabel(decisionId, optionId) {
-      clearDecisionPillPreviews();
-      if (!decisionId || optionId === null || optionId === undefined || optionId === "") return;
-      const meta = parsedAst && parsedAst.metadata ? parsedAst.metadata : null;
-      const decisions = meta && meta.decisions ? meta.decisions : null;
-      const dec = decisions ? decisions[decisionId] : null;
-      if (!dec) return;
-
-      applyDecisionChipPreview(decisionId, dec, optionId);
-
-      const resolved = parsedAst && parsedAst.constraintGraph ? parsedAst.constraintGraph.resolved : null;
-      if (!resolved || typeof resolveMdoSatState !== "function" || typeof explicitSelectionsFromResolved !== "function") {
-        return;
-      }
-
-      let candidateResolved = null;
-      try {
-        const baseSelections = explicitSelectionsFromResolved(resolved);
-        const candidateOverrides = {};
-        for (const [k, v] of Object.entries(baseSelections)) {
-          if (v !== null && v !== undefined) {
-            candidateOverrides[k] = v;
-          } else if (decisions[k] && decisions[k].selected !== null && decisions[k].selected !== undefined) {
-            candidateOverrides[k] = null;
-          }
-        }
-        candidateOverrides[decisionId] = optionId;
-        candidateResolved = resolveMdoSatState(meta, candidateOverrides);
-      } catch (_err) {
-        candidateResolved = null;
-      }
-      if (!candidateResolved) return;
-
-      if (candidateResolved.impliedSelections) {
-        for (const [otherId, impliedVal] of Object.entries(candidateResolved.impliedSelections)) {
-          if (otherId === decisionId) continue;
-          if (impliedVal === null || impliedVal === undefined) continue;
-          const otherDec = decisions[otherId];
-          if (!otherDec) continue;
-          applyDecisionChipPreview(otherId, otherDec, impliedVal);
-        }
-      }
-
-      if (typeof evaluateValueExpression === "function") {
-        const currentEffective = resolved.effectiveSelections || {};
-        const nextEffective = candidateResolved.effectiveSelections || currentEffective;
-        document.querySelectorAll("mdo-value[data-expression]").forEach((valEl) => {
-          const expr = valEl.getAttribute ? valEl.getAttribute("data-expression") : null;
-          if (!expr) return;
-          const fmt = valEl.getAttribute ? valEl.getAttribute("data-format") : null;
-          const fmtOpts = fmt ? { format: fmt } : undefined;
-          try {
-            const curEv = evaluateValueExpression(expr, meta, currentEffective, fmtOpts);
-            const nextEv = evaluateValueExpression(expr, meta, nextEffective, fmtOpts);
-            if (nextEv && curEv && nextEv.formatted !== curEv.formatted) {
-              const chip = valEl.querySelector ? valEl.querySelector(".mdo-value-chip") : null;
-              if (chip) {
-                if (chip.getAttribute && chip.getAttribute("data-orig-text") === null && chip.setAttribute) {
-                  chip.setAttribute("data-orig-text", chip.textContent || "");
-                }
-                chip.textContent = nextEv.formatted;
-                if (chip.classList) chip.classList.add("mdo-value-hover-preview");
-              }
-            }
-          } catch (_err) {
-            // Ignore transient evaluation errors during hover preview
-          }
-        });
-      }
     }
 
     function closeDecisionMenu() {
@@ -1644,9 +1549,9 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
         return;
       }
 
-      const triggerBtn = e.target.closest("[data-decision-trigger], [data-choice-id] button[data-decision-id], [data-when-inline-group-trigger]");
+      const triggerBtn = e.target.closest("[data-decision-trigger], [data-choice-id] button[data-decision-id]");
       if (triggerBtn) {
-        const id = triggerBtn.getAttribute("data-decision-trigger") || triggerBtn.getAttribute("data-when-inline-group-trigger") || triggerBtn.getAttribute("data-decision-id");
+        const id = triggerBtn.getAttribute("data-decision-trigger") || triggerBtn.getAttribute("data-decision-id");
         if (id && triggerBtn.getAttribute("data-decision-type") === "boolean") {
           const d = parsedAst.metadata.decisions[id];
           if (d && d.status !== "locked") {
@@ -1659,15 +1564,12 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
             return;
           }
         }
-        const inlineGroupTarget = triggerBtn.getAttribute("data-when-inline-group-target");
         if (state.openMenuDecisionId === id && state.openTriggerEl === triggerBtn) {
           closeDecisionMenu();
           renderAll();
         } else {
           renderAll();
-          const freshTarget = inlineGroupTarget
-            ? (document.querySelector('[data-when-inline-group-target="' + inlineGroupTarget + '"]') || triggerBtn)
-            : (document.querySelector('[data-decision-trigger="' + id + '"]') || triggerBtn);
+          const freshTarget = document.querySelector('[data-decision-trigger="' + id + '"]') || triggerBtn;
           openDecisionMenu(id, freshTarget);
         }
         return;
