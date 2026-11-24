@@ -638,11 +638,15 @@ test("html-styles & native Markdown preview layout — happy path & failure path
   // Borderless soft chips with Vibrant (~36%) tint tier and normal foreground text color (#40, #44)
   assert.match(html, /\.mdo-decision-pill\s*\{[^}]*border:\s*1px solid transparent;[^}]*border-radius:\s*5px;[^}]*font-weight:\s*500;[^}]*color:\s*var\(--foreground\);/);
   assert.match(html, /\.mdo-pill-open\s*\{[^}]*background:\s*color-mix\(in srgb,\s*var\(--success\)\s*36%,\s*transparent\);[^}]*color:\s*var\(--foreground\);[^}]*box-shadow:\s*inset 0 1px 0 rgba\(255,\s*255,\s*255,\s*0\.08\);/);
-  assert.match(html, /\.mdo-pill-implied\s*\{[^}]*background:\s*color-mix\(in srgb,\s*var\(--chart-2,\s*var\(--implied,\s*#14b8a6\)\)\s*34%,\s*transparent\);[^}]*color:\s*var\(--foreground\);[^}]*box-shadow:\s*inset 0 1px 0 rgba\(255,\s*255,\s*255,\s*0\.08\);/);
+  assert.doesNotMatch(html, /--implied\b|--chart-2\b|#14b8a6|#0d9488/i);
+  assert.match(html, /\.mdo-pill-implied\s*\{[^}]*background:\s*color-mix\(in srgb,\s*var\(--success\)\s*36%,\s*transparent\);[^}]*color:\s*var\(--foreground\);[^}]*box-shadow:\s*inset 0 1px 0 rgba\(255,\s*255,\s*255,\s*0\.08\);/);
   assert.match(html, /\.mdo-pill-undecided\s*\{[^}]*background:\s*color-mix\(in srgb,\s*var\(--warning\)\s*36%,\s*transparent\);[^}]*color:\s*var\(--foreground\);[^}]*box-shadow:\s*inset 0 1px 0 rgba\(255,\s*255,\s*255,\s*0\.08\);/);
   assert.match(html, /\.mdo-pill-locked\s*\{[^}]*background:\s*color-mix\(in srgb,\s*var\(--foreground\)\s*18%,\s*transparent\);[^}]*color:\s*var\(--foreground\);[^}]*box-shadow:\s*inset 0 1px 0 rgba\(255,\s*255,\s*255,\s*0\.06\);/);
   assert.match(html, /\.mdo-pill-conflict\s*\{[^}]*background:\s*color-mix\(in srgb,\s*var\(--error\)\s*38%,\s*transparent\);[^}]*color:\s*var\(--foreground\);[^}]*box-shadow:\s*inset 0 1px 0 rgba\(255,\s*255,\s*255,\s*0\.08\);/);
-  assert.match(html, /\.mdo-pill-boolean-false\s*\{[^}]*background:\s*color-mix\(in srgb,\s*var\(--foreground\)\s*5%,\s*transparent\);[^}]*color:\s*var\(--muted-foreground\);[^}]*text-decoration:\s*line-through;/);
+  assert.match(html, /\.mdo-pill-boolean-false,\s*\.mdo-pill-implied\.mdo-boolean-false\s*\{[^}]*background:\s*color-mix\(in srgb,\s*var\(--foreground\)\s*5%,\s*transparent\);[^}]*color:\s*var\(--muted-foreground\);[^}]*text-decoration:\s*line-through;/);
+  assert.match(html, /\.mdo-implied-icon\s*\{[^}]*color:\s*var\(--success\);/);
+  assert.match(html, /\.mdo-boolean-false \.mdo-implied-icon\s*\{[^}]*color:\s*var\(--muted-foreground\);/);
+  assert.match(html, /\.mdo-option-implied\s*\{[^}]*background:\s*color-mix\(in srgb,\s*var\(--success\)\s*16%,\s*var\(--card\)\);/);
   assert.match(html, /\.mdo-conflict-icon\s*\{[^}]*color:\s*var\(--error\);/);
   assert.match(html, /\.mdo-decision-pill \.mdo-lock-icon\s*\{[^}]*opacity:\s*0\.65;/);
   assert.match(
