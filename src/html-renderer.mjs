@@ -1323,6 +1323,7 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
 
     function attachHaloClass(el, haloClass) {
       if (!el || !el.classList || !haloClass) return false;
+      el.classList.remove("mdo-halo-continuous");
       for (let i = 0; i < MDO_HALO_CLASSES.length; i += 1) {
         el.classList.remove(MDO_HALO_CLASSES[i]);
       }
@@ -1331,7 +1332,9 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
         cleanup();
       };
       const cleanup = () => {
-        if (el.classList) el.classList.remove(haloClass);
+        if (el.classList && !el.classList.contains("mdo-halo-continuous")) {
+          el.classList.remove(haloClass);
+        }
         if (typeof el.removeEventListener === "function") {
           el.removeEventListener("animationend", onAnimEnd);
         }
@@ -1437,6 +1440,7 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
       activeWhenHoverHaloEls.forEach((haloClass, el) => {
         if (el && el.classList) {
           el.classList.remove(haloClass);
+          el.classList.remove("mdo-halo-continuous");
         }
       });
       activeWhenHoverHaloEls.clear();
@@ -1454,16 +1458,22 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
       }
       activeWhenHoverHaloEls.forEach((oldClass, el) => {
         const nextClass = nextMap.get(el);
-        if (nextClass !== oldClass && el && el.classList) {
+        if (!nextClass && el && el.classList) {
+          el.classList.remove(oldClass);
+          el.classList.remove("mdo-halo-continuous");
+        } else if (nextClass !== oldClass && el && el.classList) {
           el.classList.remove(oldClass);
         }
       });
       nextMap.forEach((haloClass, el) => {
-        if (el && el.classList && !el.classList.contains(haloClass)) {
-          for (let i = 0; i < MDO_HALO_CLASSES.length; i += 1) {
-            el.classList.remove(MDO_HALO_CLASSES[i]);
+        if (el && el.classList) {
+          if (!el.classList.contains(haloClass)) {
+            for (let i = 0; i < MDO_HALO_CLASSES.length; i += 1) {
+              el.classList.remove(MDO_HALO_CLASSES[i]);
+            }
+            el.classList.add(haloClass);
           }
-          el.classList.add(haloClass);
+          el.classList.add("mdo-halo-continuous");
         }
       });
       activeWhenHoverHaloEls.clear();

@@ -4511,22 +4511,33 @@ Locked branch.
 
   assert.match(getEl("pane-interactive").innerHTML, /data-decision-ids="fat,toast_side"/);
 
-  // Hovering compound ● WHEN indicator glows undecided fat (amber) and undecided toast_side (amber)
+  // Hovering compound ● WHEN indicator glows undecided fat (amber) and undecided toast_side (amber) continuously
   for (const fn of documentListeners.mouseover || []) fn({ target: compoundTitle });
   assert.equal(fatPill.classList.contains("mdo-halo-amber"), true);
+  assert.equal(fatPill.classList.contains("mdo-halo-continuous"), true);
   assert.equal(toastPill.classList.contains("mdo-halo-amber"), true);
+  assert.equal(toastPill.classList.contains("mdo-halo-continuous"), true);
   assert.equal(lockedPill.classList.contains("mdo-halo-gray"), false);
+  assert.equal(lockedPill.classList.contains("mdo-halo-continuous"), false);
 
-  // Moving to locked ● WHEN indicator clears fat/toast halos and glows locked_opt (gray)
+  // Moving to locked ● WHEN indicator clears fat/toast halos and glows locked_opt (gray) continuously
   for (const fn of documentListeners.mouseout || []) fn({ target: compoundTitle, relatedTarget: lockedTitle });
   for (const fn of documentListeners.mouseover || []) fn({ target: lockedTitle });
   assert.equal(fatPill.classList.contains("mdo-halo-amber"), false);
+  assert.equal(fatPill.classList.contains("mdo-halo-continuous"), false);
   assert.equal(toastPill.classList.contains("mdo-halo-amber"), false);
+  assert.equal(toastPill.classList.contains("mdo-halo-continuous"), false);
   assert.equal(lockedPill.classList.contains("mdo-halo-gray"), true);
+  assert.equal(lockedPill.classList.contains("mdo-halo-continuous"), true);
 
   // Leaving removes all hover halos
   for (const fn of documentListeners.mouseout || []) fn({ target: lockedTitle, relatedTarget: null });
   assert.equal(lockedPill.classList.contains("mdo-halo-gray"), false);
+  assert.equal(lockedPill.classList.contains("mdo-halo-continuous"), false);
+
+  // CSS keeps finite 5s pulse for downstream changes and infinite iteration for continuous hover
+  assert.match(html, /\.mdo-halo-amber\s*\{\s*animation:\s*mdoHaloAmber\s+1\.66s\s+ease-in-out\s+3;\s*\}/);
+  assert.match(html, /\.mdo-halo-amber\.mdo-halo-continuous[\s\S]*?animation-iteration-count:\s*infinite;/);
 });
 
 

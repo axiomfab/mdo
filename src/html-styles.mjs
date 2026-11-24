@@ -1316,6 +1316,12 @@ export function renderViewerStylesheet(options) {
     .mdo-halo-amber { animation: mdoHaloAmber 1.66s ease-in-out 3; }
     .mdo-halo-error { animation: mdoHaloError 1.66s ease-in-out 3; }
     .mdo-halo-gray  { animation: mdoHaloGray 1.66s ease-in-out 3; }
+    .mdo-halo-green.mdo-halo-continuous,
+    .mdo-halo-amber.mdo-halo-continuous,
+    .mdo-halo-error.mdo-halo-continuous,
+    .mdo-halo-gray.mdo-halo-continuous {
+      animation-iteration-count: infinite;
+    }
     .mdo-halo-text  {
       display: inline;
       padding: 1px 4px;
@@ -1330,7 +1336,8 @@ export function renderViewerStylesheet(options) {
       .mdo-halo-amber,
       .mdo-halo-error,
       .mdo-halo-gray,
-      .mdo-halo-text {
+      .mdo-halo-text,
+      .mdo-halo-continuous {
         animation: none;
       }
       .mdo-halo-green { box-shadow: 0 0 0 2px color-mix(in srgb, var(--success) 75%, transparent); }
