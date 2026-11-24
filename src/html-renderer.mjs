@@ -1593,36 +1593,6 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
 
       const whenBranchBtn = e.target.closest("[data-when-branch]");
       if (whenBranchBtn) {
-        const formulaAtom = e.target && typeof e.target.closest === "function"
-          ? e.target.closest(".mdo-formula-atom[data-decision-id][data-option-id]:not(.mdo-formula-atom-neg)")
-          : null;
-        const targetDecId = whenBranchBtn.getAttribute("data-decision-id") || (formulaAtom && formulaAtom.getAttribute("data-decision-id"));
-        const targetOptId = whenBranchBtn.getAttribute("data-option-id") || (formulaAtom && formulaAtom.getAttribute("data-option-id"));
-        if (targetDecId && targetOptId) {
-          const d = parsedAst.metadata.decisions[targetDecId];
-          const resolvedOptVal = d && isNumericDecision(d) ? Number(targetOptId) : targetOptId;
-          const isValidDomain = d && (!isNumericDecision(d) || Number.isFinite(resolvedOptVal));
-          if (d && d.status !== "locked" && isValidDomain) {
-            const candidateCheck = evaluateOptionCandidate(
-              parsedAst.metadata,
-              explicitSelectionsFromResolved(parsedAst.constraintGraph.resolved),
-              targetDecId,
-              resolvedOptVal
-            );
-            if (!candidateCheck.wouldConflict) {
-              const nextValue = d.selected === resolvedOptVal ? null : resolvedOptVal;
-              const { baseSource, edits } = applySourceMutation(
-                spliceDecisionSelection(liveSource, targetDecId, nextValue, parsedAst)
-              );
-              state.hoveredWhenBranch = null;
-              closeDecisionMenu();
-              renderAll();
-              notifyHostSync(baseSource, edits);
-              return;
-            }
-          }
-        }
-
         const groupId = whenBranchBtn.getAttribute("data-when-group");
         const branchId = whenBranchBtn.getAttribute("data-when-branch");
         if (groupId && branchId) {
