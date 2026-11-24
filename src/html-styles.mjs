@@ -1288,5 +1288,66 @@ export function renderViewerStylesheet(options) {
     .mdo-star-fill { position: absolute; inset: 0; overflow: hidden; }
     .mdo-star-fg { color: var(--accent); display: block; }
     .mdo-backdrop { background: color-mix(in srgb, var(--background) 62%, transparent); backdrop-filter: blur(1.5px); }
+
+    /* Downstream implication 5s Soft Halo Glow Pulse */
+    @keyframes mdoHaloGreen {
+      0%, 100% { box-shadow: 0 0 0 0 transparent; }
+      50% {
+        box-shadow:
+          0 0 0 2px color-mix(in srgb, var(--success) 75%, transparent),
+          0 0 12px color-mix(in srgb, var(--success) 40%, transparent);
+      }
+    }
+    @keyframes mdoHaloAmber {
+      0%, 100% { box-shadow: 0 0 0 0 transparent; }
+      50% {
+        box-shadow:
+          0 0 0 2px color-mix(in srgb, var(--warning) 75%, transparent),
+          0 0 12px color-mix(in srgb, var(--warning) 40%, transparent);
+      }
+    }
+    @keyframes mdoHaloError {
+      0%, 100% { box-shadow: 0 0 0 0 transparent; }
+      50% {
+        box-shadow:
+          0 0 0 2px color-mix(in srgb, var(--error) 75%, transparent),
+          0 0 12px color-mix(in srgb, var(--error) 40%, transparent);
+      }
+    }
+    @keyframes mdoHaloGray {
+      0%, 100% { box-shadow: 0 0 0 0 transparent; }
+      50% {
+        box-shadow:
+          0 0 0 1.5px color-mix(in srgb, var(--foreground) 38%, transparent),
+          0 0 10px color-mix(in srgb, var(--foreground) 18%, transparent);
+      }
+    }
+    .mdo-halo-green { animation: mdoHaloGreen 1.66s ease-in-out 3; }
+    .mdo-halo-amber { animation: mdoHaloAmber 1.66s ease-in-out 3; }
+    .mdo-halo-error { animation: mdoHaloError 1.66s ease-in-out 3; }
+    .mdo-halo-gray  { animation: mdoHaloGray 1.66s ease-in-out 3; }
+    .mdo-halo-text  {
+      display: inline;
+      padding: 1px 4px;
+      border-radius: 4px;
+      box-decoration-break: clone;
+      -webkit-box-decoration-break: clone;
+      background: color-mix(in srgb, var(--foreground) 10%, transparent);
+      animation: mdoHaloGray 1.66s ease-in-out 3;
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .mdo-halo-green,
+      .mdo-halo-amber,
+      .mdo-halo-error,
+      .mdo-halo-gray,
+      .mdo-halo-text {
+        animation: none;
+      }
+      .mdo-halo-green { box-shadow: 0 0 0 2px color-mix(in srgb, var(--success) 75%, transparent); }
+      .mdo-halo-amber { box-shadow: 0 0 0 2px color-mix(in srgb, var(--warning) 75%, transparent); }
+      .mdo-halo-error { box-shadow: 0 0 0 2px color-mix(in srgb, var(--error) 75%, transparent); }
+      .mdo-halo-gray  { box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--foreground) 38%, transparent); }
+      .mdo-halo-text  { box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--foreground) 38%, transparent); }
+    }
   </style>`;
 }
