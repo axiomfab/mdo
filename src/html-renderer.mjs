@@ -567,19 +567,10 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
     const LOCK_ICON_SVG = '<svg class="w-3.5 h-3.5 text-[var(--foreground)] opacity-80 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>';
     const UNLOCK_ICON_SVG = '<svg class="w-3.5 h-3.5 text-[var(--foreground)] opacity-80 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 9.9-1"/></svg>';
     const IMPLIED_ICON_SVG = '<span class="mdo-implied-icon mdo-opt-implied-sym" aria-hidden="true"><svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 10 20 15 15 20"></polyline><path d="M4 4v7a4 4 0 0 0 4 4h12"></path></svg></span>';
-    const STAR_SVG_PATH = "M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z";
 
-    function renderConfidenceStarsHtml(pct) {
-      const step = 100 / 3;
-      const stars = [0, 1, 2].map((idx) => {
-        const fill = Math.max(0, Math.min(100, ((pct - idx * step) / step) * 100));
-        return '<span class="mdo-star-slot">' +
-          '<svg width="11" height="11" viewBox="0 0 24 24" class="mdo-star-bg" fill="currentColor" aria-hidden="true"><path d="' + STAR_SVG_PATH + '"/></svg>' +
-          '<span class="mdo-star-fill" style="width:' + fill.toFixed(1) + '%"><svg width="11" height="11" viewBox="0 0 24 24" class="mdo-star-fg" fill="currentColor" aria-hidden="true"><path d="' + STAR_SVG_PATH + '"/></svg></span>' +
-        "</span>";
-      }).join("");
+    function renderConfidencePillHtml(pct) {
       const tip = "Recommendation: " + pct + "%";
-      return '<span class="mdo-confidence-stars" title="' + escapeHtml(tip) + '" aria-label="' + escapeHtml(tip) + '">' + stars + "</span>";
+      return '<span class="mdo-confidence-pill" title="' + escapeHtml(tip) + '" aria-label="' + escapeHtml(tip) + '">' + pct + "%</span>";
     }
 
     function renderConstraintMessageHtml(msg) {
@@ -661,17 +652,11 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
             "</div></div>"
         : "";
       const headerDividerClass = hasBodySections ? " pb-2 border-b border-[var(--card-border)]" : "";
-      const confidenceBadgeHtml = hasConfidence
-        ? '<div class="pt-0.5"><span class="inline-flex items-center gap-1.5 text-[11px] px-1.5 py-0.5 rounded bg-[var(--background)] border border-[var(--border)] text-[var(--muted-foreground)]">' +
-          '<span class="uppercase tracking-wider text-[10px]">Recommendation:</span>' +
-          '<span class="font-mono font-semibold text-[var(--foreground)]">' + optConfidencePct + "%</span>" +
-          renderConfidenceStarsHtml(optConfidencePct) +
-          "</span></div>"
-        : "";
+      const confidencePillHtml = hasConfidence ? renderConfidencePillHtml(optConfidencePct) : "";
       const attributesPillsHtml = hasAttributes
-        ? '<div class="mdo-option-attributes pt-0.5 flex flex-wrap gap-1.5">' +
+        ? '<div class="mdo-option-attributes pt-1 flex flex-wrap gap-1.5">' +
           attrEntries.map(([attrKey, attrVal]) =>
-            '<span class="mdo-attr-pill inline-flex items-center gap-1 text-[11px] px-1.5 py-0.5 rounded bg-[var(--background)] border border-[var(--border)] text-[var(--muted-foreground)]">' +
+            '<span class="mdo-attr-pill">' +
             '<span class="uppercase tracking-wider text-[10px]">' + escapeHtml(attrKey) + ":</span>" +
             '<span class="font-mono font-semibold text-[var(--foreground)]">' + escapeHtml(String(attrVal)) + "</span>" +
             "</span>"
@@ -703,9 +688,11 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
       const hoverTitle = d.type === "boolean" ? (optId === "false" ? "¬ " + d.label : d.label) : opt.label;
       const hoverCard = document.getElementById("option-hover-card");
       hoverCard.innerHTML =
-        '<div class="space-y-0.5' + headerDividerClass + '">' +
-        '<div class="font-semibold">' + escapeHtml(hoverTitle) + "</div>" +
-        confidenceBadgeHtml +
+        '<div class="space-y-1' + headerDividerClass + '">' +
+        '<div class="flex items-start justify-between gap-2">' +
+          '<div class="font-semibold">' + escapeHtml(hoverTitle) + "</div>" +
+          confidencePillHtml +
+        "</div>" +
         attributesPillsHtml +
         (hasSummary ? '<div class="text-[var(--muted-foreground)]">' + escapeHtml(opt.summary) + "</div>" : "") + "</div>" +
         bannerHtml + detailsHtml + prosHtml + consHtml + constraintsHtml;
@@ -769,30 +756,75 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
             (isImpliedVal ? ' <span class="mdo-opt-implied-hint text-[10px]">(implied)</span>' : "")
           : '<span class="text-[var(--muted-foreground)] italic">Undecided</span>';
         const clearBtnHtml = d.selected !== null && !isLocked
-          ? '<button type="button" data-clear-decision="' + escapeHtml(decisionId) + '" class="px-2 py-0.5 rounded border border-[var(--border)] bg-[var(--card)] text-[11px]">Clear</button>'
+          ? '<button type="button" data-clear-decision="' + escapeHtml(decisionId) + '" class="mdo-popover-clear-btn">Clear</button>'
           : "";
 
-        let chipsHtml = "";
-        if (dom.count <= 12 && Array.isArray(dom.values)) {
+        const isSmallDomain = dom.count <= 8 && Array.isArray(dom.values);
+        let bodyHtml = "";
+        if (isSmallDomain) {
           const viableSet = Array.isArray(bounds.viableValues) ? new Set(bounds.viableValues) : null;
-          chipsHtml = '<div class="flex flex-wrap gap-1 pt-1">' +
+          const chipsHtml = '<div class="flex flex-wrap gap-1.5">' +
             dom.values.map((v) => {
               const isSel = activeNum === v;
               const isImp = isSel && isImpliedVal;
               const isExp = isSel && !isImp;
               const isFeasible = viableSet ? viableSet.has(v) : (v >= bounds.min && v <= bounds.max);
               const chipCls = isExp
-                ? "mdo-option-selected font-semibold border-[var(--success)]"
+                ? "mdo-option-selected"
                 : isImp
-                  ? "mdo-option-implied font-semibold"
+                  ? "mdo-option-implied"
                   : !isFeasible
-                    ? "opacity-50"
+                    ? "opacity-45"
                     : "";
               return '<button type="button" data-pick-decision="' + escapeHtml(decisionId) + '" data-pick-number="' + escapeHtml(String(v)) + '" ' +
                 (isLocked ? 'data-disabled-opt="true" ' : "") +
-                'class="px-2 py-0.5 rounded border border-[var(--border)] font-mono text-[11px] ' + chipCls + '">' +
+                'class="mdo-numeric-chip ' + chipCls + '">' +
                 escapeHtml(String(v)) + (!isFeasible ? " !" : "") + "</button>";
             }).join("") +
+            "</div>";
+          bodyHtml = '<div class="px-3 py-2.5">' + chipsHtml + "</div>";
+        } else {
+          let feasibleStartPct = 0;
+          let feasibleWidthPct = 100;
+          if (sliderMode === "value") {
+            const span = sliderMax - sliderMin;
+            if (span > 0) {
+              feasibleStartPct = Math.max(0, Math.min(100, ((bounds.min - sliderMin) / span) * 100));
+              const feasibleEndPct = Math.max(feasibleStartPct, Math.min(100, ((bounds.max - sliderMin) / span) * 100));
+              feasibleWidthPct = feasibleEndPct - feasibleStartPct;
+            }
+          } else if (Array.isArray(dom.values) && dom.values.length > 1) {
+            const span = dom.values.length - 1;
+            const loIdx = Math.max(0, dom.values.findIndex((v) => v >= bounds.min));
+            let hiIdx = span;
+            for (let i = dom.values.length - 1; i >= 0; i -= 1) {
+              if (dom.values[i] <= bounds.max) { hiIdx = i; break; }
+            }
+            feasibleStartPct = Math.max(0, Math.min(100, (loIdx / span) * 100));
+            const feasibleEndPct = Math.max(feasibleStartPct, Math.min(100, (hiIdx / span) * 100));
+            feasibleWidthPct = feasibleEndPct - feasibleStartPct;
+          }
+          const feasibleLabel = bounds.min === bounds.max
+            ? String(bounds.min)
+            : String(bounds.min) + "–" + String(bounds.max);
+          bodyHtml =
+            '<div class="px-3 py-2.5 space-y-2">' +
+              '<div class="flex items-center justify-between gap-2">' +
+                '<span data-numeric-readout="' + escapeHtml(decisionId) + '">' + valueReadout + "</span>" +
+                '<div class="inline-flex items-center gap-1">' +
+                  '<button type="button" data-numeric-step="dec" data-decision-id="' + escapeHtml(decisionId) + '" ' + (prevVal === null ? "disabled " : "") + 'class="mdo-popover-step-btn px-2 py-0.5 rounded border border-[var(--border)] bg-[var(--card)] font-mono font-semibold' + (prevVal === null ? " opacity-40 cursor-not-allowed" : "") + '">−</button>' +
+                  '<button type="button" data-numeric-step="inc" data-decision-id="' + escapeHtml(decisionId) + '" ' + (nextVal === null ? "disabled " : "") + 'class="mdo-popover-step-btn px-2 py-0.5 rounded border border-[var(--border)] bg-[var(--card)] font-mono font-semibold' + (nextVal === null ? " opacity-40 cursor-not-allowed" : "") + '">+</button>' +
+                "</div>" +
+              "</div>" +
+              '<div class="mdo-numeric-slider-wrap">' +
+                '<div class="mdo-numeric-slider-track">' +
+                  '<div class="mdo-numeric-slider-feasible" style="left:' + feasibleStartPct.toFixed(2) + '%;width:' + feasibleWidthPct.toFixed(2) + '%"></div>' +
+                "</div>" +
+                '<input type="range" class="mdo-numeric-slider" data-numeric-slider="' + escapeHtml(decisionId) + '" data-slider-mode="' + sliderMode + '" min="' + escapeHtml(String(sliderMin)) + '" max="' + escapeHtml(String(sliderMax)) + '" step="' + escapeHtml(String(sliderStep)) + '" value="' + escapeHtml(String(sliderVal)) + '" aria-label="Slider for ' + escapeHtml(d.label) + '"' + (isLocked ? " disabled" : "") + " />" +
+              "</div>" +
+              '<div class="flex items-center justify-between">' +
+                '<span class="mdo-numeric-feasible-label">feasible ' + escapeHtml(feasibleLabel) + "</span>" +
+              "</div>" +
             "</div>";
         }
 
@@ -806,27 +838,11 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
         menu.innerHTML =
           '<div class="px-3 py-2 mdo-popover-header flex items-center justify-between gap-2">' +
             '<span class="font-semibold truncate">' + escapeHtml(d.label) + "</span>" +
-            '<span class="font-mono text-[11px] text-[var(--muted-foreground)] shrink-0">[' + escapeHtml(String(bounds.min)) + ", " + escapeHtml(String(bounds.max)) + "]</span>" +
+            clearBtnHtml +
           "</div>" +
           rationaleHtml +
           conflictHtml +
-          '<div class="px-3 py-2.5 space-y-2">' +
-            '<div class="flex items-center justify-between gap-2">' +
-              '<div class="inline-flex items-center gap-1.5">' +
-                '<button type="button" data-numeric-step="dec" data-decision-id="' + escapeHtml(decisionId) + '" ' + (prevVal === null ? "disabled " : "") + 'class="mdo-popover-step-btn px-2 py-0.5 rounded border border-[var(--border)] bg-[var(--card)] font-mono font-semibold' + (prevVal === null ? " opacity-40 cursor-not-allowed" : "") + '">−</button>' +
-                '<span class="min-w-[3.5rem] text-center">' + valueReadout + "</span>" +
-                '<button type="button" data-numeric-step="inc" data-decision-id="' + escapeHtml(decisionId) + '" ' + (nextVal === null ? "disabled " : "") + 'class="mdo-popover-step-btn px-2 py-0.5 rounded border border-[var(--border)] bg-[var(--card)] font-mono font-semibold' + (nextVal === null ? " opacity-40 cursor-not-allowed" : "") + '">+</button>' +
-              "</div>" +
-              clearBtnHtml +
-            "</div>" +
-            '<input type="range" class="mdo-numeric-slider w-full accent-[var(--primary)]" data-numeric-slider="' + escapeHtml(decisionId) + '" data-slider-mode="' + sliderMode + '" min="' + escapeHtml(String(sliderMin)) + '" max="' + escapeHtml(String(sliderMax)) + '" step="' + escapeHtml(String(sliderStep)) + '" value="' + escapeHtml(String(sliderVal)) + '" aria-label="Slider for ' + escapeHtml(d.label) + '"' + (isLocked ? " disabled" : "") + " />" +
-            '<div class="flex items-center justify-between text-[10px] font-mono text-[var(--muted-foreground)]">' +
-              '<span>min ' + escapeHtml(String(dom.min)) + "</span>" +
-              '<span>feasible [' + escapeHtml(String(bounds.min)) + ", " + escapeHtml(String(bounds.max)) + "]</span>" +
-              '<span>max ' + escapeHtml(String(dom.max)) + "</span>" +
-            "</div>" +
-            chipsHtml +
-          "</div>" +
+          bodyHtml +
           '<div class="px-3 py-2 mdo-popover-header border-t border-[var(--border)] border-b-0 flex items-center justify-between gap-2">' +
             '<button type="button" data-lock="' + escapeHtml(decisionId) + '" aria-label="' + escapeHtml(lockTitle) + '" title="' + escapeHtml(lockTitle) + '" ' + (!isLocked && !lockCheck.canLock ? "disabled " : "") + 'class="px-2 py-1.5 rounded border border-[var(--border)] bg-[var(--card)] inline-flex items-center justify-center' + (!isLocked && !lockCheck.canLock ? " opacity-45 cursor-not-allowed" : "") + '">' + (isLocked ? UNLOCK_ICON_SVG : LOCK_ICON_SVG) + "</button>" +
             '<div class="flex gap-1.5"><button type="button" data-comment-decision="' + escapeHtml(decisionId) + '" class="px-2 py-1 rounded border border-[var(--border)] bg-[var(--card)]">Comment</button>' +
@@ -868,14 +884,12 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
               ? IMPLIED_ICON_SVG
               : (candidateCheck.wouldConflict ? "!" : "");
         const pct = confidencePctMap ? confidencePctMap[optId] : null;
-        const starsHtml = typeof pct === "number" ? renderConfidenceStarsHtml(pct) : "";
-        const statusHint = canDeselect
-          ? '<span class="mdo-opt-deselect-hint text-[10px] font-normal shrink-0">Click to clear</span>'
-          : (isImpliedOpt || (impliedTargets.has(optId) && !isSelected)
-            ? '<span class="mdo-opt-implied-hint text-[10px] font-normal shrink-0">Implied</span>'
-            : "");
-        const rightHint = starsHtml || statusHint
-          ? '<span class="flex items-center gap-1.5 shrink-0">' + statusHint + starsHtml + "</span>"
+        const pctPillHtml = typeof pct === "number" ? renderConfidencePillHtml(pct) : "";
+        const statusHint = (isImpliedOpt || (impliedTargets.has(optId) && !isSelected))
+          ? '<span class="mdo-opt-implied-hint text-[10px] font-normal shrink-0">Implied</span>'
+          : "";
+        const rightHint = pctPillHtml || statusHint
+          ? '<span class="flex items-center gap-1.5 shrink-0">' + statusHint + pctPillHtml + "</span>"
           : "";
         const rowLabel = d.type === "boolean" ? (optId === "false" ? "¬ " + d.label : d.label) : opt.label;
         return '<button type="button" data-pick-decision="' + escapeHtml(decisionId) + '" data-pick-option="' + escapeHtml(optId) + '" ' +
@@ -883,7 +897,7 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
           (isImpliedOpt ? 'data-implied-opt="true" ' : "") +
           (canDeselect ? 'title="Click again to leave undecided" ' : isImpliedOpt ? 'title="Implied by constraints (click to select explicitly)" ' : "") +
           (isLocked ? 'data-disabled-opt="true" ' : "") +
-          'class="option-row mdo-option-row ' + (canDeselect ? "mdo-option-toggleable " : "") + 'w-full text-left px-3 py-2 flex items-center justify-between gap-2 ' + rowBg + '">' +
+          'class="option-row mdo-option-row ' + (canDeselect ? "mdo-option-toggleable " : "") + 'w-full text-left px-2.5 py-1.5 flex items-center justify-between gap-2 ' + rowBg + '">' +
           '<span class="flex items-center gap-2 min-w-0"><span class="w-4 shrink-0 inline-flex items-center justify-center">' + sym + '</span><span class="truncate">' + escapeHtml(rowLabel) + '</span></span>' +
           rightHint + "</button>";
       }).join("");
@@ -891,13 +905,16 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
       const rationaleHtml = d.rationale && d.rationale.trim()
         ? '<div class="px-3 py-1.5 text-[11px] text-[var(--muted-foreground)] border-b border-[var(--border)] bg-[var(--background)]">' + escapeHtml(d.rationale.trim()) + "</div>"
         : "";
+      const clearHeaderBtn = d.selected !== null && !isLocked
+        ? '<button type="button" data-clear-decision="' + escapeHtml(decisionId) + '" class="mdo-popover-clear-btn">Clear</button>'
+        : "";
       const lockCheck = isLocked ? { canLock: true, reason: null } : activeOptId ? canLockDecision(meta, decisionId, activeOptId) : { canLock: false, reason: "Select an option first." };
       const lockTitle = isLocked ? "Unlock choice" : lockCheck.canLock ? "Lock choice" : (lockCheck.reason || "Select an option first.");
       const menu = document.getElementById("decision-menu");
       menu.innerHTML =
-        '<div class="px-3 py-2 mdo-popover-header flex items-center justify-between"><span class="font-semibold truncate">' + escapeHtml(d.label) + "</span></div>" +
+        '<div class="px-3 py-2 mdo-popover-header flex items-center justify-between gap-2"><span class="font-semibold truncate">' + escapeHtml(d.label) + "</span>" + clearHeaderBtn + "</div>" +
         rationaleHtml +
-        '<div id="decision-options-list" class="divide-y divide-[var(--border)]">' + rowsHtml + "</div>" +
+        '<div id="decision-options-list" class="p-1.5 space-y-0.5">' + rowsHtml + "</div>" +
         '<div class="px-3 py-2 mdo-popover-header border-t border-[var(--border)] border-b-0 flex items-center justify-between gap-2">' +
           '<button type="button" data-lock="' + escapeHtml(decisionId) + '" aria-label="' + escapeHtml(lockTitle) + '" title="' + escapeHtml(lockTitle) + '" ' + (!isLocked && !lockCheck.canLock ? "disabled " : "") + 'class="px-2 py-1.5 rounded border border-[var(--border)] bg-[var(--card)] inline-flex items-center justify-center' + (!isLocked && !lockCheck.canLock ? " opacity-45 cursor-not-allowed" : "") + '">' + (isLocked ? UNLOCK_ICON_SVG : LOCK_ICON_SVG) + "</button>" +
           '<div class="flex gap-1.5"><button type="button" data-comment-decision="' + escapeHtml(decisionId) + '" class="px-2 py-1 rounded border border-[var(--border)] bg-[var(--card)]">Comment</button>' +
@@ -1601,21 +1618,94 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
       return true;
     }
 
-    function handleSliderMutation(targetEl) {
+    function resolveSliderNumericValue(targetEl) {
       const sliderEl = targetEl && typeof targetEl.closest === "function"
         ? targetEl.closest("[data-numeric-slider]")
         : (targetEl && typeof targetEl.getAttribute === "function" && targetEl.getAttribute("data-numeric-slider") ? targetEl : null);
-      if (!sliderEl || sliderEl.disabled) return false;
+      if (!sliderEl || sliderEl.disabled) return null;
       const decId = sliderEl.getAttribute("data-numeric-slider");
       const d = decId ? parsedAst.metadata.decisions[decId] : null;
-      if (!d || d.status === "locked" || !isNumericDecision(d)) return false;
+      if (!d || d.status === "locked" || !isNumericDecision(d)) return null;
       const dom = getNumericDomainInfo(d);
       const rawNum = Number(sliderEl.value);
-      if (!Number.isFinite(rawNum)) return false;
-      const chosenVal = sliderEl.getAttribute("data-slider-mode") === "index"
+      if (!Number.isFinite(rawNum)) return null;
+      const rawVal = sliderEl.getAttribute("data-slider-mode") === "index"
         ? getNumericValueAtIndex(dom, Math.max(0, Math.min(dom.count - 1, Math.round(rawNum))))
         : rawNum;
-      if (!isNumericDecisionValueValid(d, chosenVal)) return false;
+      const resolved = parsedAst.constraintGraph && parsedAst.constraintGraph.resolved;
+      const bounds = resolved && resolved.numericBounds && resolved.numericBounds[decId]
+        ? resolved.numericBounds[decId]
+        : { min: dom.min, max: dom.max };
+      let chosenVal = rawVal;
+      if (Array.isArray(bounds.viableValues) && bounds.viableValues.length > 0) {
+        let best = bounds.viableValues[0];
+        let bestDist = Math.abs(best - rawVal);
+        for (let i = 1; i < bounds.viableValues.length; i += 1) {
+          const dist = Math.abs(bounds.viableValues[i] - rawVal);
+          if (dist < bestDist) {
+            best = bounds.viableValues[i];
+            bestDist = dist;
+          }
+        }
+        chosenVal = best;
+      } else if (typeof bounds.min === "number" && typeof bounds.max === "number" && bounds.min <= bounds.max) {
+        const clamped = Math.max(bounds.min, Math.min(bounds.max, rawVal));
+        if (Array.isArray(dom.values) && dom.values.length > 0) {
+          const inBounds = dom.values.filter((v) => v >= bounds.min && v <= bounds.max);
+          if (inBounds.length > 0) {
+            let best = inBounds[0];
+            let bestDist = Math.abs(best - clamped);
+            for (let i = 1; i < inBounds.length; i += 1) {
+              const dist = Math.abs(inBounds[i] - clamped);
+              if (dist < bestDist) {
+                best = inBounds[i];
+                bestDist = dist;
+              }
+            }
+            chosenVal = best;
+          }
+        } else if (dom.scaledStep !== null && dom.step > 0) {
+          const steps = Math.round((clamped - dom.min) / dom.step);
+          const snapped = Number((dom.min + steps * dom.step).toFixed(9));
+          chosenVal = Math.max(bounds.min, Math.min(bounds.max, snapped));
+        } else {
+          chosenVal = clamped;
+        }
+      }
+      if (!isNumericDecisionValueValid(d, chosenVal)) return null;
+      return { sliderEl, decId, d, dom, chosenVal };
+    }
+
+    function handleSliderPreview(targetEl) {
+      const info = resolveSliderNumericValue(targetEl);
+      if (!info) return false;
+      const { sliderEl, decId, dom, chosenVal } = info;
+      const menu = document.getElementById("decision-menu");
+      const readoutEl = menu && typeof menu.querySelector === "function"
+        ? menu.querySelector('[data-numeric-readout="' + decId + '"]')
+        : null;
+      if (readoutEl) {
+        readoutEl.innerHTML = '<span class="font-mono font-semibold text-sm">' + escapeHtml(String(chosenVal)) + "</span>";
+      }
+      if (sliderEl.getAttribute("data-slider-mode") === "index" && Array.isArray(dom.values)) {
+        const idx = dom.values.indexOf(chosenVal);
+        if (idx >= 0) sliderEl.value = String(idx);
+      } else {
+        sliderEl.value = String(chosenVal);
+      }
+      return true;
+    }
+
+    function handleSliderMutation(targetEl) {
+      const info = resolveSliderNumericValue(targetEl);
+      if (!info) return false;
+      const { sliderEl, decId, dom, chosenVal } = info;
+      if (sliderEl.getAttribute("data-slider-mode") === "index" && Array.isArray(dom.values)) {
+        const idx = dom.values.indexOf(chosenVal);
+        if (idx >= 0) sliderEl.value = String(idx);
+      } else {
+        sliderEl.value = String(chosenVal);
+      }
       const wasOpen = state.openMenuDecisionId === decId;
       applyDecisionSelectionChange(decId, chosenVal, wasOpen);
       return true;
@@ -1626,7 +1716,7 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
     });
 
     document.addEventListener("input", (e) => {
-      handleSliderMutation(e.target);
+      handleSliderPreview(e.target);
     });
 
     const WHEN_HOVER_SELECTOR = ".mdo-when-branch-btn[data-decision-ids], .mdo-when-branch-btn[data-decision-id], .mdo-when-group-title[data-decision-ids], .mdo-when-inline-group-trigger[data-decision-id], .mdo-when-inline-badge[data-decision-ids]";
@@ -2453,7 +2543,7 @@ export function renderInteractiveHtml(rawSource, options = {}) {
   </div>
   ${!embeddedHost ? `<div id="viewer-drop-overlay" class="hidden fixed inset-0 z-50 flex items-center justify-center bg-[var(--background)]/85 backdrop-blur-sm pointer-events-none"><div class="rounded-lg border-2 border-dashed border-[var(--primary)] bg-[var(--card)] px-8 py-6 text-center shadow-lg"><div class="text-sm font-semibold text-[var(--foreground)]">Drop a .mdo or .opt.md document to open</div><div class="text-xs text-[var(--muted-foreground)] mt-1">Supports primary .mdo and Markdown-compatible .opt.md files</div></div></div>` : ""}
   <div id="menu-backdrop" class="hidden fixed inset-0 z-40 mdo-backdrop"></div>
-  <div id="decision-menu" class="hidden fixed z-50 w-64 rounded-lg mdo-popover-surface overflow-hidden text-xs"></div>
+  <div id="decision-menu" class="hidden fixed z-50 w-72 rounded-lg mdo-popover-surface overflow-hidden text-xs"></div>
   <div id="option-hover-card" class="hidden fixed z-50 w-80 rounded-lg mdo-popover-surface p-3.5 space-y-2.5 text-xs pointer-events-none"></div>
   ${renderClientScript({ rawSource, highlightReactiveDefault: opts.highlightReactiveDefault, vscodeWebview: opts.vscodeWebview, sidecarMode: opts.sidecarMode, activeFile: opts.activeFile, sidecarFiles: sidecarSelectFiles }, browserRuntimeBundle)}
 </body>
