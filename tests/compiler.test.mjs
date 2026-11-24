@@ -4104,6 +4104,12 @@ test("renderInteractiveHtml downstream 5s Soft Halo Glow Pulse VM — pulses imp
   assert.match(html, /\.mdo-halo-error\s*\{\s*animation:\s*mdoHaloError 1\.66s ease-in-out 3;\s*\}/);
   assert.match(html, /\.mdo-halo-gray\s*\{\s*animation:\s*mdoHaloGray 1\.66s ease-in-out 3;\s*\}/);
   assert.match(html, /\.mdo-halo-text\s*\{[^}]*box-decoration-break:\s*clone;[^}]*-webkit-box-decoration-break:\s*clone;[^}]*background:\s*color-mix\(in srgb,\s*var\(--foreground\)\s*10%,\s*transparent\);[^}]*animation:\s*mdoHaloGray 1\.66s ease-in-out 3;/);
+  // Regression (issue #61): .mdo-halo-* classes must have zero layout impact (no padding, margin, or border-width)
+  const haloRuleMatches = [...html.matchAll(/\.mdo-halo-(?:green|amber|error|gray|text)\s*\{([^}]*)\}/g)];
+  assert.ok(haloRuleMatches.length >= 5, "Expected CSS rules for all .mdo-halo-* classes");
+  for (const [, body] of haloRuleMatches) {
+    assert.doesNotMatch(body, /(?:^|[;\s])(?:padding|margin|border-width|border)(?:-(?:top|right|bottom|left))?\s*:/i, `Halo rule must not shift layout: ${body}`);
+  }
   assert.match(html, /@media \(prefers-reduced-motion: reduce\)\s*\{[\s\S]*?animation:\s*none;/);
 
   const scriptMatch = html.match(/<script>([\s\S]*?)<\/script>/);
