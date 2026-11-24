@@ -792,6 +792,14 @@ export function renderViewerStylesheet(options) {
       background: color-mix(in srgb, var(--warning) 38%, transparent);
       box-shadow: 0 0 0 1px color-mix(in srgb, var(--warning) 75%, transparent);
     }
+    .mdo-decision-pill.mdo-decision-hover-preview.mdo-decision-hover-preview-true,
+    .mdo-decision-pill.mdo-decision-hover-preview.mdo-decision-hover-preview-true .mdo-pill-title {
+      text-decoration: none;
+    }
+    .mdo-decision-pill.mdo-decision-hover-preview.mdo-decision-hover-preview-false,
+    .mdo-decision-pill.mdo-decision-hover-preview.mdo-decision-hover-preview-false .mdo-pill-title {
+      text-decoration: line-through;
+    }
     .mdo-decision-pill {
       display: inline-flex;
       align-items: center;
