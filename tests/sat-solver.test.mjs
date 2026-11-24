@@ -1,5 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import { parseMdoDocument } from "../src/frontmatter.mjs";
 import {
   tokenizeConstraintExpr,
   parseConstraintExpr,
@@ -11,6 +13,7 @@ import {
   solveSatAssignment,
   resolveMdoSatState,
   evaluateOptionCandidate,
+  explicitSelectionsFromResolved,
   canLockDecision,
   formatConstraintExpr,
   getNumericDomainInfo
@@ -708,4 +711,35 @@ test("numeric PB/SAT encoding — one-hot for |D| <= 32 and binary + [min, max] 
     {}
   );
   assert.equal(satRes.satisfiable, false);
+});
+
+test("evaluateOptionCandidate frees previously implied decisions when testing alternatives (issue #48)", () => {
+  const source = fs.readFileSync(new URL("../examples/pcb-sensor-node.mdo", import.meta.url), "utf8");
+  const meta = parseMdoDocument(source).metadata;
+  meta.decisions.ram.selected = "fram_2mb";
+  meta.decisions.sensors.selected = "env_imu";
+  meta.decisions.mcu.selected = "esp32s3";
+  meta.decisions.battery.selected = null;
+
+  // mcu == esp32s3 => battery != cr2032 (+ budget) implies battery = lipo_1000
+  const resolved = resolveMdoSatState(meta);
+  assert.equal(resolved.isSatisfiable, true);
+  assert.equal(resolved.impliedSelections.battery, "lipo_1000");
+
+  const explicit = explicitSelectionsFromResolved(resolved);
+  assert.deepEqual(explicit, { mcu: "esp32s3", ram: "fram_2mb", sensors: "env_imu", battery: null });
+
+  // Holding the implied battery fixed would wrongly exceed sum(cost_usd) <= 20 for stm32u5 / nrf52840
+  assert.equal(evaluateOptionCandidate(meta, resolved.effectiveSelections, "mcu", "stm32u5").wouldConflict, true);
+
+  // Only explicit selections are held fixed: battery re-implies to cr2032 and both alternatives are feasible
+  for (const opt of ["stm32u5", "nrf52840", "esp32s3"]) {
+    const check = evaluateOptionCandidate(meta, explicit, "mcu", opt);
+    assert.equal(check.wouldConflict, false, `mcu=${opt} should be feasible: ${check.reasons.join("; ")}`);
+  }
+  const switched = resolveMdoSatState(meta, { mcu: "stm32u5" });
+  assert.equal(switched.isSatisfiable, true);
+  assert.equal(switched.effectiveSelections.battery, "cr2032");
+
+  assert.throws(() => explicitSelectionsFromResolved(null), /CRITICAL/);
 });
