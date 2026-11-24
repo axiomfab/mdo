@@ -1030,13 +1030,16 @@ export function renderViewerStylesheet(options) {
       display: inline-flex;
       flex-wrap: wrap;
       align-items: center;
-      gap: 6px;
+      gap: 0;
+      border-radius: 6px;
+      overflow: hidden;
+      background: color-mix(in srgb, var(--foreground) 7%, transparent);
     }
     .mdo-when-branch-btn {
       padding: 2px 9px;
-      border-radius: 6px;
-      border: 1px solid transparent;
-      background: color-mix(in srgb, var(--foreground) 8%, transparent);
+      border-radius: 0;
+      border: none;
+      background: transparent;
       color: var(--vscode-foreground, var(--foreground));
       font-size: 11.5px;
       font-weight: 500;
@@ -1048,14 +1051,16 @@ export function renderViewerStylesheet(options) {
       cursor: pointer;
       transition: background 120ms ease, color 120ms ease;
     }
+    :where(.mdo-when-group-single) .mdo-when-branch-btn {
+      border-radius: 6px;
+      background: color-mix(in srgb, var(--foreground) 7%, transparent);
+    }
     .mdo-when-branch-btn:hover,
     .mdo-when-branch-btn.mdo-when-branch-btn-preview {
       background: color-mix(in srgb, var(--foreground) 18%, transparent);
       color: var(--foreground);
-      border-color: transparent;
     }
     .mdo-when-branch-btn.mdo-when-branch-btn-active {
-      border-color: transparent;
       background: color-mix(in srgb, var(--success) 34%, transparent);
       font-weight: 600;
     }
@@ -1076,6 +1081,9 @@ export function renderViewerStylesheet(options) {
       align-items: stretch;
       gap: 5px;
       width: 100%;
+      border-radius: 0;
+      overflow: visible;
+      background: transparent;
     }
     .mdo-when-branch-btn.mdo-when-branch-formula {
       width: 100%;
