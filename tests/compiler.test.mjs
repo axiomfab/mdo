@@ -1301,7 +1301,7 @@ HTTP details.
   assert.equal(branchBtn0.classList.contains("mdo-when-branch-btn-active"), true);
 });
 
-test("renderInteractiveHtml When branch/condition chip VM — selects decision option on click, respects lock/conflict guards, and styles inline variants consistently", () => {
+test("renderInteractiveHtml When branch/condition chip VM — previews branch content on click without mutating decision selection, and styles inline variants consistently", () => {
   const doc = `---
 title: "When Chip Select VM"
 version: "0.1.0"
@@ -1405,25 +1405,45 @@ Locked branch.
     "data-option-id": "butter",
     "data-when-group": "when-group-0",
     "data-when-branch": "when-group-0:0",
-  });
+  }, ["mdo-when-branch-btn"]);
   const fatOliveBtn = makeMockNode({
     "data-decision-id": "fat",
     "data-option-id": "olive_oil",
     "data-when-group": "when-group-0",
     "data-when-branch": "when-group-0:1",
-  });
+  }, ["mdo-when-branch-btn"]);
   const toastBtn = makeMockNode({
     "data-decision-id": "toast_side",
     "data-option-id": "true",
     "data-when-group": "when-group-1",
     "data-when-branch": "when-group-1:0",
-  });
+  }, ["mdo-when-branch-btn"]);
   const lockedBtn = makeMockNode({
     "data-decision-id": "locked_choice",
     "data-option-id": "b",
     "data-when-group": "when-group-2",
     "data-when-branch": "when-group-2:0",
-  });
+  }, ["mdo-when-branch-btn"]);
+
+  const fatButterPanel = makeMockNode({
+    "data-when-group-panel": "when-group-0",
+    "data-when-branch-panel": "when-group-0:0",
+  }, ["mdo-when-branch-panel", "hidden"]);
+  const fatOlivePanel = makeMockNode({
+    "data-when-group-panel": "when-group-0",
+    "data-when-branch-panel": "when-group-0:1",
+  }, ["mdo-when-branch-panel", "hidden"]);
+  const toastPanel = makeMockNode({
+    "data-when-group-panel": "when-group-1",
+    "data-when-branch-panel": "when-group-1:0",
+  }, ["mdo-when-branch-panel", "hidden"]);
+  const lockedPanel = makeMockNode({
+    "data-when-group-panel": "when-group-2",
+    "data-when-branch-panel": "when-group-2:0",
+  }, ["mdo-when-branch-panel", "hidden"]);
+
+  const allWhenBtns = [fatButterBtn, fatOliveBtn, toastBtn, lockedBtn];
+  const allWhenPanels = [fatButterPanel, fatOlivePanel, toastPanel, lockedPanel];
 
   const getEl = (id) => {
     if (!elements.has(id)) {
@@ -1442,7 +1462,13 @@ Locked branch.
         },
         focus() {},
         getAttribute: () => null,
-        querySelectorAll: () => [],
+        querySelectorAll: (sel) => {
+          if (id === "pane-interactive") {
+            if (sel === "[data-when-branch]") return allWhenBtns;
+            if (sel === "[data-when-branch-panel]") return allWhenPanels;
+          }
+          return [];
+        },
         getBoundingClientRect: () => ({ left: 0, right: 100, top: 0, bottom: 20 }),
       });
     }
@@ -1491,25 +1517,40 @@ Locked branch.
     }
   };
 
-  // Click [Toast] -> sets toast_side = true
+  // Click [Toast] -> previews branch content without mutating toast_side selection
   clickNode(toastBtn);
-  assert.equal(postedMessages.length, 1);
-  assert.equal(postedMessages[0].type, "syncDocument");
-  assert.match(postedMessages[0].edits[0].newText, /true/);
+  assert.equal(postedMessages.length, 0);
+  assert.equal(toastPanel.classList.contains("hidden"), false);
+  assert.equal(toastBtn.classList.contains("mdo-when-branch-btn-active"), true);
+  assert.equal(toastBtn.getAttribute("aria-expanded"), "true");
 
-  // Click [Extra-Virgin Olive Oil (1 tbsp)] -> blocked by constraint !(fat == olive_oil && toast_side == true)
+  // Click [Toast] again -> collapses branch preview
+  clickNode(toastBtn);
+  assert.equal(postedMessages.length, 0);
+  assert.equal(toastPanel.classList.contains("hidden"), true);
+  assert.equal(toastBtn.classList.contains("mdo-when-branch-btn-active"), false);
+  assert.equal(toastBtn.getAttribute("aria-expanded"), "false");
+
+  // Click [Extra-Virgin Olive Oil (1 tbsp)] -> previews branch content without mutating fat selection
   clickNode(fatOliveBtn);
-  assert.equal(postedMessages.length, 1);
+  assert.equal(postedMessages.length, 0);
+  assert.equal(fatOlivePanel.classList.contains("hidden"), false);
+  assert.equal(fatButterPanel.classList.contains("hidden"), true);
+  assert.equal(fatOliveBtn.classList.contains("mdo-when-branch-btn-active"), true);
 
-  // Click [Unsalted Butter (1 tbsp)] -> sets fat = butter
+  // Click [Unsalted Butter (1 tbsp)] -> switches preview to butter branch without mutating fat selection
   clickNode(fatButterBtn);
-  assert.equal(postedMessages.length, 2);
-  assert.equal(postedMessages[1].type, "syncDocument");
-  assert.match(postedMessages[1].edits[0].newText, /butter/);
+  assert.equal(postedMessages.length, 0);
+  assert.equal(fatButterPanel.classList.contains("hidden"), false);
+  assert.equal(fatOlivePanel.classList.contains("hidden"), true);
+  assert.equal(fatButterBtn.classList.contains("mdo-when-branch-btn-active"), true);
+  assert.equal(fatOliveBtn.classList.contains("mdo-when-branch-btn-active"), false);
 
-  // Click locked decision chip -> blocked by lock guard
+  // Click locked decision chip -> previews locked branch content without mutating locked_choice
   clickNode(lockedBtn);
-  assert.equal(postedMessages.length, 2);
+  assert.equal(postedMessages.length, 0);
+  assert.equal(lockedPanel.classList.contains("hidden"), false);
+  assert.equal(lockedBtn.classList.contains("mdo-when-branch-btn-active"), true);
 });
 
 test("renderInteractiveHtml decision menu & hover card VM — formats conflict & constraint formulas with boxed pills", () => {
