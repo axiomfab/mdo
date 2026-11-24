@@ -1945,8 +1945,7 @@ function buildInlineWhenGroupElement(group, groupId, groupInfo, metadata) {
           dataDecisionId: decisionId,
           dataWhenInlineGroupTrigger: decisionId,
           dataWhenInlineGroupTarget: groupId,
-          title: `Depends on ${decisionLabel} (${group.length} variants) — click to choose`,
-          ariaHasPopup: "listbox",
+          title: `Depends on ${decisionLabel} (${group.length} variants)`,
         },
         children: [
           {

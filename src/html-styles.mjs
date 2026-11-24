@@ -800,72 +800,6 @@ export function renderViewerStylesheet(options) {
     .mdo-decision-pill.mdo-decision-hover-preview.mdo-decision-hover-preview-false .mdo-pill-title {
       text-decoration: line-through;
     }
-    @keyframes mdoSweepShimmer {
-      0%   { background-position: 100% 100%; }
-      100% { background-position: 0% 0%; }
-    }
-    .mdo-shimmer-green {
-      background: linear-gradient(
-        135deg,
-        color-mix(in srgb, var(--warning) 36%, transparent) 25%,
-        color-mix(in srgb, var(--success) 54%, transparent) 50%,
-        color-mix(in srgb, var(--warning) 36%, transparent) 75%
-      );
-      background-size: 250% 250%;
-      animation: mdoSweepShimmer 1.6s ease-in-out infinite;
-      box-shadow: 0 0 0 1px color-mix(in srgb, var(--success) 50%, transparent);
-    }
-    .mdo-shimmer-gray {
-      background: linear-gradient(
-        135deg,
-        color-mix(in srgb, var(--warning) 30%, transparent) 25%,
-        color-mix(in srgb, var(--foreground) 20%, transparent) 50%,
-        color-mix(in srgb, var(--warning) 30%, transparent) 75%
-      );
-      background-size: 250% 250%;
-      animation: mdoSweepShimmer 1.6s ease-in-out infinite;
-      color: var(--muted-foreground);
-      text-decoration: line-through;
-      box-shadow: 0 0 0 1px color-mix(in srgb, var(--foreground) 25%, transparent);
-    }
-    .mdo-decision-pill.mdo-decision-hover-preview.mdo-shimmer-green,
-    .mdo-decision-pill.mdo-pill-undecided.mdo-decision-hover-target.mdo-shimmer-green {
-      background: linear-gradient(
-        135deg,
-        color-mix(in srgb, var(--warning) 36%, transparent) 25%,
-        color-mix(in srgb, var(--success) 54%, transparent) 50%,
-        color-mix(in srgb, var(--warning) 36%, transparent) 75%
-      );
-      background-size: 250% 250%;
-      box-shadow: 0 0 0 1px color-mix(in srgb, var(--success) 50%, transparent);
-    }
-    .mdo-decision-pill.mdo-decision-hover-preview.mdo-shimmer-gray,
-    .mdo-decision-pill.mdo-pill-undecided.mdo-decision-hover-target.mdo-shimmer-gray {
-      background: linear-gradient(
-        135deg,
-        color-mix(in srgb, var(--warning) 30%, transparent) 25%,
-        color-mix(in srgb, var(--foreground) 20%, transparent) 50%,
-        color-mix(in srgb, var(--warning) 30%, transparent) 75%
-      );
-      background-size: 250% 250%;
-      box-shadow: 0 0 0 1px color-mix(in srgb, var(--foreground) 25%, transparent);
-    }
-    .mdo-shimmer-green .mdo-pill-title { text-decoration: none; }
-    .mdo-shimmer-gray .mdo-pill-title { text-decoration: line-through; }
-    @media (prefers-reduced-motion: reduce) {
-      .mdo-shimmer-green,
-      .mdo-decision-pill.mdo-decision-hover-preview.mdo-shimmer-green,
-      .mdo-decision-pill.mdo-pill-undecided.mdo-decision-hover-target.mdo-shimmer-green {
-        animation: none;
-        background: color-mix(in srgb, var(--success) 38%, var(--warning) 20%);
-      }
-      .mdo-shimmer-gray,
-      .mdo-decision-pill.mdo-decision-hover-preview.mdo-shimmer-gray,
-      .mdo-decision-pill.mdo-pill-undecided.mdo-decision-hover-target.mdo-shimmer-gray {
-        animation: none;
-        background: color-mix(in srgb, var(--foreground) 18%, var(--warning) 18%);
-      }
-    }
     .mdo-decision-pill {
       display: inline-flex;
       align-items: center;
@@ -1034,10 +968,6 @@ export function renderViewerStylesheet(options) {
     }
     .mdo-value-range { border-style: dashed; color: var(--warning); }
     .mdo-value-resolved { border-style: solid; font-weight: 600; }
-    .mdo-value-chip.mdo-value-hover-preview {
-      border-color: var(--success);
-      box-shadow: 0 0 0 1px color-mix(in srgb, var(--success) 45%, transparent);
-    }
     .mdo-reactive-highlight { border-color: var(--accent); }
     mdo-when { display: inline; }
     mdo-when[data-layout="block"] { display: block; margin: 0.5rem 0; }
@@ -1288,7 +1218,7 @@ export function renderViewerStylesheet(options) {
       font-size: 12.5px;
       font-weight: 500;
       line-height: 1.35;
-      cursor: pointer;
+      cursor: default;
     }
     .mdo-when-inline-group-trigger.mdo-when-inline-group-code {
       font-family: var(--monaco-monospace-font, var(--vscode-editor-font-family, "SF Mono", Monaco, Menlo, Consolas, "Ubuntu Mono", "Liberation Mono", "DejaVu Sans Mono", "Courier New", monospace));

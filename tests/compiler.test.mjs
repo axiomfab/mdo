@@ -2282,9 +2282,13 @@ Potatoes (<Decision id="potatoes" />): <When expr="potatoes == none">No prep.</W
   for (const fn of documentListeners.mouseout || []) fn({ target: groupTrigger, relatedTarget: null });
   assert.equal(decisionPill.classList.contains("mdo-decision-hover-target"), false);
 
-  // 2. Clicking the collapsed inline group badge opens the linked decision dropdown menu
-  for (const fn of documentListeners.click || []) fn({ target: groupTrigger });
+  // 2. Clicking the collapsed inline group badge does NOT open a selection dropdown;
+  // clicking the <Decision> pill itself opens the dropdown menu
   const menu = getEl("decision-menu");
+  for (const fn of documentListeners.click || []) fn({ target: groupTrigger });
+  assert.equal(menu.innerHTML, "");
+
+  for (const fn of documentListeners.click || []) fn({ target: decisionPill });
   assert.equal(menu.classList.contains("hidden"), false);
   assert.match(menu.innerHTML, /data-pick-decision="potatoes"/);
 
@@ -3691,7 +3695,7 @@ test("renderInteractiveHtml single-row toolbar VM — borderless underline tabs,
   assert.equal(elements.get("btn-redo").disabled, false);
 });
 
-test("renderInteractiveHtml hover shimmer VM — shows diagonal sweeping shimmer on directly hovered and SAT/PB-implied chips (issue #50)", () => {
+test("renderInteractiveHtml hover simplification VM — removes shimmer/live-implication preview (issue #52)", () => {
   const shimmerDoc = [
     "---",
     'title: "Hover Shimmer Spec"',
@@ -3761,11 +3765,10 @@ test("renderInteractiveHtml hover shimmer VM — shows diagonal sweeping shimmer
   ].join("\n");
 
   const html = renderInteractiveHtml(shimmerDoc);
-  assert.match(html, /@keyframes mdoSweepShimmer\s*\{/);
-  assert.match(html, /\.mdo-shimmer-green\s*\{[^}]*linear-gradient\(\s*135deg,[^}]*animation:\s*mdoSweepShimmer 1\.6s ease-in-out infinite;/s);
-  assert.match(html, /\.mdo-shimmer-gray\s*\{[^}]*linear-gradient\(\s*135deg,[^}]*text-decoration:\s*line-through;/s);
-  assert.match(html, /@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{[^}]*\.mdo-shimmer-green/s);
-  assert.match(html, /\.mdo-value-chip\.mdo-value-hover-preview\s*\{/);
+  assert.doesNotMatch(html, /@keyframes mdoSweepShimmer\s*\{/);
+  assert.doesNotMatch(html, /\.mdo-shimmer-green\s*\{/);
+  assert.doesNotMatch(html, /\.mdo-shimmer-gray\s*\{/);
+  assert.doesNotMatch(html, /\.mdo-value-chip\.mdo-value-hover-preview\s*\{/);
 
   const scriptMatch = html.match(/<script>([\s\S]*?)<\/script>/);
   assert.ok(scriptMatch, "Expected inline runtime script");
@@ -3900,50 +3903,40 @@ test("renderInteractiveHtml hover shimmer VM — shows diagonal sweeping shimmer
 
   vm.runInContext(scriptMatch[1], ctx);
 
-  // Hovering "Pro" branch previews direct choice + all downstream SAT/PB implications
+  // Hovering "Pro" branch previews only the directly linked choice label without shimmer or downstream SAT/PB mutation
   for (const fn of documentListeners.mouseover || []) fn({ target: branchBtnPro });
 
-  // 1. Directly hovered select chip: Pro Plan + green shimmer
+  // 1. Directly hovered select chip: Pro Plan label preview, no shimmer
   assert.equal(tierLabel.textContent, "Pro Plan");
-  assert.equal(tierPill.classList.contains("mdo-shimmer-green"), true);
+  assert.equal(tierPill.classList.contains("mdo-shimmer-green"), false);
 
-  // 2. Implied choice chip: Dedicated EU + green shimmer
-  assert.equal(regionLabel.textContent, "Dedicated EU");
-  assert.equal(regionPill.classList.contains("mdo-shimmer-green"), true);
+  // 2. Downstream choice chip remains untouched
+  assert.equal(regionLabel.textContent, "Region?");
+  assert.equal(regionPill.classList.contains("mdo-shimmer-green"), false);
 
-  // 3. Implied integer chip: narrowed to 5 + green shimmer on numeric pill
-  assert.equal(replicasLabel.textContent, "5");
-  assert.equal(replicasOuterPill.classList.contains("mdo-shimmer-green"), true);
+  // 3. Downstream integer chip remains untouched
+  assert.equal(replicasLabel.textContent, "Replicas?");
+  assert.equal(replicasOuterPill.classList.contains("mdo-shimmer-green"), false);
 
-  // 4. Implied boolean true: label without '?' + green shimmer
-  assert.equal(slaLabel.textContent, "99.99% SLA");
-  assert.equal(slaPill.classList.contains("mdo-shimmer-green"), true);
-  assert.equal(slaPill.classList.contains("mdo-decision-hover-preview-true"), true);
+  // 4. Downstream boolean true chip remains untouched
+  assert.equal(slaLabel.textContent, "99.99% SLA?");
+  assert.equal(slaPill.classList.contains("mdo-shimmer-green"), false);
+  assert.equal(slaPill.classList.contains("mdo-decision-hover-preview-true"), false);
 
-  // 5. Implied boolean false: label without '?' + gray strikethrough shimmer
-  assert.equal(adsLabel.textContent, "Sponsored Ads");
-  assert.equal(adsPill.classList.contains("mdo-shimmer-gray"), true);
-  assert.equal(adsPill.classList.contains("mdo-decision-hover-preview-false"), true);
+  // 5. Downstream boolean false chip remains untouched
+  assert.equal(adsLabel.textContent, "Sponsored Ads?");
+  assert.equal(adsPill.classList.contains("mdo-shimmer-gray"), false);
+  assert.equal(adsPill.classList.contains("mdo-decision-hover-preview-false"), false);
 
-  // 6. Affected <Value> chip updates live to scalar 50 with preview highlight
-  assert.equal(valueChip.textContent, "50");
-  assert.equal(valueChip.classList.contains("mdo-value-hover-preview"), true);
+  // 6. <Value> chip remains untouched
+  assert.equal(valueChip.textContent, "10–50");
+  assert.equal(valueChip.classList.contains("mdo-value-hover-preview"), false);
 
-  // Leaving restores all original labels, values, and removes shimmer/preview classes
+  // Leaving restores original label on directly hovered pill
   for (const fn of documentListeners.mouseout || []) fn({ target: branchBtnPro, relatedTarget: null });
 
   assert.equal(tierLabel.textContent, "Service Tier?");
-  assert.equal(tierPill.classList.contains("mdo-shimmer-green"), false);
-  assert.equal(regionLabel.textContent, "Region?");
-  assert.equal(regionPill.classList.contains("mdo-shimmer-green"), false);
-  assert.equal(replicasLabel.textContent, "Replicas?");
-  assert.equal(replicasOuterPill.classList.contains("mdo-shimmer-green"), false);
-  assert.equal(slaLabel.textContent, "99.99% SLA?");
-  assert.equal(slaPill.classList.contains("mdo-shimmer-green"), false);
-  assert.equal(adsLabel.textContent, "Sponsored Ads?");
-  assert.equal(adsPill.classList.contains("mdo-shimmer-gray"), false);
-  assert.equal(valueChip.textContent, "10–50");
-  assert.equal(valueChip.classList.contains("mdo-value-hover-preview"), false);
+  assert.equal(tierPill.classList.contains("mdo-decision-hover-preview"), false);
 });
 
 
