@@ -629,7 +629,11 @@ test("html-styles & native Markdown preview layout — happy path & failure path
   // #45 / #46: Unified Amber-Dot + Left-Accent Soft Chips with C1 Neutral Hover + Steady Amber & flush alignment
   assert.match(html, /mdo-when-group\s*\{[^}]*margin:\s*12px 0 12px -12px;[^}]*padding:\s*6px 12px 6px 10px;[^}]*border-left:\s*2px solid color-mix\(in srgb,\s*var\(--warning\)\s*75%,\s*transparent\);[^}]*border-radius:\s*0 6px 6px 0;[^}]*background:\s*linear-gradient\(90deg,\s*color-mix\(in srgb,\s*var\(--warning\)\s*6%,\s*transparent\),\s*transparent 65%\);/);
   assert.match(html, /mdo-when-group\.mdo-when-group-preview\s*\{[^}]*border-left-color:\s*color-mix\(in srgb,\s*var\(--foreground\)\s*45%,\s*transparent\);[^}]*background:\s*linear-gradient\(90deg,\s*color-mix\(in srgb,\s*var\(--foreground\)\s*5%,\s*transparent\),\s*transparent 65%\);/);
-  assert.match(html, /\.mdo-when-branch-btn\s*\{[^}]*border-radius:\s*6px;[^}]*border:\s*1px solid transparent;[^}]*background:\s*color-mix\(in srgb,\s*var\(--foreground\)\s*8%,\s*transparent\);/);
+  // #56: Flush contiguous strip (0px gap) for <mdo-when-group> option buttons
+  assert.match(html, /\.mdo-when-group-tabs\s*\{[^}]*display:\s*inline-flex;[^}]*align-items:\s*center;[^}]*gap:\s*0;[^}]*border-radius:\s*6px;[^}]*overflow:\s*hidden;[^}]*background:\s*color-mix\(in srgb,\s*var\(--foreground\)\s*7%,\s*transparent\);/);
+  assert.match(html, /\.mdo-when-branch-btn\s*\{[^}]*border-radius:\s*0;[^}]*border:\s*none;[^}]*background:\s*transparent;/);
+  assert.match(html, /:where\(\.mdo-when-group-single\)\s+\.mdo-when-branch-btn\s*\{[^}]*border-radius:\s*6px;[^}]*background:\s*color-mix\(in srgb,\s*var\(--foreground\)\s*7%,\s*transparent\);/);
+  assert.match(html, /\.mdo-when-group-compound\s+\.mdo-when-group-tabs\s*\{[^}]*gap:\s*5px;[^}]*border-radius:\s*0;[^}]*overflow:\s*visible;[^}]*background:\s*transparent;/);
   assert.match(html, /\.mdo-when-branch-btn:hover,\s*\.mdo-when-branch-btn\.mdo-when-branch-btn-preview\s*\{[^}]*background:\s*color-mix\(in srgb,\s*var\(--foreground\)\s*18%,\s*transparent\);[^}]*color:\s*var\(--foreground\);/);
   assert.match(html, /\.mdo-when-inline-group-preview\s*\{[^}]*background:\s*color-mix\(in srgb,\s*var\(--foreground\)\s*15%,\s*transparent\);[^}]*color:\s*var\(--foreground\);/);
   assert.match(html, /\.mdo-when-preview-spotlight\s*\{[^}]*background:\s*color-mix\(in srgb,\s*var\(--foreground\)\s*15%,\s*transparent\);[^}]*color:\s*var\(--foreground\);/);
