@@ -1349,18 +1349,27 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
     });
 
     function setHighlightedDecisionTarget(decisionId) {
+      const targetId = typeof decisionId === "string" && decisionId ? decisionId : null;
       document.querySelectorAll("[data-decision-trigger].mdo-decision-hover-target").forEach((el) => {
-        if (el.classList) el.classList.remove("mdo-decision-hover-target");
+        if (el.getAttribute("data-decision-trigger") !== targetId && el.classList) {
+          el.classList.remove("mdo-decision-hover-target");
+        }
       });
       document.querySelectorAll("[data-when-inline-group-trigger].mdo-decision-hover-target").forEach((el) => {
-        if (el.classList) el.classList.remove("mdo-decision-hover-target");
+        if (el.getAttribute("data-when-inline-group-trigger") !== targetId && el.classList) {
+          el.classList.remove("mdo-decision-hover-target");
+        }
       });
-      if (typeof decisionId === "string" && decisionId) {
-        document.querySelectorAll('[data-decision-trigger="' + decisionId + '"]').forEach((el) => {
-          if (el.classList) el.classList.add("mdo-decision-hover-target");
+      if (targetId) {
+        document.querySelectorAll('[data-decision-trigger="' + targetId + '"]').forEach((el) => {
+          if (el.classList && !el.classList.contains("mdo-decision-hover-target")) {
+            el.classList.add("mdo-decision-hover-target");
+          }
         });
-        document.querySelectorAll('[data-when-inline-group-trigger="' + decisionId + '"]').forEach((el) => {
-          if (el.classList) el.classList.add("mdo-decision-hover-target");
+        document.querySelectorAll('[data-when-inline-group-trigger="' + targetId + '"]').forEach((el) => {
+          if (el.classList && !el.classList.contains("mdo-decision-hover-target")) {
+            el.classList.add("mdo-decision-hover-target");
+          }
         });
       }
     }

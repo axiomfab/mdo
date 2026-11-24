@@ -653,6 +653,17 @@ test("html-styles & native Markdown preview layout — happy path & failure path
     html,
     /\.mdo-when-inline-group-trigger\.mdo-decision-hover-target\s*\{[^}]*position:\s*relative;[^}]*z-index:\s*10;/
   );
+  // #49: inner decorative spans ignore pointer events and active menu trigger keeps z-index: 45 above #menu-backdrop on hover
+  assert.match(
+    html,
+    /\.mdo-when-inline-group-icon,\s*\.mdo-when-inline-group-count\s*\{[^}]*pointer-events:\s*none;/
+  );
+  const inlineHoverIdx = html.indexOf(".mdo-when-inline-group-trigger.mdo-decision-hover-target");
+  const activeTriggerHoverMatch = html.match(
+    /\.mdo-pill-active-trigger,\s*\.mdo-pill-active-trigger:hover,\s*\.mdo-pill-active-trigger:focus-visible,\s*\.mdo-pill-active-trigger\.mdo-decision-hover-target\s*\{[^}]*position:\s*relative;[^}]*z-index:\s*45;/
+  );
+  assert.ok(activeTriggerHoverMatch && typeof activeTriggerHoverMatch.index === "number");
+  assert.ok(activeTriggerHoverMatch.index > inlineHoverIdx);
 
   const normalized = validateMarkdownPreviewConfig({ fontSize: 14 });
   assert.deepEqual(normalized, { fontFamily: null, fontSize: 14, lineHeight: null });
