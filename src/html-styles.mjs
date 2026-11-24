@@ -130,8 +130,6 @@ export function renderViewerStylesheet(options) {
       --primary-foreground: #ffffff;
       --accent: #3794ff;
       --success: #22c55e;
-      --implied: #14b8a6;
-      --chart-2: #14b8a6;
       --warning: #eab308;
       --error: #ef4444;
       --code-foreground: #d7ba7d;`;
@@ -148,8 +146,6 @@ export function renderViewerStylesheet(options) {
       --primary-foreground: var(--vscode-button-foreground, #ffffff);
       --accent: var(--vscode-textLink-foreground, #3794ff);
       --success: var(--vscode-testing-iconPassed, #22c55e);
-      --implied: #14b8a6;
-      --chart-2: #14b8a6;
       --warning: var(--vscode-editorWarning-foreground, #eab308);
       --error: var(--vscode-errorForeground, #ef4444);
       --code-foreground: var(--vscode-textPreformat-foreground, #d7ba7d);
@@ -175,8 +171,6 @@ export function renderViewerStylesheet(options) {
         --primary-foreground: #ffffff;
         --accent: #0969da;
         --success: #1a7f37;
-        --implied: #0d9488;
-        --chart-2: #0d9488;
         --warning: #9a6700;
         --error: #cf222e;
         --code-foreground: #953800;
@@ -186,8 +180,6 @@ export function renderViewerStylesheet(options) {
     }` : ""}
     ${options.vscodeWebview ? webviewSemanticTokens : ""}
     body.vscode-light, html.light {
-      --implied: #0d9488;
-      --chart-2: #0d9488;
       --mdo-md-rule-border: rgba(0, 0, 0, 0.18);
       --mdo-md-th-border: rgba(0, 0, 0, 0.69);
     }
@@ -746,12 +738,12 @@ export function renderViewerStylesheet(options) {
       background: color-mix(in srgb, var(--success) 44%, transparent);
     }
     .mdo-pill-implied {
-      background: color-mix(in srgb, var(--chart-2, var(--implied, #14b8a6)) 34%, transparent);
+      background: color-mix(in srgb, var(--success) 36%, transparent);
       color: var(--foreground);
       box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
     }
     .mdo-pill-implied:hover {
-      background: color-mix(in srgb, var(--chart-2, var(--implied, #14b8a6)) 42%, transparent);
+      background: color-mix(in srgb, var(--success) 44%, transparent);
     }
     .mdo-pill-undecided {
       background: color-mix(in srgb, var(--warning) 36%, transparent);
@@ -822,12 +814,15 @@ export function renderViewerStylesheet(options) {
       align-items: baseline;
       vertical-align: baseline;
     }
-    .mdo-pill-boolean-false {
+    .mdo-pill-boolean-false,
+    .mdo-pill-implied.mdo-boolean-false {
       background: color-mix(in srgb, var(--foreground) 5%, transparent);
       color: var(--muted-foreground);
       text-decoration: line-through;
+      box-shadow: none;
     }
-    .mdo-pill-boolean-false:hover {
+    .mdo-pill-boolean-false:hover,
+    .mdo-pill-implied.mdo-boolean-false:hover {
       background: color-mix(in srgb, var(--foreground) 9%, transparent);
     }
     .mdo-boolean-false .mdo-pill-title {
@@ -838,8 +833,11 @@ export function renderViewerStylesheet(options) {
       align-items: center;
       justify-content: center;
       flex-shrink: 0;
-      color: var(--chart-2, var(--implied, #14b8a6));
+      color: var(--success);
       line-height: 1;
+    }
+    .mdo-boolean-false .mdo-implied-icon {
+      color: var(--muted-foreground);
     }
     .mdo-conflict-icon {
       display: inline-flex;
@@ -1260,11 +1258,11 @@ export function renderViewerStylesheet(options) {
     .mdo-option-row:hover { background: color-mix(in srgb, var(--foreground) 15%, var(--card)); }
     .mdo-option-selected { background: color-mix(in srgb, var(--success) 16%, var(--card)); }
     .mdo-option-implied {
-      background: color-mix(in srgb, var(--implied, #14b8a6) 11%, color-mix(in srgb, var(--success) 6%, var(--card)));
-      border-left: 2.5px dashed color-mix(in srgb, var(--implied, #14b8a6) 60%, var(--success));
+      background: color-mix(in srgb, var(--success) 16%, var(--card));
+      border-left: 2.5px dashed color-mix(in srgb, var(--success) 65%, transparent);
     }
-    .mdo-opt-implied-sym { color: var(--implied, #14b8a6); }
-    .mdo-opt-implied-hint { color: color-mix(in srgb, var(--implied, #14b8a6) 55%, var(--foreground)); }
+    .mdo-opt-implied-sym { color: var(--success); }
+    .mdo-opt-implied-hint { color: color-mix(in srgb, var(--success) 55%, var(--foreground)); }
     .mdo-option-conflict { background: color-mix(in srgb, var(--error) 18%, var(--card)); }
     .mdo-constraint-conflict-row {
       background: color-mix(in srgb, var(--error) 14%, var(--background));
