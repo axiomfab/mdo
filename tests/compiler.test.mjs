@@ -3691,5 +3691,260 @@ test("renderInteractiveHtml single-row toolbar VM — borderless underline tabs,
   assert.equal(elements.get("btn-redo").disabled, false);
 });
 
+test("renderInteractiveHtml hover shimmer VM — shows diagonal sweeping shimmer on directly hovered and SAT/PB-implied chips (issue #50)", () => {
+  const shimmerDoc = [
+    "---",
+    'title: "Hover Shimmer Spec"',
+    'version: "1.0.0"',
+    "decisions:",
+    "  tier:",
+    '    label: "Service Tier"',
+    "    type: select",
+    "    status: open",
+    "    selected: null",
+    "    options:",
+    "      pro:",
+    '        label: "Pro Plan"',
+    "      free:",
+    '        label: "Free Plan"',
+    "  region:",
+    '    label: "Region"',
+    "    type: select",
+    "    status: open",
+    "    selected: null",
+    "    options:",
+    "      dedicated:",
+    '        label: "Dedicated EU"',
+    "      shared:",
+    '        label: "Shared US"',
+    "  replicas:",
+    '    label: "Replicas"',
+    "    type: integer",
+    "    min: 1",
+    "    max: 5",
+    "    step: 1",
+    "    status: open",
+    "    selected: null",
+    "  sla:",
+    '    label: "99.99% SLA"',
+    "    type: boolean",
+    "    status: open",
+    "    selected: null",
+    "  ads:",
+    '    label: "Sponsored Ads"',
+    "    type: boolean",
+    "    status: open",
+    "    selected: null",
+    "constraints:",
+    '  - "tier == pro => region == dedicated"',
+    '  - "tier == pro => replicas >= 5"',
+    '  - "tier == pro => sla"',
+    '  - "tier == pro => !ads"',
+    "---",
+    "",
+    "# Plan",
+    "",
+    'Tier: <Decision id="tier" />',
+    'Region: <Decision id="region" />',
+    'Replicas: <Decision id="replicas" />',
+    'SLA: <Decision id="sla" />',
+    'Ads: <Decision id="ads" />',
+    'Replica cost: <Value expr="replicas * 10" />',
+    "",
+    '<When expr="tier == pro">',
+    "Pro features active.",
+    "</When>",
+    '<When expr="tier == free">',
+    "Free tier active.",
+    "</When>",
+    "",
+  ].join("\n");
+
+  const html = renderInteractiveHtml(shimmerDoc);
+  assert.match(html, /@keyframes mdoSweepShimmer\s*\{/);
+  assert.match(html, /\.mdo-shimmer-green\s*\{[^}]*linear-gradient\(\s*135deg,[^}]*animation:\s*mdoSweepShimmer 1\.6s ease-in-out infinite;/s);
+  assert.match(html, /\.mdo-shimmer-gray\s*\{[^}]*linear-gradient\(\s*135deg,[^}]*text-decoration:\s*line-through;/s);
+  assert.match(html, /@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{[^}]*\.mdo-shimmer-green/s);
+  assert.match(html, /\.mdo-value-chip\.mdo-value-hover-preview\s*\{/);
+
+  const scriptMatch = html.match(/<script>([\s\S]*?)<\/script>/);
+  assert.ok(scriptMatch, "Expected inline runtime script");
+
+  const makeClassList = (initial = []) => {
+    const set = new Set(initial);
+    return {
+      add: (...names) => names.forEach((n) => set.add(n)),
+      remove: (...names) => names.forEach((n) => set.delete(n)),
+      toggle: (name, force) => {
+        if (force === undefined) {
+          if (set.has(name)) set.delete(name);
+          else set.add(name);
+        } else if (force) set.add(name);
+        else set.delete(name);
+      },
+      contains: (name) => set.has(name),
+    };
+  };
+
+  const makeNode = (attrs = {}, classes = [], textContent = "") => {
+    const map = new Map(Object.entries(attrs));
+    const listeners = {};
+    return {
+      classList: makeClassList(classes),
+      textContent,
+      innerHTML: "",
+      value: "",
+      style: {},
+      getAttribute: (k) => (map.has(k) ? map.get(k) : null),
+      setAttribute: (k, v) => map.set(k, String(v)),
+      removeAttribute: (k) => map.delete(k),
+      closest: () => null,
+      addEventListener: (type, fn) => {
+        listeners[type] = listeners[type] || [];
+        listeners[type].push(fn);
+      },
+      _listeners: listeners,
+      querySelector: () => null,
+      querySelectorAll: () => [],
+      getBoundingClientRect: () => ({ top: 100, left: 100, bottom: 120, right: 200, width: 100, height: 20 }),
+    };
+  };
+
+  const tierLabel = makeNode({}, ["mdo-pill-title"], "Service Tier?");
+  const tierPill = makeNode({ "data-decision-trigger": "tier", "data-decision-id": "tier" }, ["mdo-decision-pill", "mdo-pill-undecided"]);
+  tierPill.querySelector = (sel) => (sel.includes("mdo-pill-title") ? tierLabel : null);
+
+  const regionLabel = makeNode({}, ["mdo-pill-title"], "Region?");
+  const regionPill = makeNode({ "data-decision-trigger": "region", "data-decision-id": "region" }, ["mdo-decision-pill", "mdo-pill-undecided"]);
+  regionPill.querySelector = (sel) => (sel.includes("mdo-pill-title") ? regionLabel : null);
+
+  const replicasLabel = makeNode({}, ["mdo-pill-title"], "Replicas?");
+  const replicasOuterPill = makeNode({ "data-decision-id": "replicas" }, ["mdo-decision-pill", "mdo-numeric-pill", "mdo-pill-undecided"]);
+  const replicasTrigger = makeNode({ "data-decision-trigger": "replicas", "data-decision-id": "replicas" }, ["mdo-numeric-trigger"]);
+  replicasTrigger.querySelector = (sel) => (sel.includes("mdo-pill-title") ? replicasLabel : null);
+  replicasTrigger.closest = (sel) => (sel === ".mdo-decision-pill" ? replicasOuterPill : null);
+
+  const slaLabel = makeNode({}, ["mdo-pill-title"], "99.99% SLA?");
+  const slaPill = makeNode({ "data-decision-trigger": "sla", "data-decision-id": "sla", "data-decision-type": "boolean" }, ["mdo-decision-pill", "mdo-boolean-pill", "mdo-pill-undecided"]);
+  slaPill.querySelector = (sel) => (sel.includes("mdo-pill-title") ? slaLabel : null);
+
+  const adsLabel = makeNode({}, ["mdo-pill-title"], "Sponsored Ads?");
+  const adsPill = makeNode({ "data-decision-trigger": "ads", "data-decision-id": "ads", "data-decision-type": "boolean" }, ["mdo-decision-pill", "mdo-boolean-pill", "mdo-pill-undecided"]);
+  adsPill.querySelector = (sel) => (sel.includes("mdo-pill-title") ? adsLabel : null);
+
+  const valueChip = makeNode({ "data-expression": "replicas * 10" }, ["mdo-value-chip", "mdo-value-range"], "10–50");
+  const valueEl = makeNode({ "data-expression": "replicas * 10" }, ["mdo-value"]);
+  valueEl.querySelector = (sel) => (sel === ".mdo-value-chip" ? valueChip : null);
+
+  const allTriggers = [tierPill, regionPill, replicasTrigger, slaPill, adsPill];
+  const allPills = [tierPill, regionPill, replicasOuterPill, slaPill, adsPill];
+
+  const branchBtnPro = makeNode({
+    "data-decision-id": "tier",
+    "data-option-id": "pro",
+    "data-when-group": "when-group-0",
+    "data-when-branch": "when-group-0:0",
+  }, ["mdo-when-branch-btn"]);
+  branchBtnPro.closest = (sel) => (sel.includes("mdo-when-branch-btn") ? branchBtnPro : null);
+
+  const paneInteractive = makeNode({});
+  paneInteractive.querySelectorAll = (sel) => {
+    if (sel === "[data-when-branch]") return [branchBtnPro];
+    return [];
+  };
+
+  const elements = new Map();
+  const getEl = (id) => {
+    if (id === "pane-interactive") return paneInteractive;
+    if (!elements.has(id)) elements.set(id, makeNode({ id }));
+    return elements.get(id);
+  };
+
+  const documentListeners = {};
+  const ctx = vm.createContext({
+    console,
+    setTimeout,
+    clearTimeout,
+    acquireVsCodeApi: () => ({ postMessage: () => {} }),
+    document: {
+      getElementById: getEl,
+      querySelector: () => null,
+      querySelectorAll: (sel) => {
+        if (sel === '[data-decision-trigger="tier"]') return [tierPill];
+        if (sel === '[data-decision-trigger="region"]') return [regionPill];
+        if (sel === '[data-decision-trigger="replicas"]') return [replicasTrigger];
+        if (sel === '[data-decision-trigger="sla"]') return [slaPill];
+        if (sel === '[data-decision-trigger="ads"]') return [adsPill];
+        if (sel === "mdo-value[data-expression]") return [valueEl];
+        if (sel === ".mdo-value-chip.mdo-value-hover-preview") {
+          return valueChip.classList.contains("mdo-value-hover-preview") ? [valueChip] : [];
+        }
+        if (sel === "[data-decision-trigger].mdo-decision-hover-preview") {
+          return allTriggers.filter((el) => el.classList.contains("mdo-decision-hover-preview"));
+        }
+        if (sel === ".mdo-decision-pill.mdo-decision-hover-preview") {
+          return allPills.filter((el) => el.classList.contains("mdo-decision-hover-preview"));
+        }
+        if (sel === "[data-decision-trigger].mdo-decision-hover-target") {
+          return allTriggers.filter((el) => el.classList.contains("mdo-decision-hover-target"));
+        }
+        return [];
+      },
+      addEventListener: (type, fn) => {
+        documentListeners[type] = documentListeners[type] || [];
+        documentListeners[type].push(fn);
+      },
+    },
+    window: { innerWidth: 1024, innerHeight: 768, location: { search: "" }, addEventListener: () => {} },
+  });
+
+  vm.runInContext(scriptMatch[1], ctx);
+
+  // Hovering "Pro" branch previews direct choice + all downstream SAT/PB implications
+  for (const fn of documentListeners.mouseover || []) fn({ target: branchBtnPro });
+
+  // 1. Directly hovered select chip: Pro Plan + green shimmer
+  assert.equal(tierLabel.textContent, "Pro Plan");
+  assert.equal(tierPill.classList.contains("mdo-shimmer-green"), true);
+
+  // 2. Implied choice chip: Dedicated EU + green shimmer
+  assert.equal(regionLabel.textContent, "Dedicated EU");
+  assert.equal(regionPill.classList.contains("mdo-shimmer-green"), true);
+
+  // 3. Implied integer chip: narrowed to 5 + green shimmer on numeric pill
+  assert.equal(replicasLabel.textContent, "5");
+  assert.equal(replicasOuterPill.classList.contains("mdo-shimmer-green"), true);
+
+  // 4. Implied boolean true: label without '?' + green shimmer
+  assert.equal(slaLabel.textContent, "99.99% SLA");
+  assert.equal(slaPill.classList.contains("mdo-shimmer-green"), true);
+  assert.equal(slaPill.classList.contains("mdo-decision-hover-preview-true"), true);
+
+  // 5. Implied boolean false: label without '?' + gray strikethrough shimmer
+  assert.equal(adsLabel.textContent, "Sponsored Ads");
+  assert.equal(adsPill.classList.contains("mdo-shimmer-gray"), true);
+  assert.equal(adsPill.classList.contains("mdo-decision-hover-preview-false"), true);
+
+  // 6. Affected <Value> chip updates live to scalar 50 with preview highlight
+  assert.equal(valueChip.textContent, "50");
+  assert.equal(valueChip.classList.contains("mdo-value-hover-preview"), true);
+
+  // Leaving restores all original labels, values, and removes shimmer/preview classes
+  for (const fn of documentListeners.mouseout || []) fn({ target: branchBtnPro, relatedTarget: null });
+
+  assert.equal(tierLabel.textContent, "Service Tier?");
+  assert.equal(tierPill.classList.contains("mdo-shimmer-green"), false);
+  assert.equal(regionLabel.textContent, "Region?");
+  assert.equal(regionPill.classList.contains("mdo-shimmer-green"), false);
+  assert.equal(replicasLabel.textContent, "Replicas?");
+  assert.equal(replicasOuterPill.classList.contains("mdo-shimmer-green"), false);
+  assert.equal(slaLabel.textContent, "99.99% SLA?");
+  assert.equal(slaPill.classList.contains("mdo-shimmer-green"), false);
+  assert.equal(adsLabel.textContent, "Sponsored Ads?");
+  assert.equal(adsPill.classList.contains("mdo-shimmer-gray"), false);
+  assert.equal(valueChip.textContent, "10–50");
+  assert.equal(valueChip.classList.contains("mdo-value-hover-preview"), false);
+});
+
 
 
