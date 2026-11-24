@@ -3993,5 +3993,401 @@ test("renderInteractiveHtml hover simplification VM — removes shimmer/live-imp
   assert.equal(tierPill.classList.contains("mdo-decision-hover-preview"), false);
 });
 
+test("renderInteractiveHtml downstream 5s Soft Halo Glow Pulse VM — pulses implied green/gray, narrowed/reopened amber, conflict red, changed <Value>, and newly revealed <When> while excluding trigger (issue #57)", () => {
+  const haloDoc = [
+    "---",
+    'title: "Downstream Halo Spec"',
+    'version: "1.0.0"',
+    "decisions:",
+    "  tier:",
+    '    label: "Service Tier"',
+    "    type: select",
+    "    status: open",
+    "    selected: null",
+    "    options:",
+    "      pro:",
+    '        label: "Pro Plan"',
+    "      free:",
+    '        label: "Free Plan"',
+    "  region:",
+    '    label: "Region"',
+    "    type: select",
+    "    status: open",
+    "    selected: null",
+    "    options:",
+    "      dedicated:",
+    '        label: "Dedicated EU"',
+    "      shared:",
+    '        label: "Shared US"',
+    "  replicas:",
+    '    label: "Replicas"',
+    "    type: integer",
+    "    min: 1",
+    "    max: 5",
+    "    step: 1",
+    "    status: open",
+    "    selected: null",
+    "  workers:",
+    '    label: "Workers"',
+    "    type: integer",
+    "    min: 1",
+    "    max: 10",
+    "    step: 1",
+    "    status: open",
+    "    selected: null",
+    "  sla:",
+    '    label: "99.99% SLA"',
+    "    type: boolean",
+    "    status: open",
+    "    selected: null",
+    "  ads:",
+    '    label: "Sponsored Ads"',
+    "    type: boolean",
+    "    status: open",
+    "    selected: null",
+    "  unrelated:",
+    '    label: "Unrelated"',
+    "    type: select",
+    "    status: open",
+    "    selected: null",
+    "    options:",
+    "      a:",
+    '        label: "Alpha"',
+    "      b:",
+    '        label: "Beta"',
+    "  always_on:",
+    '    label: "Always On"',
+    "    type: select",
+    "    status: locked",
+    '    selected: "yes"',
+    "    options:",
+    "      yes:",
+    '        label: "Yes"',
+    "      no:",
+    '        label: "No"',
+    "constraints:",
+    '  - "tier == pro => region == dedicated"',
+    '  - "tier == pro => replicas >= 5"',
+    '  - "tier == pro => workers >= 3"',
+    '  - "tier == pro => sla"',
+    '  - "tier == pro => !ads"',
+    '  - "sla => !ads"',
+    '  - "replicas >= 5 => sla"',
+    "---",
+    "",
+    "# Plan",
+    "",
+    'Tier: <Decision id="tier" />',
+    'Region: <Decision id="region" />',
+    'Replicas: <Decision id="replicas" />',
+    'Workers: <Decision id="workers" />',
+    'SLA: <Decision id="sla" />',
+    'Ads: <Decision id="ads" />',
+    'Unrelated: <Decision id="unrelated" />',
+    'Always On: <Decision id="always_on" />',
+    'Replica cost: <Value expr="replicas * 10" />',
+    'Static cost: <Value expr="100" />',
+    "",
+    'Inline status: <When expr="tier == pro">Pro inline features enabled.</When>',
+    "",
+    '<When expr="tier == pro">',
+    "",
+    "Pro block features active.",
+    "",
+    "</When>",
+    "",
+    '<When expr="always_on == yes">Always visible text.</When>',
+    "",
+  ].join("\n");
+
+  const html = renderInteractiveHtml(haloDoc);
+
+  // 1. Verify exact CSS rules and reduced-motion fallback
+  assert.match(html, /@keyframes mdoHaloGreen\s*\{/);
+  assert.match(html, /@keyframes mdoHaloAmber\s*\{/);
+  assert.match(html, /@keyframes mdoHaloError\s*\{/);
+  assert.match(html, /@keyframes mdoHaloGray\s*\{/);
+  assert.match(html, /\.mdo-halo-green\s*\{\s*animation:\s*mdoHaloGreen 1\.66s ease-in-out 3;\s*\}/);
+  assert.match(html, /\.mdo-halo-amber\s*\{\s*animation:\s*mdoHaloAmber 1\.66s ease-in-out 3;\s*\}/);
+  assert.match(html, /\.mdo-halo-error\s*\{\s*animation:\s*mdoHaloError 1\.66s ease-in-out 3;\s*\}/);
+  assert.match(html, /\.mdo-halo-gray\s*\{\s*animation:\s*mdoHaloGray 1\.66s ease-in-out 3;\s*\}/);
+  assert.match(html, /\.mdo-halo-text\s*\{[^}]*box-decoration-break:\s*clone;[^}]*-webkit-box-decoration-break:\s*clone;[^}]*background:\s*color-mix\(in srgb,\s*var\(--foreground\)\s*10%,\s*transparent\);[^}]*animation:\s*mdoHaloGray 1\.66s ease-in-out 3;/);
+  assert.match(html, /@media \(prefers-reduced-motion: reduce\)\s*\{[\s\S]*?animation:\s*none;/);
+
+  const scriptMatch = html.match(/<script>([\s\S]*?)<\/script>/);
+  assert.ok(scriptMatch, "Expected inline runtime script");
+
+  const makeClassList = (initial = []) => {
+    const set = new Set(initial);
+    return {
+      add: (...names) => names.forEach((n) => set.add(n)),
+      remove: (...names) => names.forEach((n) => set.delete(n)),
+      toggle: (name, force) => {
+        if (force === undefined) {
+          if (set.has(name)) set.delete(name);
+          else set.add(name);
+        } else if (force) set.add(name);
+        else set.delete(name);
+      },
+      contains: (name) => set.has(name),
+      toArray: () => Array.from(set),
+    };
+  };
+
+  const makeNode = (attrs = {}, classes = [], textContent = "") => {
+    const map = new Map(Object.entries(attrs));
+    const listeners = {};
+    return {
+      classList: makeClassList(classes),
+      textContent,
+      innerHTML: "",
+      value: "",
+      style: {},
+      getAttribute: (k) => (map.has(k) ? map.get(k) : null),
+      setAttribute: (k, v) => map.set(k, String(v)),
+      removeAttribute: (k) => map.delete(k),
+      closest: () => null,
+      addEventListener: (type, fn) => {
+        listeners[type] = listeners[type] || [];
+        listeners[type].push(fn);
+      },
+      removeEventListener: (type, fn) => {
+        if (!listeners[type]) return;
+        listeners[type] = listeners[type].filter((item) => item !== fn);
+      },
+      dispatchEvent: (type) => {
+        for (const fn of (listeners[type] || []).slice()) fn({ type });
+      },
+      _listeners: listeners,
+      querySelector: () => null,
+      querySelectorAll: () => [],
+      getBoundingClientRect: () => ({ top: 100, left: 100, bottom: 120, right: 200, width: 100, height: 20 }),
+    };
+  };
+
+  const parseAttrs = (rawAttrStr) => {
+    const attrs = {};
+    const attrRe = /([a-zA-Z0-9_-]+)="([^"]*)"/g;
+    let m;
+    while ((m = attrRe.exec(rawAttrStr)) !== null) {
+      attrs[m[1]] = m[2]
+        .replace(/&quot;/g, '"')
+        .replace(/&lt;/g, "<")
+        .replace(/&gt;/g, ">")
+        .replace(/&amp;/g, "&");
+    }
+    return attrs;
+  };
+
+  // Live DOM model synchronized from pane-interactive.innerHTML produced by renderMdastToHtml
+  let livePills = new Map();
+  let liveValues = [];
+  let liveActiveWhens = [];
+
+  const syncDomFromHtml = (renderedHtml) => {
+    livePills = new Map();
+    liveValues = [];
+    liveActiveWhens = [];
+
+    // Parse all .mdo-decision-pill elements (<button> or <span>)
+    const pillRe = /<(?:button|span)\b([^>]*class="[^"]*\bmdo-decision-pill\b[^"]*"[^>]*)>/g;
+    let m;
+    while ((m = pillRe.exec(renderedHtml)) !== null) {
+      const attrs = parseAttrs(m[1]);
+      const classes = (attrs.class || "").split(/\s+/).filter(Boolean);
+      const id = attrs["data-decision-id"];
+      if (id) {
+        const node = makeNode(attrs, classes);
+        if (!livePills.has(id)) livePills.set(id, []);
+        livePills.get(id).push(node);
+      }
+    }
+
+    // Parse all <mdo-value ...><span class="mdo-value-chip ...">TEXT</span></mdo-value>
+    const valueRe = /<mdo-value\b([^>]*)><span\b([^>]*)>([\s\S]*?)<\/span><\/mdo-value>/g;
+    while ((m = valueRe.exec(renderedHtml)) !== null) {
+      const outerAttrs = parseAttrs(m[1]);
+      const chipAttrs = parseAttrs(m[2]);
+      const chipClasses = (chipAttrs.class || "").split(/\s+/).filter(Boolean);
+      const chipNode = makeNode(chipAttrs, chipClasses, m[3]);
+      const outerNode = makeNode(outerAttrs, (outerAttrs.class || "").split(/\s+/).filter(Boolean), m[3]);
+      outerNode.querySelector = (sel) => (sel === ".mdo-value-chip" ? chipNode : null);
+      outerNode._chip = chipNode;
+      liveValues.push(outerNode);
+    }
+
+    // Parse all active <mdo-when ... data-active="true" ...>
+    const whenRe = /<mdo-when\b([^>]*)>/g;
+    while ((m = whenRe.exec(renderedHtml)) !== null) {
+      const attrs = parseAttrs(m[1]);
+      if (attrs["data-active"] === "true") {
+        const classes = (attrs.class || "").split(/\s+/).filter(Boolean);
+        liveActiveWhens.push(makeNode(attrs, classes));
+      }
+    }
+  };
+
+  let paneHtml = "";
+  const paneInteractive = makeNode({});
+  Object.defineProperty(paneInteractive, "innerHTML", {
+    get: () => paneHtml,
+    set: (val) => {
+      paneHtml = String(val || "");
+      syncDomFromHtml(paneHtml);
+    },
+  });
+  paneInteractive.querySelectorAll = (sel) => {
+    const pillMatch = sel.match(/^\.mdo-decision-pill\[data-decision-id="([^"]+)"\]$/);
+    if (pillMatch) return livePills.get(pillMatch[1]) || [];
+    if (sel === "mdo-value[data-expression]") return liveValues;
+    if (sel === 'mdo-when[data-active="true"]') return liveActiveWhens;
+    return [];
+  };
+
+  const elements = new Map();
+  const getEl = (id) => {
+    if (id === "pane-interactive") return paneInteractive;
+    if (!elements.has(id)) elements.set(id, makeNode({ id }));
+    return elements.get(id);
+  };
+
+  let nextTimerId = 1;
+  const scheduledTimers = new Map();
+  const clearedTimerIds = [];
+  const fakeSetTimeout = (fn, delay) => {
+    const id = nextTimerId++;
+    scheduledTimers.set(id, { fn, delay });
+    return id;
+  };
+  const fakeClearTimeout = (id) => {
+    clearedTimerIds.push(id);
+    scheduledTimers.delete(id);
+  };
+
+  const documentListeners = {};
+  const ctx = vm.createContext({
+    console,
+    setTimeout: fakeSetTimeout,
+    clearTimeout: fakeClearTimeout,
+    acquireVsCodeApi: () => ({ postMessage: () => {} }),
+    document: {
+      getElementById: getEl,
+      querySelector: () => null,
+      querySelectorAll: () => [],
+      addEventListener: (type, fn) => {
+        documentListeners[type] = documentListeners[type] || [];
+        documentListeners[type].push(fn);
+      },
+    },
+    window: { innerWidth: 1024, innerHeight: 768, location: { search: "" }, addEventListener: () => {} },
+  });
+
+  vm.runInContext(scriptMatch[1], ctx);
+
+  const clickPickOption = (decId, optId) => {
+    const btn = makeNode({ "data-pick-decision": decId, "data-pick-option": optId });
+    btn.closest = (sel) => (sel === "[data-pick-option]" ? btn : null);
+    for (const fn of documentListeners.click || []) fn({ target: btn });
+  };
+
+  const getPill = (id) => (livePills.get(id) || [])[0];
+  const hasAnyHalo = (node) =>
+    ["mdo-halo-green", "mdo-halo-amber", "mdo-halo-error", "mdo-halo-gray", "mdo-halo-text"].some(
+      (cls) => node.classList.contains(cls)
+    );
+
+  // --- Scenario A: Select tier = pro via dropdown ---
+  clickPickOption("tier", "pro");
+
+  // Triggering decision excluded
+  assert.equal(hasAnyHalo(getPill("tier")), false, "Triggering decision tier must NOT pulse");
+  // Unchanged decisions excluded
+  assert.equal(hasAnyHalo(getPill("unrelated")), false, "Unchanged decision unrelated must NOT pulse");
+  assert.equal(hasAnyHalo(getPill("always_on")), false, "Unchanged locked decision always_on must NOT pulse");
+  // Implied Green chips (choice, integer, boolean true)
+  assert.equal(getPill("region").classList.contains("mdo-halo-green"), true, "Implied select region should pulse green");
+  assert.equal(getPill("replicas").classList.contains("mdo-halo-green"), true, "Implied integer replicas should pulse green");
+  assert.equal(getPill("sla").classList.contains("mdo-halo-green"), true, "Implied boolean true sla should pulse green");
+  // Implied Gray chip (boolean false)
+  assert.equal(getPill("ads").classList.contains("mdo-halo-gray"), true, "Implied boolean false ads should pulse gray");
+  // Narrowed undecided chip (amber)
+  assert.equal(getPill("workers").classList.contains("mdo-halo-amber"), true, "Narrowed undecided workers should pulse amber");
+  // Changed <Value> pulses gray; unchanged <Value> does not pulse
+  const replicaCostVal = liveValues.find((v) => v.getAttribute("data-expression") === "replicas * 10");
+  const staticCostVal = liveValues.find((v) => v.getAttribute("data-expression") === "100");
+  assert.equal(replicaCostVal._chip.classList.contains("mdo-halo-gray"), true, "Changed <Value> chip should pulse gray");
+  assert.equal(hasAnyHalo(staticCostVal._chip), false, "Unchanged <Value> chip must NOT pulse");
+  // Newly revealed <When> (both inline and block) pulse with .mdo-halo-text; already-active <When> does not
+  const inlineProWhen = liveActiveWhens.find((w) => w.getAttribute("data-expression") === "tier == pro" && w.getAttribute("data-layout") === "inline");
+  const blockProWhen = liveActiveWhens.find((w) => w.getAttribute("data-expression") === "tier == pro" && w.getAttribute("data-layout") === "block");
+  const alwaysOnWhen = liveActiveWhens.find((w) => w.getAttribute("data-expression") === "always_on == yes");
+  assert.ok(inlineProWhen && blockProWhen && alwaysOnWhen, "Expected active inline, block, and always_on <When> elements");
+  assert.equal(inlineProWhen.classList.contains("mdo-halo-text"), true, "Newly revealed inline <When> should pulse with mdo-halo-text");
+  assert.equal(blockProWhen.classList.contains("mdo-halo-text"), true, "Newly revealed block <When> should pulse with mdo-halo-text");
+  assert.equal(hasAnyHalo(alwaysOnWhen), false, "Already-active <When> must NOT pulse");
+
+  // Timer scheduled for 5000ms; animationend clears individual element immediately
+  assert.equal(scheduledTimers.size, 1);
+  const [timer1Id, timer1] = Array.from(scheduledTimers.entries())[0];
+  assert.equal(timer1.delay, 5000);
+  getPill("region").dispatchEvent("animationend");
+  assert.equal(hasAnyHalo(getPill("region")), false, "animationend should clean up halo class immediately");
+  assert.equal(getPill("sla").classList.contains("mdo-halo-green"), true, "Other elements remain pulsed until 5000ms");
+
+  // --- Scenario B: Mid-pulse change cancels previous timer & re-opens implied decisions to amber ---
+  clickPickOption("tier", "pro"); // deselect tier -> null
+  assert.equal(clearedTimerIds.includes(timer1Id), true, "Mid-pulse change must cancel previous 5000ms timer");
+  assert.equal(hasAnyHalo(getPill("tier")), false, "Triggering decision tier still excluded on deselect");
+  assert.equal(getPill("region").classList.contains("mdo-halo-amber"), true, "Re-opened region should pulse amber");
+  assert.equal(getPill("replicas").classList.contains("mdo-halo-amber"), true, "Re-opened replicas should pulse amber");
+  assert.equal(getPill("workers").classList.contains("mdo-halo-amber"), true, "Re-opened workers bounds should pulse amber");
+  assert.equal(getPill("sla").classList.contains("mdo-halo-amber"), true, "Re-opened sla should pulse amber");
+  assert.equal(getPill("ads").classList.contains("mdo-halo-amber"), true, "Re-opened ads should pulse amber");
+  const reopenedVal = liveValues.find((v) => v.getAttribute("data-expression") === "replicas * 10");
+  assert.equal(reopenedVal._chip.classList.contains("mdo-halo-gray"), true, "Reverted <Value> chip should pulse gray");
+
+  // Firing the 5000ms timer cleans up all remaining halo classes
+  assert.equal(scheduledTimers.size, 1);
+  const [, timer2] = Array.from(scheduledTimers.entries())[0];
+  assert.equal(timer2.delay, 5000);
+  timer2.fn();
+  for (const id of ["region", "replicas", "workers", "sla", "ads"]) {
+    assert.equal(hasAnyHalo(getPill(id)), false, `${id} halo class must be cleared after 5000ms`);
+  }
+  assert.equal(hasAnyHalo(reopenedVal._chip), false, "<Value> halo class must be cleared after 5000ms");
+
+  // --- Scenario C: Conflict chip pulses red (.mdo-halo-error) ---
+  clickPickOption("region", "shared");
+  clickPickOption("tier", "pro"); // conflicts with region == shared
+  assert.equal(hasAnyHalo(getPill("tier")), false, "Triggering decision tier excluded even in conflict");
+  assert.equal(getPill("region").classList.contains("mdo-halo-error"), true, "Downstream conflicted region should pulse red");
+
+  // Clear conflict back to clean state
+  clickPickOption("tier", "pro");
+  clickPickOption("region", "shared");
+
+  // --- Scenario D: Boolean pill click & Integer stepper trigger downstream halo pulses ---
+  const slaTrigger = makeNode({ "data-decision-trigger": "sla", "data-decision-id": "sla", "data-decision-type": "boolean" });
+  slaTrigger.closest = (sel) => (sel.includes("[data-decision-trigger]") ? slaTrigger : null);
+  for (const fn of documentListeners.click || []) fn({ target: slaTrigger }); // cycles sla: null -> true, implying !ads
+  assert.equal(hasAnyHalo(getPill("sla")), false, "Clicked boolean sla must NOT pulse");
+  assert.equal(getPill("ads").classList.contains("mdo-halo-gray"), true, "Boolean click should pulse downstream implied-false ads gray");
+
+  // Clear sla back to null (true -> false -> null)
+  for (const fn of documentListeners.click || []) fn({ target: slaTrigger });
+  for (const fn of documentListeners.click || []) fn({ target: slaTrigger });
+
+  // Integer stepper on replicas (step up 5 times: null->1->2->3->4->5, at 5 it implies sla=true and ads=false)
+  const incBtn = makeNode({ "data-numeric-step": "inc", "data-decision-id": "replicas" });
+  incBtn.closest = (sel) => (sel === "[data-numeric-step]" ? incBtn : null);
+  for (let i = 0; i < 5; i += 1) {
+    for (const fn of documentListeners.click || []) fn({ target: incBtn });
+  }
+  assert.equal(hasAnyHalo(getPill("replicas")), false, "Stepped integer replicas must NOT pulse");
+  assert.equal(getPill("sla").classList.contains("mdo-halo-green"), true, "Integer stepper should pulse downstream implied-true sla green");
+  assert.equal(getPill("ads").classList.contains("mdo-halo-gray"), true, "Integer stepper should pulse downstream implied-false ads gray");
+});
+
+
 
 

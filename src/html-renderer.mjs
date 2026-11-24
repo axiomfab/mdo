@@ -301,6 +301,7 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
         if (openFileBtn) openFileBtn.title = fileName;
         document.title = nextAst.metadata.title + " — MDO";
         hideViewerFileError();
+        clearActiveHalos();
         closeDecisionMenu();
         renderAll();
         return true;
@@ -1301,6 +1302,216 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
       return { baseSource, edits: mutated.edits };
     }
 
+    const MDO_HALO_CLASSES = [
+      "mdo-halo-green",
+      "mdo-halo-amber",
+      "mdo-halo-error",
+      "mdo-halo-gray",
+      "mdo-halo-text"
+    ];
+    const MDO_HALO_DURATION_MS = 5000;
+    let activeHaloTimer = null;
+    let activeHaloCleanups = [];
+
+    function clearActiveHalos() {
+      if (activeHaloTimer !== null) {
+        clearTimeout(activeHaloTimer);
+        activeHaloTimer = null;
+      }
+      const cleanups = activeHaloCleanups;
+      activeHaloCleanups = [];
+      for (let i = 0; i < cleanups.length; i += 1) {
+        try { cleanups[i](); } catch {}
+      }
+    }
+
+    function attachHaloClass(el, haloClass) {
+      if (!el || !el.classList || !haloClass) return false;
+      for (let i = 0; i < MDO_HALO_CLASSES.length; i += 1) {
+        el.classList.remove(MDO_HALO_CLASSES[i]);
+      }
+      el.classList.add(haloClass);
+      const onAnimEnd = () => {
+        cleanup();
+      };
+      const cleanup = () => {
+        if (el.classList) el.classList.remove(haloClass);
+        if (typeof el.removeEventListener === "function") {
+          el.removeEventListener("animationend", onAnimEnd);
+        }
+      };
+      if (typeof el.addEventListener === "function") {
+        el.addEventListener("animationend", onAnimEnd, { once: true });
+      }
+      activeHaloCleanups.push(cleanup);
+      return true;
+    }
+
+    function captureDownstreamSnapshot() {
+      const decisions = {};
+      const metaDecisions = (parsedAst && parsedAst.metadata && parsedAst.metadata.decisions) || {};
+      const resolved = (parsedAst && parsedAst.constraintGraph && parsedAst.constraintGraph.resolved) || {};
+      const effMap = resolved.effectiveSelections || {};
+      const impMap = resolved.impliedSelections || {};
+      const impByMap = resolved.impliedBy || {};
+      const conflictMap = resolved.decisionConflicts || {};
+      const disabledMap = resolved.disabledOptions || {};
+      const boundsMap = resolved.numericBounds || {};
+      for (const id of Object.keys(metaDecisions)) {
+        const d = metaDecisions[id];
+        const effective = Object.prototype.hasOwnProperty.call(effMap, id)
+          ? (effMap[id] ?? null)
+          : (d.selected ?? null);
+        const impliedVal = Object.prototype.hasOwnProperty.call(impMap, id) ? impMap[id] : null;
+        const isImplied = Boolean(
+          (impliedVal !== null && impliedVal !== undefined) ||
+          (impByMap[id] && impByMap[id].length > 0 && d.selected === null)
+        );
+        const hasConflict = Array.isArray(conflictMap[id]) && conflictMap[id].length > 0;
+        const disabledObj = disabledMap[id];
+        const disabledKey = disabledObj && typeof disabledObj === "object"
+          ? Object.keys(disabledObj).sort().join(",")
+          : "";
+        const bounds = boundsMap[id];
+        const boundsKey = bounds && typeof bounds === "object"
+          ? String(bounds.min) + ":" + String(bounds.max) + ":" + (Array.isArray(bounds.viableValues) ? bounds.viableValues.join(",") : "")
+          : "";
+        decisions[id] = { effective, isImplied, hasConflict, disabledKey, boundsKey };
+      }
+
+      const values = {};
+      const activeWhens = {};
+      const pane = document.getElementById("pane-interactive");
+      if (pane && typeof pane.querySelectorAll === "function") {
+        const valCounts = {};
+        pane.querySelectorAll("mdo-value[data-expression]").forEach((el) => {
+          if (typeof el.closest === "function" && el.closest(".hidden")) return;
+          const expr = typeof el.getAttribute === "function" ? (el.getAttribute("data-expression") || "") : "";
+          const fmt = typeof el.getAttribute === "function" ? (el.getAttribute("data-format") || "") : "";
+          const baseKey = expr + "|" + fmt;
+          const idx = valCounts[baseKey] || 0;
+          valCounts[baseKey] = idx + 1;
+          const chip = typeof el.querySelector === "function" ? el.querySelector(".mdo-value-chip") : null;
+          const text = chip ? (chip.textContent || "") : (el.textContent || "");
+          const status = typeof el.getAttribute === "function" ? (el.getAttribute("data-status") || "") : "";
+          const val = typeof el.getAttribute === "function" ? (el.getAttribute("data-value") || "") : "";
+          const min = typeof el.getAttribute === "function" ? (el.getAttribute("data-min") || "") : "";
+          const max = typeof el.getAttribute === "function" ? (el.getAttribute("data-max") || "") : "";
+          values[baseKey + "#" + idx] = status + "|" + val + "|" + min + "|" + max + "|" + text;
+        });
+
+        const whenCounts = {};
+        pane.querySelectorAll('mdo-when[data-active="true"]').forEach((el) => {
+          if (typeof el.closest === "function" && el.closest(".hidden")) return;
+          const expr = typeof el.getAttribute === "function" ? (el.getAttribute("data-expression") || "") : "";
+          const layout = typeof el.getAttribute === "function" ? (el.getAttribute("data-layout") || "") : "";
+          const baseKey = expr + "|" + layout;
+          const idx = whenCounts[baseKey] || 0;
+          whenCounts[baseKey] = idx + 1;
+          activeWhens[baseKey + "#" + idx] = true;
+        });
+      }
+
+      return { decisions, values, activeWhens };
+    }
+
+    function getDecisionHaloClass(decDef, nextInfo) {
+      if (nextInfo.hasConflict) return "mdo-halo-error";
+      if (decDef && decDef.status === "locked") return "mdo-halo-gray";
+      if (nextInfo.effective === null || nextInfo.effective === undefined) return "mdo-halo-amber";
+      if (decDef && decDef.type === "boolean" && nextInfo.effective === "false") return "mdo-halo-gray";
+      return "mdo-halo-green";
+    }
+
+    function applyDownstreamHaloPulse(prevSnapshot, triggerDecisionId) {
+      clearActiveHalos();
+      if (!prevSnapshot || state.activeTab !== "interactive") return 0;
+      const pane = document.getElementById("pane-interactive");
+      if (!pane || typeof pane.querySelectorAll !== "function") return 0;
+
+      const nextSnapshot = captureDownstreamSnapshot();
+      const metaDecisions = (parsedAst && parsedAst.metadata && parsedAst.metadata.decisions) || {};
+      let pulsedCount = 0;
+
+      for (const id of Object.keys(nextSnapshot.decisions)) {
+        if (id === triggerDecisionId) continue;
+        const prev = prevSnapshot.decisions[id];
+        const next = nextSnapshot.decisions[id];
+        const changed = !prev ||
+          prev.effective !== next.effective ||
+          prev.isImplied !== next.isImplied ||
+          prev.hasConflict !== next.hasConflict ||
+          prev.disabledKey !== next.disabledKey ||
+          prev.boundsKey !== next.boundsKey;
+        if (!changed) continue;
+        const haloClass = getDecisionHaloClass(metaDecisions[id], next);
+        pane.querySelectorAll('.mdo-decision-pill[data-decision-id="' + id + '"]').forEach((pillEl) => {
+          if (attachHaloClass(pillEl, haloClass)) pulsedCount += 1;
+        });
+      }
+
+      const valCounts = {};
+      pane.querySelectorAll("mdo-value[data-expression]").forEach((el) => {
+        if (typeof el.closest === "function" && el.closest(".hidden")) return;
+        const expr = typeof el.getAttribute === "function" ? (el.getAttribute("data-expression") || "") : "";
+        const fmt = typeof el.getAttribute === "function" ? (el.getAttribute("data-format") || "") : "";
+        const baseKey = expr + "|" + fmt;
+        const idx = valCounts[baseKey] || 0;
+        valCounts[baseKey] = idx + 1;
+        const key = baseKey + "#" + idx;
+        const chip = typeof el.querySelector === "function" ? el.querySelector(".mdo-value-chip") : null;
+        const text = chip ? (chip.textContent || "") : (el.textContent || "");
+        const status = typeof el.getAttribute === "function" ? (el.getAttribute("data-status") || "") : "";
+        const val = typeof el.getAttribute === "function" ? (el.getAttribute("data-value") || "") : "";
+        const min = typeof el.getAttribute === "function" ? (el.getAttribute("data-min") || "") : "";
+        const max = typeof el.getAttribute === "function" ? (el.getAttribute("data-max") || "") : "";
+        const sig = status + "|" + val + "|" + min + "|" + max + "|" + text;
+        if (!Object.prototype.hasOwnProperty.call(prevSnapshot.values, key) || prevSnapshot.values[key] !== sig) {
+          if (attachHaloClass(chip || el, "mdo-halo-gray")) pulsedCount += 1;
+        }
+      });
+
+      const whenCounts = {};
+      pane.querySelectorAll('mdo-when[data-active="true"]').forEach((el) => {
+        if (typeof el.closest === "function" && el.closest(".hidden")) return;
+        const expr = typeof el.getAttribute === "function" ? (el.getAttribute("data-expression") || "") : "";
+        const layout = typeof el.getAttribute === "function" ? (el.getAttribute("data-layout") || "") : "";
+        const baseKey = expr + "|" + layout;
+        const idx = whenCounts[baseKey] || 0;
+        whenCounts[baseKey] = idx + 1;
+        const key = baseKey + "#" + idx;
+        if (!prevSnapshot.activeWhens[key]) {
+          if (attachHaloClass(el, "mdo-halo-text")) pulsedCount += 1;
+        }
+      });
+
+      if (pulsedCount > 0) {
+        activeHaloTimer = setTimeout(() => {
+          clearActiveHalos();
+        }, MDO_HALO_DURATION_MS);
+        if (activeHaloTimer && typeof activeHaloTimer.unref === "function") {
+          activeHaloTimer.unref();
+        }
+      }
+
+      return pulsedCount;
+    }
+
+    function applyDecisionSelectionChange(decId, nextValue, reopenMenu) {
+      const prevSnapshot = captureDownstreamSnapshot();
+      const { baseSource, edits } = applySourceMutation(
+        spliceDecisionSelection(liveSource, decId, nextValue, parsedAst)
+      );
+      closeDecisionMenu();
+      renderAll();
+      applyDownstreamHaloPulse(prevSnapshot, decId);
+      notifyHostSync(baseSource, edits);
+      if (reopenMenu) {
+        const freshTrigger = document.querySelector('[data-decision-trigger="' + decId + '"]');
+        if (freshTrigger) openDecisionMenu(decId, freshTrigger);
+      }
+    }
+
     function performSidecarUndo() {
       if (!INITIAL.sidecarMode || sidecarUndoStack.length === 0) return false;
       const prev = sidecarUndoStack.pop();
@@ -1309,6 +1520,7 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
       parsedAst = parseMdoAst(liveSource);
       state.materializedSet = new Set();
       state.sourceError = null;
+      clearActiveHalos();
       closeDecisionMenu();
       renderAll();
       notifyHostSync();
@@ -1323,6 +1535,7 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
       parsedAst = parseMdoAst(liveSource);
       state.materializedSet = new Set();
       state.sourceError = null;
+      clearActiveHalos();
       closeDecisionMenu();
       renderAll();
       notifyHostSync();
@@ -1345,14 +1558,7 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
         : rawNum;
       if (!isNumericDecisionValueValid(d, chosenVal)) return false;
       const wasOpen = state.openMenuDecisionId === decId;
-      const { baseSource, edits } = applySourceMutation(spliceDecisionSelection(liveSource, decId, chosenVal, parsedAst));
-      closeDecisionMenu();
-      renderAll();
-      notifyHostSync(baseSource, edits);
-      if (wasOpen) {
-        const freshTrigger = document.querySelector('[data-decision-trigger="' + decId + '"]');
-        if (freshTrigger) openDecisionMenu(decId, freshTrigger);
-      }
+      applyDecisionSelectionChange(decId, chosenVal, wasOpen);
       return true;
     }
 
@@ -1481,16 +1687,7 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
           const nextVal = getAdjacentNumericValue(d, curEff, dir, bounds);
           if (nextVal !== null) {
             const wasMenuOpen = state.openMenuDecisionId === decId;
-            const { baseSource, edits } = applySourceMutation(
-              spliceDecisionSelection(liveSource, decId, nextVal, parsedAst)
-            );
-            closeDecisionMenu();
-            renderAll();
-            notifyHostSync(baseSource, edits);
-            if (wasMenuOpen) {
-              const freshTrigger = document.querySelector('[data-decision-trigger="' + decId + '"]');
-              if (freshTrigger) openDecisionMenu(decId, freshTrigger);
-            }
+            applyDecisionSelectionChange(decId, nextVal, wasMenuOpen);
           }
         }
         return;
@@ -1504,12 +1701,7 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
         const d = decId ? parsedAst.metadata.decisions[decId] : null;
         if (d && d.status !== "locked" && isNumericDecision(d) && Number.isFinite(rawNum)) {
           const nextValue = d.selected === rawNum ? null : rawNum;
-          const { baseSource, edits } = applySourceMutation(
-            spliceDecisionSelection(liveSource, decId, nextValue, parsedAst)
-          );
-          closeDecisionMenu();
-          renderAll();
-          notifyHostSync(baseSource, edits);
+          applyDecisionSelectionChange(decId, nextValue, false);
         }
         return;
       }
@@ -1519,12 +1711,7 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
         const decId = clearBtn.getAttribute("data-clear-decision");
         const d = decId ? parsedAst.metadata.decisions[decId] : null;
         if (d && d.status !== "locked") {
-          const { baseSource, edits } = applySourceMutation(
-            spliceDecisionSelection(liveSource, decId, null, parsedAst)
-          );
-          closeDecisionMenu();
-          renderAll();
-          notifyHostSync(baseSource, edits);
+          applyDecisionSelectionChange(decId, null, false);
         }
         return;
       }
@@ -1553,10 +1740,7 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
           if (d && d.status !== "locked") {
             const currentExplicit = d.selected;
             const nextValue = currentExplicit === null ? "true" : currentExplicit === "true" ? "false" : null;
-            const { baseSource, edits } = applySourceMutation(spliceDecisionSelection(liveSource, id, nextValue, parsedAst));
-            closeDecisionMenu();
-            renderAll();
-            notifyHostSync(baseSource, edits);
+            applyDecisionSelectionChange(id, nextValue, false);
             return;
           }
         }
@@ -1579,10 +1763,7 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
         if (decId && optId) {
           const currentExplicit = parsedAst.metadata.decisions[decId] ? parsedAst.metadata.decisions[decId].selected : null;
           const nextValue = currentExplicit === optId ? null : optId;
-          const { baseSource, edits } = applySourceMutation(spliceDecisionSelection(liveSource, decId, nextValue, parsedAst));
-          closeDecisionMenu();
-          renderAll();
-          notifyHostSync(baseSource, edits);
+          applyDecisionSelectionChange(decId, nextValue, false);
         }
         return;
       }
@@ -1658,6 +1839,7 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
           state.hoveredWhenBranch = null;
           state.openInlineWhens = new Set();
           state.sourceError = null;
+          clearActiveHalos();
           closeDecisionMenu();
           renderAll();
           notifyHostSync(baseSource, [{ startOffset: 0, endOffset: baseSource.length, newText: liveSource }]);
@@ -1680,7 +1862,7 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
           return;
         }
         const tab = btn.getAttribute("data-tab");
-        if (tab) { state.activeTab = tab; closeDecisionMenu(); renderAll(); return; }
+        if (tab) { state.activeTab = tab; clearActiveHalos(); closeDecisionMenu(); renderAll(); return; }
 
         const lockId = btn.getAttribute("data-lock");
         if (lockId) {
