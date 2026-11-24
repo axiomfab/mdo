@@ -493,7 +493,13 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
 
     function clearDecisionPillPreviews() {
       document.querySelectorAll("[data-decision-trigger].mdo-decision-hover-preview").forEach((el) => {
-        if (el.classList) el.classList.remove("mdo-decision-hover-preview");
+        if (el.classList) {
+          el.classList.remove(
+            "mdo-decision-hover-preview",
+            "mdo-decision-hover-preview-true",
+            "mdo-decision-hover-preview-false"
+          );
+        }
         const labelEl = el.querySelector ? el.querySelector(".mdo-pill-title, .mdo-pill-value") : null;
         if (labelEl) {
           const orig = labelEl.getAttribute ? labelEl.getAttribute("data-orig-text") : null;
@@ -513,19 +519,28 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
         : null;
       if (!dec) return;
       let previewText = null;
-      if (dec.options && typeof dec.options === "object") {
+      let booleanPreviewState = null;
+      if (dec.type === "boolean") {
+        if (optionId === "true" || optionId === "false") {
+          previewText = dec.label || decisionId;
+          booleanPreviewState = optionId;
+        }
+      } else if (dec.options && typeof dec.options === "object") {
         const opt = Array.isArray(dec.options)
           ? dec.options.find((o) => o.id === optionId)
           : dec.options[optionId];
         if (opt && opt.label) previewText = opt.label;
-      } else if (dec.type === "boolean") {
-        if (optionId === "true" || optionId === "false") {
-          previewText = dec.label || decisionId;
-        }
       }
       if (!previewText) return;
       document.querySelectorAll('[data-decision-trigger="' + decisionId + '"]').forEach((el) => {
-        if (el.classList) el.classList.add("mdo-decision-hover-preview");
+        if (el.classList) {
+          el.classList.add("mdo-decision-hover-preview");
+          if (booleanPreviewState === "true") {
+            el.classList.add("mdo-decision-hover-preview-true");
+          } else if (booleanPreviewState === "false") {
+            el.classList.add("mdo-decision-hover-preview-false");
+          }
+        }
         const labelEl = el.querySelector ? el.querySelector(".mdo-pill-title, .mdo-pill-value") : null;
         if (labelEl) {
           if (labelEl.getAttribute && labelEl.getAttribute("data-orig-text") === null && labelEl.setAttribute) {

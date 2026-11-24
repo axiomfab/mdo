@@ -2471,6 +2471,174 @@ Select <Decision id="protocol" />.
   assert.equal(pillLabelEl.textContent, "Wire Protocol?");
 });
 
+test("renderInteractiveHtml <When> boolean branch hover VM — previews boolean decision label (without ?) and strikethrough for false (issue #47)", () => {
+  const boolDoc = [
+    "---",
+    'title: "Boolean Hover Preview Spec"',
+    'version: "1.0.0"',
+    "decisions:",
+    "  toast_side:",
+    '    label: "Buttered Sourdough Toast"',
+    "    type: boolean",
+    "    status: open",
+    "    selected: null",
+    "    options:",
+    "      true:",
+    '        summary: "Include toast"',
+    "      false:",
+    '        summary: "Skip toast"',
+    "---",
+    "",
+    "# Breakfast",
+    "",
+    "Side: <Decision id=\"toast_side\" />",
+    "",
+    '<When expr="toast_side == true">',
+    "Serve warm sourdough.",
+    "</When>",
+    '<When expr="toast_side == false">',
+    "No toast.",
+    "</When>",
+    "",
+  ].join("\n");
+
+  const html = renderInteractiveHtml(boolDoc);
+  assert.match(
+    html,
+    /\.mdo-decision-pill\.mdo-decision-hover-preview\.mdo-decision-hover-preview-true,\s*\.mdo-decision-pill\.mdo-decision-hover-preview\.mdo-decision-hover-preview-true \.mdo-pill-title\s*\{\s*text-decoration:\s*none;/
+  );
+  assert.match(
+    html,
+    /\.mdo-decision-pill\.mdo-decision-hover-preview\.mdo-decision-hover-preview-false,\s*\.mdo-decision-pill\.mdo-decision-hover-preview\.mdo-decision-hover-preview-false \.mdo-pill-title\s*\{\s*text-decoration:\s*line-through;/
+  );
+
+  const scriptMatch = html.match(/<script>([\s\S]*?)<\/script>/);
+  assert.ok(scriptMatch, "Expected inline runtime script");
+
+  const makeClassList = (initial = []) => {
+    const set = new Set(initial);
+    return {
+      add: (...names) => names.forEach((n) => set.add(n)),
+      remove: (...names) => names.forEach((n) => set.delete(n)),
+      toggle: (name, force) => {
+        if (force === undefined) {
+          if (set.has(name)) set.delete(name);
+          else set.add(name);
+        } else if (force) set.add(name);
+        else set.delete(name);
+      },
+      contains: (name) => set.has(name),
+    };
+  };
+
+  const makeNode = (attrs = {}, classes = [], textContent = "") => {
+    const map = new Map(Object.entries(attrs));
+    return {
+      classList: makeClassList(classes),
+      textContent,
+      innerHTML: "",
+      value: "",
+      style: {},
+      getAttribute: (k) => (map.has(k) ? map.get(k) : null),
+      setAttribute: (k, v) => map.set(k, String(v)),
+      removeAttribute: (k) => map.delete(k),
+      closest: () => null,
+      addEventListener: () => {},
+      querySelector: () => null,
+      querySelectorAll: () => [],
+      getBoundingClientRect: () => ({ top: 100, left: 100, bottom: 120, right: 200, width: 100, height: 20 }),
+    };
+  };
+
+  const pillLabelEl = makeNode({}, ["mdo-pill-title"], "Buttered Sourdough Toast?");
+  const decisionPill = makeNode(
+    { "data-decision-trigger": "toast_side", "data-decision-id": "toast_side", "data-decision-type": "boolean" },
+    ["mdo-decision-pill", "mdo-boolean-pill", "mdo-boolean-undecided", "mdo-pill-undecided"]
+  );
+  decisionPill.querySelector = (sel) => (sel.includes("mdo-pill-title") ? pillLabelEl : null);
+
+  const whenGroupEl = makeNode({ "data-group-id": "when-group-0" }, ["mdo-when-group"]);
+  const branchBtnTrue = makeNode({
+    "data-decision-id": "toast_side",
+    "data-option-id": "true",
+    "data-when-group": "when-group-0",
+    "data-when-branch": "when-group-0:0",
+  }, ["mdo-when-branch-btn"]);
+  branchBtnTrue.closest = (sel) => (sel.includes("mdo-when-branch-btn") ? branchBtnTrue : null);
+
+  const branchBtnFalse = makeNode({
+    "data-decision-id": "toast_side",
+    "data-option-id": "false",
+    "data-when-group": "when-group-0",
+    "data-when-branch": "when-group-0:1",
+  }, ["mdo-when-branch-btn", "mdo-when-branch-btn-neg"]);
+  branchBtnFalse.closest = (sel) => (sel.includes("mdo-when-branch-btn") ? branchBtnFalse : null);
+
+  const paneInteractive = makeNode({});
+  paneInteractive.querySelectorAll = (sel) => {
+    if (sel === "mdo-when-group[data-group-id]") return [whenGroupEl];
+    if (sel === "[data-when-branch]") return [branchBtnTrue, branchBtnFalse];
+    return [];
+  };
+
+  const elements = new Map();
+  const getEl = (id) => {
+    if (id === "pane-interactive") return paneInteractive;
+    if (!elements.has(id)) elements.set(id, makeNode({ id }));
+    return elements.get(id);
+  };
+
+  const documentListeners = {};
+  const ctx = vm.createContext({
+    console,
+    setTimeout,
+    clearTimeout,
+    acquireVsCodeApi: () => ({ postMessage: () => {} }),
+    document: {
+      getElementById: getEl,
+      querySelector: () => null,
+      querySelectorAll: (sel) => {
+        if (sel === '[data-decision-trigger="toast_side"]') return [decisionPill];
+        if (sel === "[data-decision-trigger].mdo-decision-hover-target") {
+          return decisionPill.classList.contains("mdo-decision-hover-target") ? [decisionPill] : [];
+        }
+        if (sel === "[data-decision-trigger].mdo-decision-hover-preview") {
+          return decisionPill.classList.contains("mdo-decision-hover-preview") ? [decisionPill] : [];
+        }
+        return [];
+      },
+      addEventListener: (type, fn) => {
+        documentListeners[type] = documentListeners[type] || [];
+        documentListeners[type].push(fn);
+      },
+    },
+    window: { innerWidth: 1024, innerHeight: 768, location: { search: "" }, addEventListener: () => {} },
+  });
+
+  vm.runInContext(scriptMatch[1], ctx);
+
+  // Hovering true condition previews boolean label without '?' and without strikethrough (never "True")
+  for (const fn of documentListeners.mouseover || []) fn({ target: branchBtnTrue });
+  assert.equal(pillLabelEl.textContent, "Buttered Sourdough Toast");
+  assert.equal(decisionPill.classList.contains("mdo-decision-hover-preview"), true);
+  assert.equal(decisionPill.classList.contains("mdo-decision-hover-preview-true"), true);
+  assert.equal(decisionPill.classList.contains("mdo-decision-hover-preview-false"), false);
+
+  // Moving directly to false condition previews boolean label with strikethrough (never "False")
+  for (const fn of documentListeners.mouseout || []) fn({ target: branchBtnTrue, relatedTarget: branchBtnFalse });
+  assert.equal(pillLabelEl.textContent, "Buttered Sourdough Toast");
+  assert.equal(decisionPill.classList.contains("mdo-decision-hover-preview"), true);
+  assert.equal(decisionPill.classList.contains("mdo-decision-hover-preview-false"), true);
+  assert.equal(decisionPill.classList.contains("mdo-decision-hover-preview-true"), false);
+
+  // Leaving restores original undecided label ('?') and clears all preview classes
+  for (const fn of documentListeners.mouseout || []) fn({ target: branchBtnFalse, relatedTarget: null });
+  assert.equal(pillLabelEl.textContent, "Buttered Sourdough Toast?");
+  assert.equal(decisionPill.classList.contains("mdo-decision-hover-preview"), false);
+  assert.equal(decisionPill.classList.contains("mdo-decision-hover-preview-true"), false);
+  assert.equal(decisionPill.classList.contains("mdo-decision-hover-preview-false"), false);
+});
+
 test("renderInteractiveHtml VM — visually distinguishes SAT/PB-implied options from user selections", () => {
   const impliedDoc = [
     "---",
