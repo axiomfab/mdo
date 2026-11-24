@@ -18,6 +18,7 @@ import {
   evaluateWhenExpression,
   analyzeWhenBranchGroup,
   evaluateValueExpression,
+  collectExpressionDecisionIds,
 } from "./when-evaluator.mjs";
 
 /**
@@ -1204,6 +1205,14 @@ export function createMdoToHastHandlers(context) {
                 type: "button",
                 className: ["mdo-when-inline-badge"],
                 dataWhenPeekToggle: inlineId,
+                dataDecisionIds: (() => {
+                  try {
+                    const ids = collectExpressionDecisionIds(parseConstraintExpr(residualExpr, metadata.decisions));
+                    return ids.length > 0 ? ids.join(",") : undefined;
+                  } catch {
+                    return undefined;
+                  }
+                })(),
                 ariaExpanded: "false",
                 title: "Conditional inline text (undecided) — click to peek",
               },
@@ -1622,6 +1631,20 @@ function formatCompactBranchLabel(expr, readable, sharedDecisionId, metadata) {
 }
 
 /**
+ * Collects unique decision IDs referenced by a `<When>` expression.
+ * @param {string} expr
+ * @param {Record<string, unknown>} decisions
+ * @returns {string[]}
+ */
+function getExprDecisionIds(expr, decisions) {
+  try {
+    return collectExpressionDecisionIds(parseConstraintExpr(expr, /** @type {any} */ (decisions)));
+  } catch {
+    return [];
+  }
+}
+
+/**
  * Builds an `<mdo-when-group>` HAST element (either a multi-branch switcher or a single collapsed stub).
  * @param {HastElement[]} group
  * @param {string} groupId
@@ -1641,6 +1664,8 @@ function buildWhenGroupElement(group, groupId, metadata, selections) {
     const readable = String(branch.properties?.dataReadable || expr);
     const branchId = `${groupId}:0`;
     const singleAtom = extractSimpleAtom(expr, metadata.decisions);
+    const branchDecisionIds = getExprDecisionIds(expr, metadata.decisions);
+    const branchDecisionIdsAttr = branchDecisionIds.length > 0 ? branchDecisionIds.join(",") : undefined;
 
     /** @type {HastElement} */
     const conditionChip = singleAtom
@@ -1653,6 +1678,7 @@ function buildWhenGroupElement(group, groupId, metadata, selections) {
               ? ["mdo-when-branch-btn", "mdo-when-branch-btn-neg"]
               : ["mdo-when-branch-btn"],
             dataDecisionId: singleAtom.decisionId,
+            dataDecisionIds: branchDecisionIdsAttr,
             dataOptionId: singleAtom.optionId,
             dataWhenGroup: groupId,
             dataWhenBranch: branchId,
@@ -1671,6 +1697,7 @@ function buildWhenGroupElement(group, groupId, metadata, selections) {
           properties: {
             type: "button",
             className: ["mdo-when-branch-btn", "mdo-when-branch-formula"],
+            dataDecisionIds: branchDecisionIdsAttr,
             dataWhenGroup: groupId,
             dataWhenBranch: branchId,
             ariaExpanded: "false",
@@ -1696,7 +1723,10 @@ function buildWhenGroupElement(group, groupId, metadata, selections) {
             {
               type: "element",
               tagName: "span",
-              properties: { className: ["mdo-when-group-title"] },
+              properties: {
+                className: ["mdo-when-group-title"],
+                dataDecisionIds: branchDecisionIdsAttr,
+              },
               children: [
                 {
                   type: "element",
@@ -1739,12 +1769,17 @@ function buildWhenGroupElement(group, groupId, metadata, selections) {
   const tabButtons = [];
   /** @type {HastElement[]} */
   const panels = [];
+  /** @type {Set<string>} */
+  const groupDecisionIdSet = new Set();
 
   for (let bIdx = 0; bIdx < group.length; bIdx += 1) {
     const branch = group[bIdx];
     const expr = expressions[bIdx];
     const readable = String(branch.properties?.dataReadable || expr);
     const branchId = `${groupId}:${bIdx}`;
+    const branchDecisionIds = getExprDecisionIds(expr, metadata.decisions);
+    for (const id of branchDecisionIds) groupDecisionIdSet.add(id);
+    const branchDecisionIdsAttr = branchDecisionIds.length > 0 ? branchDecisionIds.join(",") : undefined;
 
     if (allSimpleSharedAtoms) {
       const compactLabel = formatCompactBranchLabel(
@@ -1766,6 +1801,7 @@ function buildWhenGroupElement(group, groupId, metadata, selections) {
             ? ["mdo-when-branch-btn", "mdo-when-branch-btn-neg"]
             : ["mdo-when-branch-btn"],
           dataDecisionId: groupInfo.sharedDecisionId || undefined,
+          dataDecisionIds: branchDecisionIdsAttr,
           dataOptionId: branchOptionId || undefined,
           dataWhenGroup: groupId,
           dataWhenBranch: branchId,
@@ -1780,6 +1816,7 @@ function buildWhenGroupElement(group, groupId, metadata, selections) {
         properties: {
           type: "button",
           className: ["mdo-when-branch-btn", "mdo-when-branch-formula"],
+          dataDecisionIds: branchDecisionIdsAttr,
           dataWhenGroup: groupId,
           dataWhenBranch: branchId,
           ariaExpanded: "false",
@@ -1808,6 +1845,9 @@ function buildWhenGroupElement(group, groupId, metadata, selections) {
     });
   }
 
+  const groupDecisionIdsAttr =
+    groupDecisionIdSet.size > 0 ? Array.from(groupDecisionIdSet).join(",") : undefined;
+
   return {
     type: "element",
     tagName: "mdo-when-group",
@@ -1828,7 +1868,10 @@ function buildWhenGroupElement(group, groupId, metadata, selections) {
           {
             type: "element",
             tagName: "span",
-            properties: { className: ["mdo-when-group-title"] },
+            properties: {
+              className: ["mdo-when-group-title"],
+              dataDecisionIds: groupDecisionIdsAttr,
+            },
             children: [
               {
                 type: "element",

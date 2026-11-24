@@ -221,7 +221,6 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
       openMenuDecisionId: null,
       openTriggerEl: null,
       hoveredOptionId: null,
-      openWhenBranches: {},
       hoveredWhenBranch: null,
       openInlineWhens: new Set(),
       findOpen: false,
@@ -288,7 +287,6 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
         parsedAst = nextAst;
         state.activeFile = fileName;
         state.materializedSet = new Set();
-        state.openWhenBranches = {};
         state.hoveredWhenBranch = null;
         state.openInlineWhens = new Set();
         state.findMatches = [];
@@ -962,10 +960,7 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
 
       pane.querySelectorAll("mdo-when-group[data-group-id]").forEach((groupEl) => {
         const groupId = groupEl.getAttribute("data-group-id");
-        const pinnedBranch = groupId ? state.openWhenBranches[groupId] : null;
-        const isGroupPreview = Boolean(
-          hovered && groupId && hovered.groupId === groupId && hovered.branchId !== pinnedBranch
-        );
+        const isGroupPreview = Boolean(hovered && groupId && hovered.groupId === groupId);
         if (groupEl.classList && typeof groupEl.classList.toggle === "function") {
           groupEl.classList.toggle("mdo-when-group-preview", isGroupPreview);
         }
@@ -974,30 +969,29 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
       pane.querySelectorAll("[data-when-branch]").forEach((btn) => {
         const groupId = btn.getAttribute("data-when-group");
         const branchId = btn.getAttribute("data-when-branch");
-        const pinnedBranch = groupId ? state.openWhenBranches[groupId] : null;
         const hoveredBranch = (hovered && groupId && hovered.groupId === groupId) ? hovered.branchId : null;
-        const isPinned = Boolean(branchId && pinnedBranch === branchId);
-        const isPreview = Boolean(branchId && hoveredBranch === branchId && !isPinned);
-        if (btn.classList && typeof btn.classList.toggle === "function") {
-          btn.classList.toggle("mdo-when-branch-btn-active", isPinned);
-          btn.classList.toggle("mdo-when-branch-btn-preview", isPreview);
+        const isPreview = Boolean(branchId && hoveredBranch === branchId);
+        if (btn.classList) {
+          if (typeof btn.classList.remove === "function") {
+            btn.classList.remove("mdo-when-branch-btn-active");
+          }
+          if (typeof btn.classList.toggle === "function") {
+            btn.classList.toggle("mdo-when-branch-btn-preview", isPreview);
+          }
         }
         if (typeof btn.setAttribute === "function") {
-          btn.setAttribute("aria-expanded", (isPinned || isPreview) ? "true" : "false");
+          btn.setAttribute("aria-expanded", isPreview ? "true" : "false");
         }
       });
 
       pane.querySelectorAll("[data-when-branch-panel]").forEach((panel) => {
         const groupId = panel.getAttribute("data-when-group-panel");
         const branchId = panel.getAttribute("data-when-branch-panel");
-        const pinnedBranch = groupId ? state.openWhenBranches[groupId] : null;
         const hoveredBranch = (hovered && groupId && hovered.groupId === groupId) ? hovered.branchId : null;
-        const activeBranch = hoveredBranch || pinnedBranch;
-        const isOpen = Boolean(branchId && activeBranch === branchId);
-        const isPreviewOnly = Boolean(isOpen && hoveredBranch && hoveredBranch !== pinnedBranch);
+        const isOpen = Boolean(branchId && hoveredBranch === branchId);
         if (panel.classList && typeof panel.classList.toggle === "function") {
           panel.classList.toggle("hidden", !isOpen);
-          panel.classList.toggle("mdo-when-branch-panel-preview", isPreviewOnly);
+          panel.classList.toggle("mdo-when-branch-panel-preview", isOpen);
         }
       });
 
@@ -1079,6 +1073,7 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
           highlightReactive: state.highlightReactive
         });
         state.hoveredWhenBranch = null;
+        clearWhenHoverHalos();
         syncWhenPeekDom();
       } else if (state.activeTab === "markdown" || state.activeTab === "source") {
         if (state.activeTab === "source") {
@@ -1312,6 +1307,7 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
     const MDO_HALO_DURATION_MS = 5000;
     let activeHaloTimer = null;
     let activeHaloCleanups = [];
+    const activeWhenHoverHaloEls = new Map();
 
     function clearActiveHalos() {
       if (activeHaloTimer !== null) {
@@ -1421,6 +1417,59 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
       if (nextInfo.effective === null || nextInfo.effective === undefined) return "mdo-halo-amber";
       if (decDef && decDef.type === "boolean" && nextInfo.effective === "false") return "mdo-halo-gray";
       return "mdo-halo-green";
+    }
+
+    function getCurrentDecisionHaloClass(decisionId) {
+      const metaDecisions = (parsedAst && parsedAst.metadata && parsedAst.metadata.decisions) || {};
+      const resolved = (parsedAst && parsedAst.constraintGraph && parsedAst.constraintGraph.resolved) || {};
+      const decDef = metaDecisions[decisionId];
+      if (!decDef) return "mdo-halo-amber";
+      const effMap = resolved.effectiveSelections || {};
+      const effective = Object.prototype.hasOwnProperty.call(effMap, decisionId)
+        ? (effMap[decisionId] ?? null)
+        : (decDef.selected ?? null);
+      const conflictMap = resolved.decisionConflicts || {};
+      const hasConflict = Array.isArray(conflictMap[decisionId]) && conflictMap[decisionId].length > 0;
+      return getDecisionHaloClass(decDef, { effective, hasConflict });
+    }
+
+    function clearWhenHoverHalos() {
+      activeWhenHoverHaloEls.forEach((haloClass, el) => {
+        if (el && el.classList) {
+          el.classList.remove(haloClass);
+        }
+      });
+      activeWhenHoverHaloEls.clear();
+    }
+
+    function setWhenHoverHalos(decisionIds) {
+      const ids = Array.isArray(decisionIds) ? decisionIds.filter(Boolean) : [];
+      const nextMap = new Map();
+      for (let i = 0; i < ids.length; i += 1) {
+        const id = ids[i];
+        const haloClass = getCurrentDecisionHaloClass(id);
+        document.querySelectorAll('[data-decision-trigger="' + id + '"]').forEach((el) => {
+          nextMap.set(el, haloClass);
+        });
+      }
+      activeWhenHoverHaloEls.forEach((oldClass, el) => {
+        const nextClass = nextMap.get(el);
+        if (nextClass !== oldClass && el && el.classList) {
+          el.classList.remove(oldClass);
+        }
+      });
+      nextMap.forEach((haloClass, el) => {
+        if (el && el.classList && !el.classList.contains(haloClass)) {
+          for (let i = 0; i < MDO_HALO_CLASSES.length; i += 1) {
+            el.classList.remove(MDO_HALO_CLASSES[i]);
+          }
+          el.classList.add(haloClass);
+        }
+      });
+      activeWhenHoverHaloEls.clear();
+      nextMap.forEach((haloClass, el) => {
+        activeWhenHoverHaloEls.set(el, haloClass);
+      });
     }
 
     function applyDownstreamHaloPulse(prevSnapshot, triggerDecisionId) {
@@ -1570,19 +1619,35 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
       handleSliderMutation(e.target);
     });
 
-    function setHighlightedDecisionTarget(decisionId) {
-      const targetId = typeof decisionId === "string" && decisionId ? decisionId : null;
+    const WHEN_HOVER_SELECTOR = ".mdo-when-branch-btn[data-decision-ids], .mdo-when-branch-btn[data-decision-id], .mdo-when-group-title[data-decision-ids], .mdo-when-inline-group-trigger[data-decision-id], .mdo-when-inline-badge[data-decision-ids]";
+    const HOVER_TARGET_SELECTOR = ".mdo-formula-atom[data-decision-id], .mdo-when-branch-btn[data-decision-ids], .mdo-when-branch-btn[data-decision-id], .mdo-when-group-title[data-decision-ids], .mdo-when-inline-group-trigger[data-decision-id], .mdo-when-inline-badge[data-decision-ids], [data-decision-trigger]";
+
+    function getLinkedDecisionIds(el) {
+      if (!el || typeof el.getAttribute !== "function") return [];
+      const multi = el.getAttribute("data-decision-ids");
+      if (multi) {
+        return multi.split(",").map((s) => s.trim()).filter(Boolean);
+      }
+      const single = el.getAttribute("data-decision-id") || el.getAttribute("data-decision-trigger");
+      return single ? [single] : [];
+    }
+
+    function setHighlightedDecisionTarget(decisionIds) {
+      const ids = Array.isArray(decisionIds)
+        ? decisionIds.filter((id) => typeof id === "string" && id)
+        : (typeof decisionIds === "string" && decisionIds ? [decisionIds] : []);
+      const targetSet = new Set(ids);
       document.querySelectorAll("[data-decision-trigger].mdo-decision-hover-target").forEach((el) => {
-        if (el.getAttribute("data-decision-trigger") !== targetId && el.classList) {
+        if (!targetSet.has(el.getAttribute("data-decision-trigger")) && el.classList) {
           el.classList.remove("mdo-decision-hover-target");
         }
       });
       document.querySelectorAll("[data-when-inline-group-trigger].mdo-decision-hover-target").forEach((el) => {
-        if (el.getAttribute("data-when-inline-group-trigger") !== targetId && el.classList) {
+        if (!targetSet.has(el.getAttribute("data-when-inline-group-trigger")) && el.classList) {
           el.classList.remove("mdo-decision-hover-target");
         }
       });
-      if (targetId) {
+      targetSet.forEach((targetId) => {
         document.querySelectorAll('[data-decision-trigger="' + targetId + '"]').forEach((el) => {
           if (el.classList && !el.classList.contains("mdo-decision-hover-target")) {
             el.classList.add("mdo-decision-hover-target");
@@ -1593,16 +1658,22 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
             el.classList.add("mdo-decision-hover-target");
           }
         });
-      }
+      });
     }
 
     document.addEventListener("mouseover", (e) => {
       const pill = e.target && typeof e.target.closest === "function"
-        ? e.target.closest(".mdo-formula-atom[data-decision-id], .mdo-when-branch-btn[data-decision-id], .mdo-when-inline-group-trigger[data-decision-id], [data-decision-trigger]")
+        ? e.target.closest(HOVER_TARGET_SELECTOR)
         : null;
       if (pill) {
-        const id = pill.getAttribute("data-decision-id") || pill.getAttribute("data-decision-trigger");
-        setHighlightedDecisionTarget(id);
+        setHighlightedDecisionTarget(getLinkedDecisionIds(pill));
+      }
+
+      const whenHover = e.target && typeof e.target.closest === "function"
+        ? e.target.closest(WHEN_HOVER_SELECTOR)
+        : null;
+      if (whenHover) {
+        setWhenHoverHalos(getLinkedDecisionIds(whenHover));
       }
 
       const branchBtn = e.target && typeof e.target.closest === "function"
@@ -1631,15 +1702,30 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
 
     document.addEventListener("mouseout", (e) => {
       const pill = e.target && typeof e.target.closest === "function"
-        ? e.target.closest(".mdo-formula-atom[data-decision-id], .mdo-when-branch-btn[data-decision-id], .mdo-when-inline-group-trigger[data-decision-id], [data-decision-trigger]")
+        ? e.target.closest(HOVER_TARGET_SELECTOR)
         : null;
       if (pill) {
         const related = e.relatedTarget && typeof e.relatedTarget.closest === "function"
-          ? e.relatedTarget.closest(".mdo-formula-atom[data-decision-id], .mdo-when-branch-btn[data-decision-id], .mdo-when-inline-group-trigger[data-decision-id], [data-decision-trigger]")
+          ? e.relatedTarget.closest(HOVER_TARGET_SELECTOR)
           : null;
         if (related !== pill) {
-          const relatedId = related ? (related.getAttribute("data-decision-id") || related.getAttribute("data-decision-trigger")) : null;
-          setHighlightedDecisionTarget(relatedId);
+          setHighlightedDecisionTarget(related ? getLinkedDecisionIds(related) : []);
+        }
+      }
+
+      const whenHover = e.target && typeof e.target.closest === "function"
+        ? e.target.closest(WHEN_HOVER_SELECTOR)
+        : null;
+      if (whenHover) {
+        const relatedWhen = e.relatedTarget && typeof e.relatedTarget.closest === "function"
+          ? e.relatedTarget.closest(WHEN_HOVER_SELECTOR)
+          : null;
+        if (relatedWhen !== whenHover) {
+          if (relatedWhen) {
+            setWhenHoverHalos(getLinkedDecisionIds(relatedWhen));
+          } else {
+            clearWhenHoverHalos();
+          }
         }
       }
 
@@ -1768,21 +1854,6 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
         return;
       }
 
-      const whenBranchBtn = e.target.closest("[data-when-branch]");
-      if (whenBranchBtn) {
-        const groupId = whenBranchBtn.getAttribute("data-when-group");
-        const branchId = whenBranchBtn.getAttribute("data-when-branch");
-        if (groupId && branchId) {
-          if (state.openWhenBranches[groupId] === branchId) {
-            delete state.openWhenBranches[groupId];
-          } else {
-            state.openWhenBranches[groupId] = branchId;
-          }
-          syncWhenPeekDom();
-        }
-        return;
-      }
-
       const whenInlineBtn = e.target.closest("[data-when-peek-toggle]");
       if (whenInlineBtn) {
         const inlineId = whenInlineBtn.getAttribute("data-when-peek-toggle");
@@ -1835,10 +1906,10 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
           liveSource = INITIAL.rawSource;
           parsedAst = parseMdoAst(liveSource);
           state.materializedSet = new Set();
-          state.openWhenBranches = {};
           state.hoveredWhenBranch = null;
           state.openInlineWhens = new Set();
           state.sourceError = null;
+          clearWhenHoverHalos();
           clearActiveHalos();
           closeDecisionMenu();
           renderAll();

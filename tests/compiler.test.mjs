@@ -631,7 +631,8 @@ test("html-styles & native Markdown preview layout — happy path & failure path
   assert.match(html, /mdo-when-group\.mdo-when-group-preview\s*\{[^}]*border-left-color:\s*color-mix\(in srgb,\s*var\(--foreground\)\s*45%,\s*transparent\);[^}]*background:\s*linear-gradient\(90deg,\s*color-mix\(in srgb,\s*var\(--foreground\)\s*5%,\s*transparent\),\s*transparent 65%\);/);
   // #56: Flush contiguous strip (0px gap) for <mdo-when-group> option buttons
   assert.match(html, /\.mdo-when-group-tabs\s*\{[^}]*display:\s*inline-flex;[^}]*align-items:\s*center;[^}]*gap:\s*0;[^}]*border-radius:\s*6px;[^}]*overflow:\s*hidden;[^}]*background:\s*color-mix\(in srgb,\s*var\(--foreground\)\s*7%,\s*transparent\);/);
-  assert.match(html, /\.mdo-when-branch-btn\s*\{[^}]*border-radius:\s*0;[^}]*border:\s*none;[^}]*background:\s*transparent;/);
+  assert.match(html, /\.mdo-when-branch-btn\s*\{[^}]*border-radius:\s*0;[^}]*border:\s*none;[^}]*background:\s*transparent;[^}]*cursor:\s*default;/);
+  assert.doesNotMatch(html, /\.mdo-when-branch-btn-active/);
   assert.match(html, /:where\(\.mdo-when-group-single\)\s+\.mdo-when-branch-btn\s*\{[^}]*border-radius:\s*6px;[^}]*background:\s*color-mix\(in srgb,\s*var\(--foreground\)\s*7%,\s*transparent\);/);
   assert.match(html, /\.mdo-when-group-compound\s+\.mdo-when-group-tabs\s*\{[^}]*gap:\s*5px;[^}]*border-radius:\s*0;[^}]*overflow:\s*visible;[^}]*background:\s*transparent;/);
   assert.match(html, /\.mdo-when-branch-btn:hover,\s*\.mdo-when-branch-btn\.mdo-when-branch-btn-preview\s*\{[^}]*background:\s*color-mix\(in srgb,\s*var\(--foreground\)\s*18%,\s*transparent\);[^}]*color:\s*var\(--foreground\);/);
@@ -1217,22 +1218,7 @@ HTTP details.
   assert.equal(branchPanel0.classList.contains("hidden"), true);
   assert.equal(branchPanel1.classList.contains("hidden"), true);
 
-  // Click branch 0 -> expands branch 0, leaves branch 1 hidden
-  for (const handler of documentListeners.click || []) {
-    handler({
-      target: {
-        closest(selector) {
-          return selector === "[data-when-branch]" ? branchBtn0 : null;
-        },
-      },
-    });
-  }
-  assert.equal(branchPanel0.classList.contains("hidden"), false);
-  assert.equal(branchPanel1.classList.contains("hidden"), true);
-  assert.equal(branchBtn0.classList.contains("mdo-when-branch-btn-active"), true);
-  assert.equal(branchBtn0.getAttribute("aria-expanded"), "true");
-
-  // Click branch 0 again -> collapses back
+  // Clicking branch 0 does NOT expand or pin it (issue #58: non-clickable, never green)
   for (const handler of documentListeners.click || []) {
     handler({
       target: {
@@ -1243,6 +1229,7 @@ HTTP details.
     });
   }
   assert.equal(branchPanel0.classList.contains("hidden"), true);
+  assert.equal(branchPanel1.classList.contains("hidden"), true);
   assert.equal(branchBtn0.classList.contains("mdo-when-branch-btn-active"), false);
   assert.equal(branchBtn0.getAttribute("aria-expanded"), "false");
 
@@ -1259,7 +1246,7 @@ HTTP details.
     }
   };
 
-  // Hover branch 0 -> temporarily previews panel 0 with preview classes
+  // Hover branch 0 -> temporarily previews panel 0 with preview classes (never active/green)
   dispatchMouse("mouseover", branchBtn0);
   assert.equal(branchPanel0.classList.contains("hidden"), false);
   assert.equal(branchPanel0.classList.contains("mdo-when-branch-panel-preview"), true);
@@ -1275,38 +1262,14 @@ HTTP details.
   assert.equal(branchPanel1.classList.contains("hidden"), false);
   assert.equal(branchPanel1.classList.contains("mdo-when-branch-panel-preview"), true);
   assert.equal(branchBtn1.classList.contains("mdo-when-branch-btn-preview"), true);
+  assert.equal(branchBtn1.classList.contains("mdo-when-branch-btn-active"), false);
 
-  // Mouse leave branch 1 -> hides unpinned preview
+  // Mouse leave branch 1 -> hides preview
   dispatchMouse("mouseout", branchBtn1, null);
   assert.equal(branchPanel1.classList.contains("hidden"), true);
   assert.equal(branchPanel1.classList.contains("mdo-when-branch-panel-preview"), false);
   assert.equal(branchBtn1.classList.contains("mdo-when-branch-btn-preview"), false);
   assert.equal(branchBtn1.getAttribute("aria-expanded"), "false");
-
-  // Click branch 0 to pin it, then hover branch 1 -> previews branch 1 temporarily, mouseout restores pinned branch 0
-  for (const handler of documentListeners.click || []) {
-    handler({
-      target: {
-        closest(selector) {
-          return selector === "[data-when-branch]" ? branchBtn0 : null;
-        },
-      },
-    });
-  }
-  assert.equal(branchPanel0.classList.contains("hidden"), false);
-  assert.equal(branchPanel0.classList.contains("mdo-when-branch-panel-preview"), false);
-
-  dispatchMouse("mouseover", branchBtn1);
-  assert.equal(branchPanel0.classList.contains("hidden"), true);
-  assert.equal(branchPanel1.classList.contains("hidden"), false);
-  assert.equal(branchPanel1.classList.contains("mdo-when-branch-panel-preview"), true);
-  assert.equal(branchBtn0.classList.contains("mdo-when-branch-btn-active"), true);
-
-  dispatchMouse("mouseout", branchBtn1, null);
-  assert.equal(branchPanel1.classList.contains("hidden"), true);
-  assert.equal(branchPanel0.classList.contains("hidden"), false);
-  assert.equal(branchPanel0.classList.contains("mdo-when-branch-panel-preview"), false);
-  assert.equal(branchBtn0.classList.contains("mdo-when-branch-btn-active"), true);
 });
 
 test("renderInteractiveHtml When branch/condition chip VM — previews branch content on click without mutating decision selection, and styles inline variants consistently", () => {
@@ -1372,7 +1335,7 @@ Locked branch.
   assert.match(html, /\.mdo-when-inline-group-count\s*\{[^}]*font-size:\s*inherit;/);
   assert.match(html, /\.mdo-when-amber-dot,\s*\.mdo-when-inline-group-icon\s*\{[^}]*width:\s*6px;[^}]*height:\s*6px;[^}]*border-radius:\s*999px;[^}]*background:\s*var\(--warning\);/);
   // #26 / #45: standalone conditional section has amber dot + WHEN micro-label and no chevron
-  assert.match(html, /<span class="mdo-when-group-title"><span class="mdo-when-amber-dot" aria-hidden="true"><\/span>WHEN<\/span>/);
+  assert.match(html, /<span class="mdo-when-group-title"[^>]*><span class="mdo-when-amber-dot" aria-hidden="true"><\/span>WHEN<\/span>/);
   assert.doesNotMatch(html, /◇/);
   assert.doesNotMatch(html, /mdo-when-single-toggle/);
 
@@ -1525,40 +1488,65 @@ Locked branch.
     }
   };
 
-  // Click [Toast] -> previews branch content without mutating toast_side selection
-  clickNode(toastBtn);
-  assert.equal(postedMessages.length, 0);
-  assert.equal(toastPanel.classList.contains("hidden"), false);
-  assert.equal(toastBtn.classList.contains("mdo-when-branch-btn-active"), true);
-  assert.equal(toastBtn.getAttribute("aria-expanded"), "true");
+  const hoverNode = (type, node, relatedNode = null) => {
+    const matchBtn = (targetNode, selector) =>
+      targetNode && selector.includes(".mdo-when-branch-btn") ? targetNode : null;
+    for (const handler of documentListeners[type] || []) {
+      handler({
+        target: { closest: (selector) => matchBtn(node, selector) },
+        relatedTarget: relatedNode ? { closest: (selector) => matchBtn(relatedNode, selector) } : null,
+      });
+    }
+  };
 
-  // Click [Toast] again -> collapses branch preview
+  // Clicking branch chips is a no-op (never expands, pins, turns green, or mutates selection)
   clickNode(toastBtn);
+  clickNode(fatOliveBtn);
+  clickNode(lockedBtn);
   assert.equal(postedMessages.length, 0);
   assert.equal(toastPanel.classList.contains("hidden"), true);
+  assert.equal(fatOlivePanel.classList.contains("hidden"), true);
+  assert.equal(lockedPanel.classList.contains("hidden"), true);
   assert.equal(toastBtn.classList.contains("mdo-when-branch-btn-active"), false);
+  assert.equal(fatOliveBtn.classList.contains("mdo-when-branch-btn-active"), false);
+  assert.equal(lockedBtn.classList.contains("mdo-when-branch-btn-active"), false);
+
+  // Hover [Toast] -> previews branch content without mutating toast_side selection
+  hoverNode("mouseover", toastBtn);
+  assert.equal(postedMessages.length, 0);
+  assert.equal(toastPanel.classList.contains("hidden"), false);
+  assert.equal(toastBtn.classList.contains("mdo-when-branch-btn-preview"), true);
+  assert.equal(toastBtn.classList.contains("mdo-when-branch-btn-active"), false);
+  assert.equal(toastBtn.getAttribute("aria-expanded"), "true");
+
+  // Leave [Toast] -> collapses branch preview
+  hoverNode("mouseout", toastBtn, null);
+  assert.equal(toastPanel.classList.contains("hidden"), true);
+  assert.equal(toastBtn.classList.contains("mdo-when-branch-btn-preview"), false);
   assert.equal(toastBtn.getAttribute("aria-expanded"), "false");
 
-  // Click [Extra-Virgin Olive Oil (1 tbsp)] -> previews branch content without mutating fat selection
-  clickNode(fatOliveBtn);
+  // Hover [Extra-Virgin Olive Oil (1 tbsp)] -> previews branch content without mutating fat selection
+  hoverNode("mouseover", fatOliveBtn);
   assert.equal(postedMessages.length, 0);
   assert.equal(fatOlivePanel.classList.contains("hidden"), false);
   assert.equal(fatButterPanel.classList.contains("hidden"), true);
-  assert.equal(fatOliveBtn.classList.contains("mdo-when-branch-btn-active"), true);
+  assert.equal(fatOliveBtn.classList.contains("mdo-when-branch-btn-preview"), true);
+  assert.equal(fatOliveBtn.classList.contains("mdo-when-branch-btn-active"), false);
 
-  // Click [Unsalted Butter (1 tbsp)] -> switches preview to butter branch without mutating fat selection
-  clickNode(fatButterBtn);
+  // Move to [Unsalted Butter (1 tbsp)] -> switches preview to butter branch without mutating fat selection
+  hoverNode("mouseout", fatOliveBtn, fatButterBtn);
   assert.equal(postedMessages.length, 0);
   assert.equal(fatButterPanel.classList.contains("hidden"), false);
   assert.equal(fatOlivePanel.classList.contains("hidden"), true);
-  assert.equal(fatButterBtn.classList.contains("mdo-when-branch-btn-active"), true);
-  assert.equal(fatOliveBtn.classList.contains("mdo-when-branch-btn-active"), false);
+  assert.equal(fatButterBtn.classList.contains("mdo-when-branch-btn-preview"), true);
+  assert.equal(fatOliveBtn.classList.contains("mdo-when-branch-btn-preview"), false);
 
-  // Click locked decision chip -> previews locked branch content without mutating locked_choice
-  clickNode(lockedBtn);
+  // Hover locked decision chip -> previews locked branch content without mutating locked_choice
+  hoverNode("mouseout", fatButterBtn, lockedBtn);
   assert.equal(postedMessages.length, 0);
   assert.equal(lockedPanel.classList.contains("hidden"), false);
-  assert.equal(lockedBtn.classList.contains("mdo-when-branch-btn-active"), true);
+  assert.equal(lockedBtn.classList.contains("mdo-when-branch-btn-preview"), true);
+  assert.equal(lockedBtn.classList.contains("mdo-when-branch-btn-active"), false);
 });
 
 test("renderInteractiveHtml decision menu & hover card VM — formats conflict & constraint formulas with boxed pills", () => {
@@ -2325,11 +2313,13 @@ Potatoes (<Decision id="potatoes" />): <When expr="potatoes == none">No prep.</W
 
   vm.runInContext(scriptMatch[1], ctx);
 
-  // 1. Hovering the collapsed inline group badge highlights the linked <Decision> pill
+  // 1. Hovering the collapsed inline group badge highlights & glows the linked <Decision> pill
   for (const fn of documentListeners.mouseover || []) fn({ target: groupTrigger });
   assert.equal(decisionPill.classList.contains("mdo-decision-hover-target"), true);
+  assert.equal(decisionPill.classList.contains("mdo-halo-amber"), true);
   for (const fn of documentListeners.mouseout || []) fn({ target: groupTrigger, relatedTarget: null });
   assert.equal(decisionPill.classList.contains("mdo-decision-hover-target"), false);
+  assert.equal(decisionPill.classList.contains("mdo-halo-amber"), false);
 
   // 2. Clicking the collapsed inline group badge does NOT open a selection dropdown;
   // clicking the <Decision> pill itself opens the dropdown menu
@@ -2520,17 +2510,19 @@ Select <Decision id="protocol" />.
 
   vm.runInContext(scriptMatch[1], ctx);
 
-  // Hovering gRPC option chip highlights Wire Protocol pill and activates mdo-when-group-preview without mutating pill text
+  // Hovering gRPC option chip highlights & glows Wire Protocol pill and activates mdo-when-group-preview without mutating pill text
   for (const fn of documentListeners.mouseover || []) fn({ target: branchBtnGrpc });
   assert.equal(whenGroupEl.classList.contains("mdo-when-group-preview"), true);
   assert.equal(decisionPill.classList.contains("mdo-decision-hover-target"), true);
+  assert.equal(decisionPill.classList.contains("mdo-halo-amber"), true);
   assert.equal(decisionPill.classList.contains("mdo-decision-hover-preview"), false);
   assert.equal(pillLabelEl.textContent, "Wire Protocol?");
 
-  // Leaving clears highlight and preview group classes while preserving pill text
+  // Leaving clears highlight, halo glow, and preview group classes while preserving pill text
   for (const fn of documentListeners.mouseout || []) fn({ target: branchBtnGrpc, relatedTarget: null });
   assert.equal(whenGroupEl.classList.contains("mdo-when-group-preview"), false);
   assert.equal(decisionPill.classList.contains("mdo-decision-hover-target"), false);
+  assert.equal(decisionPill.classList.contains("mdo-halo-amber"), false);
   assert.equal(decisionPill.classList.contains("mdo-decision-hover-preview"), false);
   assert.equal(pillLabelEl.textContent, "Wire Protocol?");
 });
@@ -4387,6 +4379,156 @@ test("renderInteractiveHtml downstream 5s Soft Halo Glow Pulse VM — pulses imp
   assert.equal(getPill("sla").classList.contains("mdo-halo-green"), true, "Integer stepper should pulse downstream implied-true sla green");
   assert.equal(getPill("ads").classList.contains("mdo-halo-gray"), true, "Integer stepper should pulse downstream implied-false ads gray");
 });
+
+test("renderInteractiveHtml <When> indicator & compound branch hover VM — glows linked <Decision> pills with state-matched Soft Halo Glow (issue #58)", () => {
+  const doc = `---
+title: "When Halo Hover Test"
+decisions:
+  fat:
+    label: "Cooking Fat"
+    status: "open"
+    selected: null
+    options:
+      butter:
+        label: "Unsalted Butter"
+      olive_oil:
+        label: "Olive Oil"
+  toast_side:
+    label: "Toast"
+    type: boolean
+    status: "open"
+    selected: null
+  locked_opt:
+    label: "Locked Opt"
+    status: "locked"
+    selected: a
+    options:
+      a:
+        label: "A"
+      b:
+        label: "B"
+---
+
+Fat: <Decision id="fat" />
+Toast: <Decision id="toast_side" />
+Locked: <Decision id="locked_opt" />
+
+<When expr="fat == butter && toast_side == false">
+Compound branch.
+</When>
+
+<When expr="locked_opt == b">
+Locked branch.
+</When>
+`;
+  const html = renderInteractiveHtml(doc, { vscodeWebview: true });
+  const scriptMatch = html.match(/<script>([\s\S]*?)<\/script>/);
+  assert.ok(scriptMatch);
+
+  const makeClassList = (initial = []) => {
+    const set = new Set(initial);
+    return {
+      add: (...names) => names.forEach((n) => set.add(n)),
+      remove: (...names) => names.forEach((n) => set.delete(n)),
+      toggle: (name, force) => {
+        if (force === undefined) {
+          if (set.has(name)) set.delete(name);
+          else set.add(name);
+        } else if (force) set.add(name);
+        else set.delete(name);
+      },
+      contains: (name) => set.has(name),
+    };
+  };
+
+  const makeNode = (attrs = {}, classes = []) => {
+    const map = new Map(Object.entries(attrs));
+    const node = {
+      classList: makeClassList(classes),
+      textContent: "",
+      innerHTML: "",
+      value: "",
+      style: {},
+      getAttribute: (k) => (map.has(k) ? map.get(k) : null),
+      setAttribute: (k, v) => map.set(k, String(v)),
+      removeAttribute: (k) => map.delete(k),
+      addEventListener: () => {},
+      querySelector: () => null,
+      querySelectorAll: () => [],
+      getBoundingClientRect: () => ({ top: 100, left: 100, bottom: 120, right: 200, width: 100, height: 20 }),
+      closest: (sel) => {
+        const parts = sel.split(",").map((s) => s.trim());
+        for (const p of parts) {
+          const m = p.match(/^\.([a-z0-9_-]+)\[([a-z0-9-]+)\]$/i);
+          if (m && node.classList.contains(m[1]) && map.has(m[2])) return node;
+        }
+        return null;
+      },
+    };
+    return node;
+  };
+
+  const fatPill = makeNode({ "data-decision-trigger": "fat" }, ["mdo-decision-pill", "mdo-pill-undecided"]);
+  const toastPill = makeNode({ "data-decision-trigger": "toast_side" }, ["mdo-decision-pill", "mdo-pill-open"]);
+  const lockedPill = makeNode({ "data-decision-trigger": "locked_opt" }, ["mdo-decision-pill", "mdo-pill-locked"]);
+  const allPills = { fat: fatPill, toast_side: toastPill, locked_opt: lockedPill };
+
+  const compoundTitle = makeNode({ "data-decision-ids": "fat,toast_side" }, ["mdo-when-group-title"]);
+  const lockedTitle = makeNode({ "data-decision-ids": "locked_opt" }, ["mdo-when-group-title"]);
+
+  const elements = new Map();
+  const getEl = (id) => {
+    if (!elements.has(id)) elements.set(id, makeNode({ id }));
+    return elements.get(id);
+  };
+
+  const documentListeners = {};
+  const ctx = vm.createContext({
+    console,
+    setTimeout,
+    clearTimeout,
+    acquireVsCodeApi: () => ({ postMessage: () => {} }),
+    document: {
+      getElementById: getEl,
+      querySelector: () => null,
+      querySelectorAll: (sel) => {
+        const m = sel.match(/^\[data-decision-trigger="([^"]+)"\]$/);
+        if (m && allPills[m[1]]) return [allPills[m[1]]];
+        if (sel === "[data-decision-trigger].mdo-decision-hover-target") {
+          return Object.values(allPills).filter((p) => p.classList.contains("mdo-decision-hover-target"));
+        }
+        return [];
+      },
+      addEventListener: (type, fn) => {
+        documentListeners[type] = documentListeners[type] || [];
+        documentListeners[type].push(fn);
+      },
+    },
+    window: { innerWidth: 1024, innerHeight: 768, location: { search: "" }, addEventListener: () => {} },
+  });
+
+  vm.runInContext(scriptMatch[1], ctx);
+
+  assert.match(getEl("pane-interactive").innerHTML, /data-decision-ids="fat,toast_side"/);
+
+  // Hovering compound ● WHEN indicator glows undecided fat (amber) and undecided toast_side (amber)
+  for (const fn of documentListeners.mouseover || []) fn({ target: compoundTitle });
+  assert.equal(fatPill.classList.contains("mdo-halo-amber"), true);
+  assert.equal(toastPill.classList.contains("mdo-halo-amber"), true);
+  assert.equal(lockedPill.classList.contains("mdo-halo-gray"), false);
+
+  // Moving to locked ● WHEN indicator clears fat/toast halos and glows locked_opt (gray)
+  for (const fn of documentListeners.mouseout || []) fn({ target: compoundTitle, relatedTarget: lockedTitle });
+  for (const fn of documentListeners.mouseover || []) fn({ target: lockedTitle });
+  assert.equal(fatPill.classList.contains("mdo-halo-amber"), false);
+  assert.equal(toastPill.classList.contains("mdo-halo-amber"), false);
+  assert.equal(lockedPill.classList.contains("mdo-halo-gray"), true);
+
+  // Leaving removes all hover halos
+  for (const fn of documentListeners.mouseout || []) fn({ target: lockedTitle, relatedTarget: null });
+  assert.equal(lockedPill.classList.contains("mdo-halo-gray"), false);
+});
+
 
 
 
