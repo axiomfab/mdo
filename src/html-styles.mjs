@@ -1323,8 +1323,6 @@ export function renderViewerStylesheet(options) {
       animation-iteration-count: infinite;
     }
     .mdo-halo-text  {
-      display: inline;
-      padding: 1px 4px;
       border-radius: 4px;
       box-decoration-break: clone;
       -webkit-box-decoration-break: clone;
