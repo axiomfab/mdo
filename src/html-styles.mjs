@@ -1228,6 +1228,17 @@ export function renderViewerStylesheet(options) {
     .mdo-when-inline-group-count {
       font-size: inherit;
     }
+    .mdo-when-inline-group-icon,
+    .mdo-when-inline-group-count {
+      pointer-events: none;
+    }
+    .mdo-pill-active-trigger,
+    .mdo-pill-active-trigger:hover,
+    .mdo-pill-active-trigger:focus-visible,
+    .mdo-pill-active-trigger.mdo-decision-hover-target {
+      position: relative;
+      z-index: 45;
+    }
     mdo-constraint[hidden] { display: none; }
     .mdo-popover-surface {
       background: color-mix(in srgb, var(--foreground) 9%, var(--card));
