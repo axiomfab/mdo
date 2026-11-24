@@ -1648,11 +1648,11 @@ Use <Decision id="auth" /> and <Decision id="limiter" />.
   assert.doesNotMatch(menuHtml, />Conflict</);
   assert.doesNotMatch(menuHtml, /mdo-menu-conflict-banner/);
 
-  // Selected open option shows toggleable deselect hint & hover symbol, no Leave undecided row, icon-only lock button
+  // Selected open option shows toggleable deselect hover symbol and header Clear button, no Leave undecided or inline Click to clear
   assert.doesNotMatch(menuHtml, /Leave undecided/);
-  assert.doesNotMatch(menuHtml, /data-clear-decision/);
+  assert.doesNotMatch(menuHtml, /Click to clear/);
+  assert.match(menuHtml, /data-clear-decision="auth"/);
   assert.match(menuHtml, /mdo-option-toggleable/);
-  assert.match(menuHtml, /Click to clear/);
   assert.match(menuHtml, /mdo-opt-sym-hover/);
   assert.match(menuHtml, /data-lock="auth" aria-label="Lock choice" title="Lock choice"/);
   assert.doesNotMatch(menuHtml, />Lock choice</);
@@ -1853,23 +1853,23 @@ Tier: <Decision id="tier" /> / TZ: <Decision id="tz" />.
     getBoundingClientRect: () => ({ left: 10, right: 120, top: 10, bottom: 32 }),
   };
 
-  // Dropdown menu shows rationale + 3 fractional stars, omits "Open" and "Option | Confidence" subheader
+  // Dropdown menu shows rationale + % confidence pills (no stars), omits "Open" and "Option | Confidence" subheader
   ctx.openDecisionMenu("tier", trigger);
   const tierMenuHtml = getEl("decision-menu").innerHTML;
   assert.match(tierMenuHtml, /50\/50 split pending load test benchmarks\./);
   assert.doesNotMatch(tierMenuHtml, />Open</);
   assert.doesNotMatch(tierMenuHtml, />Confidence<\/span>/);
   assert.equal((tierMenuHtml.match(/title="Recommendation: 50%"/g) || []).length, 2);
-  assert.equal((tierMenuHtml.match(/class="mdo-star-slot"/g) || []).length, 6);
-  assert.match(tierMenuHtml, /class="mdo-confidence-stars"/);
+  assert.equal((tierMenuHtml.match(/class="mdo-confidence-pill"/g) || []).length, 2);
+  assert.doesNotMatch(tierMenuHtml, /mdo-confidence-stars/);
 
-  // Hover card on `standard` renders Recommendation: 50% + 3 stars + Details and omits Pros/Cons headers
+  // Hover card on `standard` renders 50% confidence pill in header + Details and omits Pros/Cons headers
   ctx.showOptionHoverCard("tier", "standard", trigger);
   const standardHover = getEl("option-hover-card");
   assert.equal(standardHover.classList.contains("hidden"), false);
-  assert.match(standardHover.innerHTML, /Recommendation:/);
+  assert.match(standardHover.innerHTML, /class="mdo-confidence-pill"/);
   assert.match(standardHover.innerHTML, />50%</);
-  assert.match(standardHover.innerHTML, /class="mdo-confidence-stars"/);
+  assert.doesNotMatch(standardHover.innerHTML, /mdo-confidence-stars/);
   assert.match(standardHover.innerHTML, />Details<\/div>/);
   assert.match(standardHover.innerHTML, /• 4 GB RAM ceiling/);
   assert.doesNotMatch(standardHover.innerHTML, />Pros<\/div>/);
@@ -2086,7 +2086,7 @@ Stack: <Decision id="lang" /> + <Decision id="store" />.
   const hoverCard = getEl("option-hover-card");
   assert.equal(hoverCard.classList.contains("hidden"), false);
   assert.match(hoverCard.innerHTML, /class="mdo-option-attributes/);
-  assert.equal((hoverCard.innerHTML.match(/class="mdo-attr-pill /g) || []).length, 3);
+  assert.equal((hoverCard.innerHTML.match(/class="mdo-attr-pill"/g) || []).length, 3);
   assert.match(hoverCard.innerHTML, />cost:<\/span><span [^>]*>120<\/span>/);
   assert.match(hoverCard.innerHTML, />weight:<\/span><span [^>]*>0\.4<\/span>/);
   assert.match(hoverCard.innerHTML, />fips_ready:<\/span><span [^>]*>true<\/span>/);
@@ -2837,20 +2837,21 @@ test("renderInteractiveHtml VM — visually distinguishes SAT/PB-implied options
     getBoundingClientRect: () => ({ left: 20, right: 140, top: 40, bottom: 60 }),
   };
 
-  // Explicit user-selected decision (`mcu`) has checkmark, Click to clear, and mdo-option-selected
+  // Explicit user-selected decision (`mcu`) has checkmark, header Clear button, and mdo-option-selected
   ctx.openDecisionMenu("mcu", trigger);
   const mcuMenu = getEl("decision-menu").innerHTML;
   assert.match(mcuMenu, /mdo-option-selected/);
   assert.match(mcuMenu, /✓/);
-  assert.match(mcuMenu, /Click to clear/);
+  assert.match(mcuMenu, /data-clear-decision="mcu"/);
+  assert.doesNotMatch(mcuMenu, /Click to clear/);
 
-  // PB-implied decision (`battery`) has mdo-option-implied, implication symbol, Implied hint, NO checkmark, NO Click to clear
+  // PB-implied decision (`battery`) has mdo-option-implied, implication symbol, Implied hint, NO checkmark, NO Clear button
   ctx.openDecisionMenu("battery", trigger);
   const batteryMenu = getEl("decision-menu").innerHTML;
   assert.match(batteryMenu, /mdo-option-implied/);
   assert.doesNotMatch(batteryMenu, /mdo-option-selected/);
   assert.doesNotMatch(batteryMenu, /✓/);
-  assert.doesNotMatch(batteryMenu, /Click to clear/);
+  assert.doesNotMatch(batteryMenu, /data-clear-decision="battery"/);
   assert.doesNotMatch(batteryMenu, /mdo-option-toggleable/);
   assert.match(batteryMenu, /data-implied-opt="true"/);
   assert.match(batteryMenu, />Implied</);
@@ -3181,7 +3182,7 @@ test("renderInteractiveHtml VM & CLI — bounded integer/numeric stepper, slider
   fireClick(incReplicas, "[data-numeric-step]");
   assert.match(ctx.computeLiveOutput(), /replicas:[\s\S]*?selected:\s*2\n/);
 
-  // 2. Open numeric decision popover for `replicas` & `batch_size` -> renders range slider, feasible bounds, and quick-pick chips
+  // 2. Open numeric decision popover for `replicas` (> 8 values -> custom slider with feasible track, readout, +/-) & `batch_size` (<= 8 values -> chip grid without slider)
   const triggerBtn = {
     getAttribute(attr) {
       if (attr === "data-decision-trigger") return "replicas";
@@ -3193,10 +3194,21 @@ test("renderInteractiveHtml VM & CLI — bounded integer/numeric stepper, slider
   };
   fireClick(triggerBtn, "[data-decision-trigger]");
   assert.match(getEl("decision-menu").innerHTML, /type="range"[^>]*data-numeric-slider="replicas"/);
-  assert.match(getEl("decision-menu").innerHTML, /feasible \[1, 6\]/);
+  assert.match(getEl("decision-menu").innerHTML, /mdo-numeric-slider-feasible/);
+  assert.match(getEl("decision-menu").innerHTML, /feasible 1–6/);
   assert.match(getEl("decision-menu").innerHTML, /data-clear-decision="replicas"/);
 
-  // 3. Move range slider for `workers` (`value` mode) to `125`
+  // Small-domain `batch_size` (4 discrete values <= 8) renders clean chip grid with no slider or stepper
+  ctx.openDecisionMenu("batch_size", triggerBtn);
+  const batchMenuHtml = getEl("decision-menu").innerHTML;
+  assert.match(batchMenuHtml, /class="mdo-numeric-chip /);
+  assert.doesNotMatch(batchMenuHtml, /type="range"/);
+  assert.doesNotMatch(batchMenuHtml, /data-numeric-step=/);
+
+  // 3. Slider `input` updates only live readout without mutating live output or re-rendering; `change` commits & clamps to feasible values
+  const readoutMock = { innerHTML: "" };
+  getEl("decision-menu").querySelector = (sel) => (sel === '[data-numeric-readout="workers"]' ? readoutMock : null);
+  ctx.openDecisionMenu("workers", triggerBtn);
   const workersSlider = {
     disabled: false,
     value: "125",
@@ -3206,12 +3218,17 @@ test("renderInteractiveHtml VM & CLI — bounded integer/numeric stepper, slider
       return null;
     },
   };
+  for (const handler of ctx._listeners.input || []) {
+    handler({ target: workersSlider });
+  }
+  assert.match(readoutMock.innerHTML, />125</);
+  assert.match(ctx.computeLiveOutput(), /workers:[\s\S]*?selected:\s*20\n/);
   for (const handler of ctx._listeners.change || []) {
     handler({ target: workersSlider });
   }
   assert.match(ctx.computeLiveOutput(), /workers:[\s\S]*?selected:\s*125\n/);
 
-  // 4. Move discrete slider for `batch_size` (`index` mode, index 3 -> 64)
+  // 4. Move discrete slider for `batch_size` (`index` mode, index 3 -> 64) via `change`
   const batchSlider = {
     disabled: false,
     value: "3",
@@ -3221,7 +3238,7 @@ test("renderInteractiveHtml VM & CLI — bounded integer/numeric stepper, slider
       return null;
     },
   };
-  for (const handler of ctx._listeners.input || []) {
+  for (const handler of ctx._listeners.change || []) {
     handler({ target: batchSlider });
   }
   assert.match(ctx.computeLiveOutput(), /batch_size:[\s\S]*?selected:\s*64\n/);

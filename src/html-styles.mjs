@@ -927,13 +927,113 @@ export function renderViewerStylesheet(options) {
       opacity: 0.38;
       cursor: not-allowed;
     }
-    .mdo-numeric-slider {
-      cursor: pointer;
+    .mdo-numeric-slider-wrap {
+      position: relative;
+      display: flex;
+      align-items: center;
+      height: 22px;
+    }
+    .mdo-numeric-slider-track {
+      position: absolute;
+      left: 0;
+      right: 0;
       height: 6px;
+      border-radius: 999px;
+      background: color-mix(in srgb, var(--foreground) 14%, transparent);
+      overflow: hidden;
+      pointer-events: none;
+    }
+    .mdo-numeric-slider-feasible {
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      border-radius: 999px;
+      background: color-mix(in srgb, var(--success) 55%, transparent);
+      pointer-events: none;
+    }
+    .mdo-numeric-slider {
+      position: relative;
+      z-index: 1;
+      width: 100%;
+      height: 22px;
+      margin: 0;
+      background: transparent;
+      -webkit-appearance: none;
+      appearance: none;
+      cursor: pointer;
+    }
+    .mdo-numeric-slider:focus {
+      outline: none;
+    }
+    .mdo-numeric-slider::-webkit-slider-runnable-track {
+      height: 6px;
+      background: transparent;
+      border-radius: 999px;
+    }
+    .mdo-numeric-slider::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 14px;
+      height: 14px;
+      margin-top: -4px;
+      border-radius: 999px;
+      background: var(--foreground);
+      border: 2px solid var(--card);
+      box-shadow: 0 1px 3px rgba(0, 0, 0, 0.4);
+      transition: transform 0.1s ease;
+    }
+    .mdo-numeric-slider:hover:not(:disabled)::-webkit-slider-thumb,
+    .mdo-numeric-slider:focus-visible::-webkit-slider-thumb {
+      transform: scale(1.12);
+    }
+    .mdo-numeric-slider::-moz-range-track {
+      height: 6px;
+      background: transparent;
+      border-radius: 999px;
+    }
+    .mdo-numeric-slider::-moz-range-thumb {
+      width: 14px;
+      height: 14px;
+      border-radius: 999px;
+      background: var(--foreground);
+      border: 2px solid var(--card);
+      box-shadow: 0 1px 3px rgba(0, 0, 0, 0.4);
     }
     .mdo-numeric-slider:disabled {
       opacity: 0.45;
       cursor: not-allowed;
+    }
+    .mdo-numeric-feasible-label {
+      font-family: var(--monaco-monospace-font, ui-monospace, monospace);
+      font-variant-numeric: tabular-nums;
+      font-size: 10.5px;
+      color: color-mix(in srgb, var(--success) 68%, var(--foreground));
+    }
+    .mdo-numeric-chip {
+      padding: 4px 10px;
+      border-radius: 6px;
+      border: none;
+      background: color-mix(in srgb, var(--foreground) 8%, transparent);
+      color: var(--foreground);
+      font-family: var(--monaco-monospace-font, ui-monospace, monospace);
+      font-variant-numeric: tabular-nums;
+      font-size: 11.5px;
+      line-height: 1.35;
+      cursor: pointer;
+    }
+    .mdo-numeric-chip:hover:not([data-disabled-opt="true"]) {
+      background: color-mix(in srgb, var(--foreground) 15%, transparent);
+    }
+    .mdo-numeric-chip.mdo-option-selected {
+      background: color-mix(in srgb, var(--success) 20%, var(--card));
+      color: var(--foreground);
+      font-weight: 600;
+    }
+    .mdo-numeric-chip.mdo-option-implied {
+      background: color-mix(in srgb, var(--success) 16%, var(--card));
+      border-left: none;
+      box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--success) 55%, transparent);
+      font-weight: 600;
     }
     .mdo-materialized-value {
       font-weight: 600;
@@ -1253,6 +1353,23 @@ export function renderViewerStylesheet(options) {
       background: color-mix(in srgb, var(--foreground) 13%, var(--card));
       border-bottom: 1px solid color-mix(in srgb, var(--foreground) 18%, var(--border));
     }
+    .mdo-popover-clear-btn {
+      padding: 2px 8px;
+      border-radius: 5px;
+      border: none;
+      background: color-mix(in srgb, var(--foreground) 9%, transparent);
+      color: var(--muted-foreground);
+      font-size: 11px;
+      font-weight: 500;
+      line-height: 1.35;
+      cursor: pointer;
+      flex-shrink: 0;
+    }
+    .mdo-popover-clear-btn:hover {
+      background: color-mix(in srgb, var(--foreground) 16%, transparent);
+      color: var(--foreground);
+    }
+    .mdo-option-row { border-radius: 6px; }
     .mdo-option-row:hover { background: color-mix(in srgb, var(--foreground) 15%, var(--card)); }
     .mdo-option-selected { background: color-mix(in srgb, var(--success) 16%, var(--card)); }
     .mdo-option-implied {
@@ -1270,13 +1387,40 @@ export function renderViewerStylesheet(options) {
     .mdo-opt-sym-hover { display: none; }
     .mdo-option-toggleable:hover .mdo-opt-sym-default { display: none; }
     .mdo-option-toggleable:hover .mdo-opt-sym-hover { display: inline; }
-    .mdo-opt-deselect-hint { color: var(--vscode-descriptionForeground, var(--muted-foreground)); opacity: 0.78; }
-    .mdo-option-toggleable:hover .mdo-opt-deselect-hint { opacity: 1; color: var(--foreground); }
-    .mdo-confidence-stars { display: inline-flex; align-items: center; gap: 1px; }
-    .mdo-star-slot { position: relative; width: 11px; height: 11px; display: inline-block; flex-shrink: 0; }
-    .mdo-star-bg { color: var(--border); display: block; }
-    .mdo-star-fill { position: absolute; inset: 0; overflow: hidden; }
-    .mdo-star-fg { color: var(--accent); display: block; }
+    .mdo-confidence-pill {
+      display: inline-flex;
+      align-items: center;
+      padding: 1px 6px;
+      border-radius: 999px;
+      background: color-mix(in srgb, var(--foreground) 8%, transparent);
+      color: var(--muted-foreground);
+      font-family: var(--monaco-monospace-font, ui-monospace, monospace);
+      font-variant-numeric: tabular-nums;
+      font-size: 10.5px;
+      font-weight: 500;
+      line-height: 1.4;
+      flex-shrink: 0;
+    }
+    .mdo-attr-pill {
+      display: inline-flex;
+      align-items: baseline;
+      gap: 4px;
+      padding: 2px 7px;
+      border-radius: 5px;
+      border: none;
+      background: color-mix(in srgb, var(--foreground) 8%, transparent);
+      color: var(--muted-foreground);
+      font-size: 11px;
+      line-height: 1.4;
+    }
+    #option-hover-card .mdo-formula-atom {
+      border: none;
+      border-radius: 5px;
+      background: color-mix(in srgb, var(--foreground) 8%, transparent);
+    }
+    #option-hover-card .mdo-formula-atom-neg {
+      background: color-mix(in srgb, var(--warning) 12%, transparent);
+    }
     .mdo-backdrop { background: color-mix(in srgb, var(--background) 62%, transparent); backdrop-filter: blur(1.5px); }
 
     /* Downstream implication 5s Soft Halo Glow Pulse */
