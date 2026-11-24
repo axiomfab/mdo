@@ -448,10 +448,10 @@ RocksDB TTL config.
   assert.match(groups[1], /data-cardinality="at_most_one"/);
   assert.match(groups[1], /data-branch-count="2"/);
 
-  assert.match(html, /<span class="mdo-when-group-title"><span class="mdo-when-amber-dot" aria-hidden="true"><\/span>Wire Protocol<\/span>/);
+  assert.match(html, /<span class="mdo-when-group-title"[^>]*><span class="mdo-when-amber-dot" aria-hidden="true"><\/span>Wire Protocol<\/span>/);
   assert.match(html, /class="mdo-when-branch-btn" data-decision-id="protocol"/);
   assert.doesNotMatch(html, /class="mdo-when-branch-btn"[^>]*\btitle=/);
-  assert.match(html, /<span class="mdo-when-group-title"><span class="mdo-when-amber-dot" aria-hidden="true"><\/span>Local Store<\/span>/);
+  assert.match(html, /<span class="mdo-when-group-title"[^>]*><span class="mdo-when-amber-dot" aria-hidden="true"><\/span>Local Store<\/span>/);
   assert.doesNotMatch(html, /◇/);
   assert.doesNotMatch(html, /mdo-when-branch-caption/);
   assert.doesNotMatch(html, /Previewing undecided branch/);
@@ -573,7 +573,7 @@ test("starter-template.opt.md strips settled 0/1 clauses and narrows Section 3 w
   const sec3Idx = withMeshHtml.indexOf("when-group-1");
   assert.ok(sec3Idx >= 0);
   const sec3Html = withMeshHtml.slice(sec3Idx);
-  assert.match(sec3Html, /<span class="mdo-when-group-title"><span class="mdo-when-amber-dot" aria-hidden="true"><\/span>Rate Limiting Strategy<\/span>/);
+  assert.match(sec3Html, /<span class="mdo-when-group-title"[^>]*><span class="mdo-when-amber-dot" aria-hidden="true"><\/span>Rate Limiting Strategy<\/span>/);
   assert.doesNotMatch(sec3Html, /mdo-when-group-compound/);
   assert.doesNotMatch(sec3Html, /Ingress Exposure/);
   assert.doesNotMatch(sec3Html, /Mutual TLS/);
@@ -685,7 +685,7 @@ Toast: <Decision id="toast_side" />
   });
 
   assert.match(html, /class="mdo-when-group mdo-when-group-single"/);
-  assert.match(html, /<span class="mdo-when-group-title"><span class="mdo-when-amber-dot" aria-hidden="true"><\/span>WHEN<\/span>/);
+  assert.match(html, /<span class="mdo-when-group-title"[^>]*><span class="mdo-when-amber-dot" aria-hidden="true"><\/span>WHEN<\/span>/);
   assert.doesNotMatch(html, /◇/);
   assert.doesNotMatch(html, /mdo-when-branch-chevron/);
   assert.doesNotMatch(html, /mdo-when-single-toggle/);

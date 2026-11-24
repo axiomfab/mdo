@@ -1048,7 +1048,7 @@ export function renderViewerStylesheet(options) {
       align-items: center;
       gap: 6px;
       text-align: left;
-      cursor: pointer;
+      cursor: default;
       transition: background 120ms ease, color 120ms ease;
     }
     :where(.mdo-when-group-single) .mdo-when-branch-btn {
@@ -1059,10 +1059,6 @@ export function renderViewerStylesheet(options) {
     .mdo-when-branch-btn.mdo-when-branch-btn-preview {
       background: color-mix(in srgb, var(--foreground) 18%, transparent);
       color: var(--foreground);
-    }
-    .mdo-when-branch-btn.mdo-when-branch-btn-active {
-      background: color-mix(in srgb, var(--success) 34%, transparent);
-      font-weight: 600;
     }
     .mdo-when-branch-btn.mdo-when-branch-btn-neg {
       text-decoration: line-through;
@@ -1099,11 +1095,6 @@ export function renderViewerStylesheet(options) {
       color: var(--foreground);
       border-color: transparent;
     }
-    .mdo-when-branch-btn.mdo-when-branch-formula.mdo-when-branch-btn-active {
-      border-color: transparent;
-      background: color-mix(in srgb, var(--success) 26%, transparent);
-      font-weight: 400;
-    }
     .mdo-when-branch-chevron {
       display: inline-block;
       font-size: 11px;
@@ -1111,7 +1102,6 @@ export function renderViewerStylesheet(options) {
       transition: transform 120ms ease;
       flex-shrink: 0;
     }
-    .mdo-when-branch-btn-active .mdo-when-branch-chevron,
     .mdo-when-branch-btn-preview .mdo-when-branch-chevron {
       transform: rotate(90deg);
       color: var(--vscode-foreground, var(--foreground));
