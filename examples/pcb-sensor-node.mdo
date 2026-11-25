@@ -5,7 +5,7 @@ decisions:
   mcu:
     label: "Microcontroller (MCU)"
     type: select
-    status: open
+    status: locked
     selected: stm32u5
     confidence:
       stm32u5: 45
@@ -59,7 +59,7 @@ decisions:
     label: "External Memory / RAM"
     type: select
     status: open
-    selected: fram_2mb
+    selected: psram_8mb
     confidence:
       none_internal: 40
       psram_8mb: 40
@@ -110,7 +110,7 @@ decisions:
     label: "Sensor Suite"
     type: select
     status: open
-    selected: env_imu
+    selected: env_basic
     confidence:
       env_basic: 45
       env_imu: 35
@@ -160,7 +160,7 @@ decisions:
     label: "Battery & Power Rail"
     type: select
     status: open
-    selected: null
+    selected: lifepo4_18650
     confidence:
       cr2032: 25
       lipo_1000: 50

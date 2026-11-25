@@ -6,7 +6,7 @@ decisions:
     label: "Omelette Style"
     type: select
     status: open
-    selected: null
+    selected: french_rolled
     confidence:
       french_rolled: 55
       country_folded: 45
@@ -40,7 +40,7 @@ decisions:
     label: "Number of People"
     type: integer
     status: open
-    selected: null
+    selected: 4
     min: 1
     max: 6
     step: 1
@@ -49,7 +49,7 @@ decisions:
     label: "Egg Count"
     type: integer
     status: open
-    selected: null
+    selected: 10
     min: 2
     max: 18
     step: 1
@@ -58,7 +58,7 @@ decisions:
     label: "Cooking Fat"
     type: select
     status: open
-    selected: null
+    selected: butter
     confidence:
       butter: 75
       olive_oil: 25
@@ -120,7 +120,7 @@ decisions:
     label: "Optional Potatoes"
     type: select
     status: open
-    selected: null
+    selected: no_potatoes
     confidence:
       no_potatoes: 50
       diced_pan_fried: 30
