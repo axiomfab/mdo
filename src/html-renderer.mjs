@@ -8,6 +8,7 @@ import fs from "node:fs";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { parseMdoAst } from "./compiler.mjs";
+import { MDO_ICONS } from "./host-theme.mjs";
 import { renderMdastToHtml } from "./rehype-mdo.mjs";
 import { renderViewerStylesheet, validateMarkdownPreviewConfig } from "./html-styles.mjs";
 
@@ -121,7 +122,8 @@ function validateRendererOptions(options) {
       key !== "sidecarMode" &&
       key !== "activeFile" &&
       key !== "sidecarFiles" &&
-      key !== "markdownPreviewConfig"
+      key !== "markdownPreviewConfig" &&
+      key !== "hostTheme"
     ) {
       throw new TypeError(`CRITICAL: Unknown option '${key}' in renderInteractiveHtml.`);
     }
@@ -144,6 +146,9 @@ function validateRendererOptions(options) {
   if (options.activeFile !== undefined && typeof options.activeFile !== "string") {
     throw new TypeError("CRITICAL: options.activeFile must be a string when provided.");
   }
+  if (options.hostTheme !== undefined && !isPlainObject(options.hostTheme)) {
+    throw new TypeError("CRITICAL: options.hostTheme must be a plain object when provided.");
+  }
   /** @type {string[]} */
   let sidecarFiles = [];
   if (options.sidecarFiles !== undefined) {
@@ -165,6 +170,7 @@ function validateRendererOptions(options) {
     activeFile: typeof options.activeFile === "string" ? options.activeFile : "",
     sidecarFiles,
     markdownPreviewConfig,
+    hostTheme: options.hostTheme,
   };
 }
 
@@ -418,20 +424,33 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
     function positionElementNear(el, anchorRect, preferRight) {
       const margin = 8;
       const rect = el.getBoundingClientRect();
+      const vw = (typeof window !== "undefined" && window.innerWidth) ? window.innerWidth : 1024;
+      const vh = (typeof window !== "undefined" && window.innerHeight) ? window.innerHeight : 768;
+      const w = rect && typeof rect.width === "number" ? rect.width : 260;
+      const h = rect && typeof rect.height === "number" ? rect.height : 180;
       let left = preferRight ? anchorRect.right + 6 : anchorRect.left;
       let top = preferRight ? anchorRect.top : anchorRect.bottom + 5;
-      if (preferRight && left + rect.width > window.innerWidth - margin) {
-        left = anchorRect.left - rect.width - 6 >= margin
-          ? anchorRect.left - rect.width - 6
-          : Math.max(margin, window.innerWidth - rect.width - margin);
-      } else if (!preferRight && left + rect.width > window.innerWidth - margin) {
-        left = Math.max(margin, window.innerWidth - rect.width - margin);
+      if (preferRight) {
+        const fitsRight = anchorRect.right + 6 + w <= vw - margin;
+        const fitsLeft = anchorRect.left - w - 6 >= margin;
+        if (!fitsRight && fitsLeft) {
+          left = anchorRect.left - w - 6;
+        } else if (!fitsRight && !fitsLeft) {
+          left = Math.max(margin, Math.min(anchorRect.left, vw - w - margin));
+          const menuBottom = typeof anchorRect.menuBottom === "number" ? anchorRect.menuBottom : anchorRect.bottom;
+          const menuTop = typeof anchorRect.menuTop === "number" ? anchorRect.menuTop : anchorRect.top;
+          top = menuBottom + 6 + h <= vh - margin || menuTop - h - 6 < margin
+            ? menuBottom + 6
+            : menuTop - h - 6;
+        }
+      } else if (left + w > vw - margin) {
+        left = Math.max(margin, vw - w - margin);
       }
-      if (!preferRight && top + rect.height > window.innerHeight - margin && anchorRect.top - rect.height - 5 >= margin) {
-        top = anchorRect.top - rect.height - 5;
+      if (!preferRight && top + h > vh - margin && anchorRect.top - h - 5 >= margin) {
+        top = anchorRect.top - h - 5;
       }
-      if (top + rect.height > window.innerHeight - margin) {
-        top = Math.max(margin, window.innerHeight - rect.height - margin);
+      if (top + h > vh - margin) {
+        top = Math.max(margin, vh - h - margin);
       }
       el.style.left = Math.round(left) + "px";
       el.style.top = Math.round(top) + "px";
@@ -549,9 +568,10 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
       });
     }
 
-    function closeDecisionMenu() {
-      if (state.openTriggerEl) {
-        state.openTriggerEl.classList.remove("mdo-pill-active-trigger");
+    function closeDecisionMenu(restoreFocus) {
+      const prevTrigger = state.openTriggerEl;
+      if (prevTrigger && prevTrigger.classList) {
+        prevTrigger.classList.remove("mdo-pill-active-trigger");
       }
       state.openMenuDecisionId = null;
       state.openTriggerEl = null;
@@ -562,10 +582,18 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
       const menu = document.getElementById("decision-menu");
       menu.classList.add("hidden");
       menu.innerHTML = "";
+      if (restoreFocus && prevTrigger && typeof prevTrigger.focus === "function") {
+        prevTrigger.focus();
+      }
     }
 
-    const LOCK_ICON_SVG = '<svg class="w-3.5 h-3.5 text-[var(--foreground)] opacity-80 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>';
-    const UNLOCK_ICON_SVG = '<svg class="w-3.5 h-3.5 text-[var(--foreground)] opacity-80 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 9.9-1"/></svg>';
+    const LOCK_ICON_SVG = ${JSON.stringify(MDO_ICONS.lock)};
+    const UNLOCK_ICON_SVG = ${JSON.stringify(MDO_ICONS.unlock)};
+    const CHECK_ICON_SVG = ${JSON.stringify(MDO_ICONS.check)};
+    const CLOSE_ICON_SVG = ${JSON.stringify(MDO_ICONS.close)};
+    const CONFLICT_ICON_SVG = ${JSON.stringify(MDO_ICONS.conflict)};
+    const MINUS_ICON_SVG = ${JSON.stringify(MDO_ICONS.minus)};
+    const PLUS_ICON_SVG = ${JSON.stringify(MDO_ICONS.plus)};
     const IMPLIED_ICON_SVG = '<span class="mdo-implied-icon mdo-opt-implied-sym" aria-hidden="true"><svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 10 20 15 15 20"></polyline><path d="M4 4v7a4 4 0 0 0 4 4h12"></path></svg></span>';
 
     function renderConfidencePillHtml(pct) {
@@ -645,42 +673,42 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
         }
       }
       const bannerHtml = nonExprConflicts.length > 0
-        ? '<div class="mdo-constraint-conflict-row rounded px-2.5 py-2 space-y-1">' +
-            '<div class="font-semibold text-[var(--error)]">Conflict</div>' +
-            '<div class="space-y-1 text-[var(--error)]">' +
+        ? '<div class="mdo-constraint-conflict-row">' +
+            '<div class="mdo-hover-section-label" style="color:var(--error)">Conflict</div>' +
+            '<div>' +
             nonExprConflicts.map((r) => "<div>" + escapeHtml(r) + "</div>").join("") +
             "</div></div>"
         : "";
-      const headerDividerClass = hasBodySections ? " pb-2 border-b border-[var(--card-border)]" : "";
+      const headerDividerClass = hasBodySections ? " mdo-hover-header-divider" : "";
       const confidencePillHtml = hasConfidence ? renderConfidencePillHtml(optConfidencePct) : "";
       const attributesPillsHtml = hasAttributes
-        ? '<div class="mdo-option-attributes pt-1 flex flex-wrap gap-1.5">' +
+        ? '<div class="mdo-option-attributes">' +
           attrEntries.map(([attrKey, attrVal]) =>
             '<span class="mdo-attr-pill">' +
-            '<span class="uppercase tracking-wider text-[10px]">' + escapeHtml(attrKey) + ":</span>" +
-            '<span class="font-mono font-semibold text-[var(--foreground)]">' + escapeHtml(String(attrVal)) + "</span>" +
+            '<span class="mdo-attr-key">' + escapeHtml(attrKey) + ":</span>" +
+            '<span class="mdo-attr-val">' + escapeHtml(String(attrVal)) + "</span>" +
             "</span>"
           ).join("") +
           "</div>"
         : "";
       const detailsHtml = detailsList.length > 0
-        ? '<div><div class="font-semibold text-[var(--foreground)]">Details</div><ul class="space-y-1">' +
+        ? '<div class="mdo-hover-section"><div class="mdo-hover-section-label">Details</div><ul class="mdo-hover-list">' +
           detailsList.map((item) => "<li>• " + escapeHtml(item) + "</li>").join("") + "</ul></div>"
         : "";
       const prosHtml = prosList.length > 0
-        ? '<div><div class="font-semibold text-[var(--success)]">Pros</div><ul class="space-y-1">' +
+        ? '<div class="mdo-hover-section"><div class="mdo-hover-section-label">Pros</div><ul class="mdo-hover-list">' +
           prosList.map((p) => "<li>+ " + escapeHtml(p) + "</li>").join("") + "</ul></div>"
         : "";
       const consHtml = consList.length > 0
-        ? '<div><div class="font-semibold text-[var(--warning)]">Cons</div><ul class="space-y-1">' +
-          consList.map((c) => "<li>- " + escapeHtml(c) + "</li>").join("") + "</ul></div>"
+        ? '<div class="mdo-hover-section"><div class="mdo-hover-section-label">Cons</div><ul class="mdo-hover-list">' +
+          consList.map((c) => "<li>− " + escapeHtml(c) + "</li>").join("") + "</ul></div>"
         : "";
       const constraintsHtml = effectExprs.length > 0
-        ? '<div class="pt-1.5 border-t border-[var(--card-border)] text-[var(--muted-foreground)] space-y-1">' +
-          '<div class="font-medium">Constraints</div><div class="space-y-1">' +
+        ? '<div class="mdo-hover-constraints">' +
+          '<div class="font-medium">Constraints</div><div class="mdo-hover-section">' +
           effectExprs.map((expr) => {
             const isConflicting = conflictingExprSet.has(expr);
-            return '<div class="' + (isConflicting ? "mdo-constraint-conflict-row rounded px-2 py-1.5" : "py-0.5") + '">' +
+            return '<div class="' + (isConflicting ? "mdo-constraint-conflict-row rounded px-2 py-1.5" : "mdo-formula-row") + '">' +
               renderFormulaHtml(expr, parsedAst.metadata.decisions) + "</div>";
           }).join("") +
           "</div></div>"
@@ -688,20 +716,24 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
       const hoverTitle = d.type === "boolean" ? (optId === "false" ? "¬ " + d.label : d.label) : opt.label;
       const hoverCard = document.getElementById("option-hover-card");
       hoverCard.innerHTML =
-        '<div class="space-y-1' + headerDividerClass + '">' +
-        '<div class="flex items-start justify-between gap-2">' +
-          '<div class="font-semibold">' + escapeHtml(hoverTitle) + "</div>" +
+        '<div class="mdo-hover-header' + headerDividerClass + '">' +
+        '<div class="mdo-hover-title-row">' +
+          '<div class="mdo-hover-title">' + escapeHtml(hoverTitle) + "</div>" +
           confidencePillHtml +
         "</div>" +
         attributesPillsHtml +
-        (hasSummary ? '<div class="text-[var(--muted-foreground)]">' + escapeHtml(opt.summary) + "</div>" : "") + "</div>" +
+        (hasSummary ? '<div class="mdo-hover-summary">' + escapeHtml(opt.summary) + "</div>" : "") + "</div>" +
         bannerHtml + detailsHtml + prosHtml + consHtml + constraintsHtml;
       hoverCard.classList.remove("hidden");
+      const menuRect = document.getElementById("decision-menu").getBoundingClientRect();
+      const rowRect = rowEl.getBoundingClientRect();
       positionElementNear(hoverCard, {
-        left: document.getElementById("decision-menu").getBoundingClientRect().left,
-        right: document.getElementById("decision-menu").getBoundingClientRect().right,
-        top: rowEl.getBoundingClientRect().top,
-        bottom: rowEl.getBoundingClientRect().bottom
+        left: menuRect.left,
+        right: menuRect.right,
+        top: rowRect.top,
+        bottom: rowRect.bottom,
+        menuTop: menuRect.top,
+        menuBottom: menuRect.bottom
       }, true);
     }
 
@@ -744,17 +776,17 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
           : (dom.values ? Math.max(0, dom.values.indexOf(activeNum !== null ? activeNum : bounds.min)) : 0);
 
         const rationaleHtml = d.rationale && d.rationale.trim()
-          ? '<div class="px-3 py-1.5 text-[11px] text-[var(--muted-foreground)] border-b border-[var(--border)] bg-[var(--background)]">' + escapeHtml(d.rationale.trim()) + "</div>"
+          ? '<div class="mdo-popover-rationale">' + escapeHtml(d.rationale.trim()) + "</div>"
           : "";
         const conflictHtml = hasConflict
-          ? '<div class="mx-3 mt-2 mdo-constraint-conflict-row rounded px-2.5 py-1.5 space-y-1">' +
+          ? '<div class="mdo-popover-conflict-wrap"><div class="mdo-constraint-conflict-row">' +
               decConflicts.map((msg) => '<div>' + renderConstraintMessageHtml(msg) + "</div>").join("") +
-            "</div>"
+            "</div></div>"
           : "";
         const valueReadout = activeNum !== null
-          ? '<span class="font-mono font-semibold text-sm">' + escapeHtml(String(activeNum)) + '</span>' +
-            (isImpliedVal ? ' <span class="mdo-opt-implied-hint text-[10px]">(implied)</span>' : "")
-          : '<span class="text-[var(--muted-foreground)] italic">Undecided</span>';
+          ? '<span class="mdo-numeric-readout-val">' + escapeHtml(String(activeNum)) + '</span>' +
+            (isImpliedVal ? ' <span class="mdo-opt-implied-hint">(implied)</span>' : "")
+          : '<span class="mdo-numeric-undecided">Undecided</span>';
         const clearBtnHtml = d.selected !== null && !isLocked
           ? '<button type="button" data-clear-decision="' + escapeHtml(decisionId) + '" class="mdo-popover-clear-btn">Clear</button>'
           : "";
@@ -763,7 +795,7 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
         let bodyHtml = "";
         if (isSmallDomain) {
           const viableSet = Array.isArray(bounds.viableValues) ? new Set(bounds.viableValues) : null;
-          const chipsHtml = '<div class="flex flex-wrap gap-1.5">' +
+          const chipsHtml = '<div class="mdo-numeric-chip-grid">' +
             dom.values.map((v) => {
               const isSel = activeNum === v;
               const isImp = isSel && isImpliedVal;
@@ -774,15 +806,15 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
                 : isImp
                   ? "mdo-option-implied"
                   : !isFeasible
-                    ? "opacity-45"
+                    ? "mdo-numeric-chip-infeasible"
                     : "";
               return '<button type="button" data-pick-decision="' + escapeHtml(decisionId) + '" data-pick-number="' + escapeHtml(String(v)) + '" ' +
                 (isLocked ? 'data-disabled-opt="true" ' : "") +
                 'class="mdo-numeric-chip ' + chipCls + '">' +
-                escapeHtml(String(v)) + (!isFeasible ? " !" : "") + "</button>";
+                escapeHtml(String(v)) + (!isFeasible ? " " + CONFLICT_ICON_SVG : "") + "</button>";
             }).join("") +
             "</div>";
-          bodyHtml = '<div class="px-3 py-2.5">' + chipsHtml + "</div>";
+          bodyHtml = '<div class="mdo-numeric-body">' + chipsHtml + "</div>";
         } else {
           let feasibleStartPct = 0;
           let feasibleWidthPct = 100;
@@ -808,12 +840,12 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
             ? String(bounds.min)
             : String(bounds.min) + "–" + String(bounds.max);
           bodyHtml =
-            '<div class="px-3 py-2.5 space-y-2">' +
-              '<div class="flex items-center justify-between gap-2">' +
+            '<div class="mdo-numeric-body">' +
+              '<div class="mdo-numeric-readout-row">' +
                 '<span data-numeric-readout="' + escapeHtml(decisionId) + '">' + valueReadout + "</span>" +
-                '<div class="inline-flex items-center gap-1">' +
-                  '<button type="button" data-numeric-step="dec" data-decision-id="' + escapeHtml(decisionId) + '" ' + (prevVal === null ? "disabled " : "") + 'class="mdo-popover-step-btn px-2 py-0.5 rounded border border-[var(--border)] bg-[var(--card)] font-mono font-semibold' + (prevVal === null ? " opacity-40 cursor-not-allowed" : "") + '">−</button>' +
-                  '<button type="button" data-numeric-step="inc" data-decision-id="' + escapeHtml(decisionId) + '" ' + (nextVal === null ? "disabled " : "") + 'class="mdo-popover-step-btn px-2 py-0.5 rounded border border-[var(--border)] bg-[var(--card)] font-mono font-semibold' + (nextVal === null ? " opacity-40 cursor-not-allowed" : "") + '">+</button>' +
+                '<div class="mdo-numeric-steppers">' +
+                  '<button type="button" data-numeric-step="dec" data-decision-id="' + escapeHtml(decisionId) + '" aria-label="Decrease ' + escapeHtml(d.label) + '" ' + (prevVal === null ? "disabled " : "") + 'class="mdo-btn mdo-btn-icon-sq">' + MINUS_ICON_SVG + "</button>" +
+                  '<button type="button" data-numeric-step="inc" data-decision-id="' + escapeHtml(decisionId) + '" aria-label="Increase ' + escapeHtml(d.label) + '" ' + (nextVal === null ? "disabled " : "") + 'class="mdo-btn mdo-btn-icon-sq">' + PLUS_ICON_SVG + "</button>" +
                 "</div>" +
               "</div>" +
               '<div class="mdo-numeric-slider-wrap">' +
@@ -822,7 +854,7 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
                 "</div>" +
                 '<input type="range" class="mdo-numeric-slider" data-numeric-slider="' + escapeHtml(decisionId) + '" data-slider-mode="' + sliderMode + '" min="' + escapeHtml(String(sliderMin)) + '" max="' + escapeHtml(String(sliderMax)) + '" step="' + escapeHtml(String(sliderStep)) + '" value="' + escapeHtml(String(sliderVal)) + '" aria-label="Slider for ' + escapeHtml(d.label) + '"' + (isLocked ? " disabled" : "") + " />" +
               "</div>" +
-              '<div class="flex items-center justify-between">' +
+              '<div>' +
                 '<span class="mdo-numeric-feasible-label">feasible ' + escapeHtml(feasibleLabel) + "</span>" +
               "</div>" +
             "</div>";
@@ -835,18 +867,21 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
             : { canLock: false, reason: "Select a value first." };
         const lockTitle = isLocked ? "Unlock choice" : lockCheck.canLock ? "Lock choice" : (lockCheck.reason || "Select a value first.");
         const menu = document.getElementById("decision-menu");
+        if (typeof menu.setAttribute === "function") {
+          menu.setAttribute("aria-label", d.label);
+        }
         menu.innerHTML =
-          '<div class="px-3 py-2 mdo-popover-header flex items-center justify-between gap-2">' +
-            '<span class="font-semibold truncate">' + escapeHtml(d.label) + "</span>" +
+          '<div class="mdo-popover-header">' +
+            '<span class="mdo-popover-title">' + escapeHtml(d.label) + "</span>" +
             clearBtnHtml +
           "</div>" +
           rationaleHtml +
           conflictHtml +
           bodyHtml +
-          '<div class="px-3 py-2 mdo-popover-header border-t border-[var(--border)] border-b-0 flex items-center justify-between gap-2">' +
-            '<button type="button" data-lock="' + escapeHtml(decisionId) + '" aria-label="' + escapeHtml(lockTitle) + '" title="' + escapeHtml(lockTitle) + '" ' + (!isLocked && !lockCheck.canLock ? "disabled " : "") + 'class="px-2 py-1.5 rounded border border-[var(--border)] bg-[var(--card)] inline-flex items-center justify-center' + (!isLocked && !lockCheck.canLock ? " opacity-45 cursor-not-allowed" : "") + '">' + (isLocked ? UNLOCK_ICON_SVG : LOCK_ICON_SVG) + "</button>" +
-            '<div class="flex gap-1.5"><button type="button" data-comment-decision="' + escapeHtml(decisionId) + '" class="px-2 py-1 rounded border border-[var(--border)] bg-[var(--card)]">Comment</button>' +
-            (isLocked ? '<button type="button" data-materialize-one="' + escapeHtml(decisionId) + '" class="px-2 py-1 rounded bg-[var(--primary)] text-[var(--primary-foreground)]">Materialize</button>' : "") +
+          '<div class="mdo-popover-footer">' +
+            '<button type="button" data-lock="' + escapeHtml(decisionId) + '" aria-label="' + escapeHtml(lockTitle) + '" title="' + escapeHtml(lockTitle) + '" ' + (!isLocked && !lockCheck.canLock ? "disabled " : "") + 'class="mdo-btn mdo-btn-icon-sq">' + (isLocked ? UNLOCK_ICON_SVG : LOCK_ICON_SVG) + "</button>" +
+            '<div class="mdo-popover-footer-actions"><button type="button" data-comment-decision="' + escapeHtml(decisionId) + '" class="mdo-btn">Comment</button>' +
+            (isLocked ? '<button type="button" data-materialize-one="' + escapeHtml(decisionId) + '" class="mdo-btn mdo-btn-primary">Materialize</button>' : "") +
             "</div></div>";
         document.getElementById("menu-backdrop").classList.remove("hidden");
         menu.classList.remove("hidden");
@@ -870,26 +905,30 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
         const canDeselect = isExplicitSelected && !isLocked;
         const candidateCheck = evaluateOptionCandidate(meta, candidateBaseSelections, decisionId, optId);
         const rowBg = isSelected && hasConflict
-          ? "mdo-option-conflict font-semibold text-[var(--error)]"
+          ? "mdo-option-conflict"
           : isExplicitSelected
-            ? "mdo-option-selected font-semibold"
+            ? "mdo-option-selected"
             : isImpliedOpt
-              ? "mdo-option-implied font-semibold"
+              ? "mdo-option-implied"
               : "";
         const sym = isSelected && hasConflict
-          ? (canDeselect ? '<span class="mdo-opt-sym-default">!</span><span class="mdo-opt-sym-hover">×</span>' : "!")
+          ? (canDeselect
+              ? '<span class="mdo-opt-sym-default">' + CONFLICT_ICON_SVG + '</span><span class="mdo-opt-sym-hover">' + CLOSE_ICON_SVG + "</span>"
+              : CONFLICT_ICON_SVG)
           : isExplicitSelected
-            ? (isLocked ? LOCK_ICON_SVG : '<span class="mdo-opt-sym-default">✓</span><span class="mdo-opt-sym-hover">×</span>')
+            ? (isLocked
+                ? LOCK_ICON_SVG
+                : '<span class="mdo-opt-sym-default">' + CHECK_ICON_SVG + '</span><span class="mdo-opt-sym-hover">' + CLOSE_ICON_SVG + "</span>")
             : isImpliedOpt
               ? IMPLIED_ICON_SVG
-              : (candidateCheck.wouldConflict ? "!" : "");
+              : (candidateCheck.wouldConflict ? '<span style="color:var(--error);display:inline-flex;">' + CONFLICT_ICON_SVG + "</span>" : "");
         const pct = confidencePctMap ? confidencePctMap[optId] : null;
         const pctPillHtml = typeof pct === "number" ? renderConfidencePillHtml(pct) : "";
         const statusHint = (isImpliedOpt || (impliedTargets.has(optId) && !isSelected))
-          ? '<span class="mdo-opt-implied-hint text-[10px] font-normal shrink-0">Implied</span>'
+          ? '<span class="mdo-opt-implied-hint">Implied</span>'
           : "";
         const rightHint = pctPillHtml || statusHint
-          ? '<span class="flex items-center gap-1.5 shrink-0">' + statusHint + pctPillHtml + "</span>"
+          ? '<span class="mdo-option-right">' + statusHint + pctPillHtml + "</span>"
           : "";
         const rowLabel = d.type === "boolean" ? (optId === "false" ? "¬ " + d.label : d.label) : opt.label;
         return '<button type="button" data-pick-decision="' + escapeHtml(decisionId) + '" data-pick-option="' + escapeHtml(optId) + '" ' +
@@ -897,13 +936,13 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
           (isImpliedOpt ? 'data-implied-opt="true" ' : "") +
           (canDeselect ? 'title="Click again to leave undecided" ' : isImpliedOpt ? 'title="Implied by constraints (click to select explicitly)" ' : "") +
           (isLocked ? 'data-disabled-opt="true" ' : "") +
-          'class="option-row mdo-option-row ' + (canDeselect ? "mdo-option-toggleable " : "") + 'w-full text-left px-2.5 py-1.5 flex items-center justify-between gap-2 ' + rowBg + '">' +
-          '<span class="flex items-center gap-2 min-w-0"><span class="w-4 shrink-0 inline-flex items-center justify-center">' + sym + '</span><span class="truncate">' + escapeHtml(rowLabel) + '</span></span>' +
+          'class="option-row mdo-option-row ' + (canDeselect ? "mdo-option-toggleable " : "") + rowBg + '">' +
+          '<span class="mdo-option-row-left"><span class="mdo-option-sym">' + sym + '</span><span class="truncate">' + escapeHtml(rowLabel) + '</span></span>' +
           rightHint + "</button>";
       }).join("");
 
       const rationaleHtml = d.rationale && d.rationale.trim()
-        ? '<div class="px-3 py-1.5 text-[11px] text-[var(--muted-foreground)] border-b border-[var(--border)] bg-[var(--background)]">' + escapeHtml(d.rationale.trim()) + "</div>"
+        ? '<div class="mdo-popover-rationale">' + escapeHtml(d.rationale.trim()) + "</div>"
         : "";
       const clearHeaderBtn = d.selected !== null && !isLocked
         ? '<button type="button" data-clear-decision="' + escapeHtml(decisionId) + '" class="mdo-popover-clear-btn">Clear</button>'
@@ -911,14 +950,17 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
       const lockCheck = isLocked ? { canLock: true, reason: null } : activeOptId ? canLockDecision(meta, decisionId, activeOptId) : { canLock: false, reason: "Select an option first." };
       const lockTitle = isLocked ? "Unlock choice" : lockCheck.canLock ? "Lock choice" : (lockCheck.reason || "Select an option first.");
       const menu = document.getElementById("decision-menu");
+      if (typeof menu.setAttribute === "function") {
+        menu.setAttribute("aria-label", d.label);
+      }
       menu.innerHTML =
-        '<div class="px-3 py-2 mdo-popover-header flex items-center justify-between gap-2"><span class="font-semibold truncate">' + escapeHtml(d.label) + "</span>" + clearHeaderBtn + "</div>" +
+        '<div class="mdo-popover-header"><span class="mdo-popover-title">' + escapeHtml(d.label) + "</span>" + clearHeaderBtn + "</div>" +
         rationaleHtml +
-        '<div id="decision-options-list" class="p-1.5 space-y-0.5">' + rowsHtml + "</div>" +
-        '<div class="px-3 py-2 mdo-popover-header border-t border-[var(--border)] border-b-0 flex items-center justify-between gap-2">' +
-          '<button type="button" data-lock="' + escapeHtml(decisionId) + '" aria-label="' + escapeHtml(lockTitle) + '" title="' + escapeHtml(lockTitle) + '" ' + (!isLocked && !lockCheck.canLock ? "disabled " : "") + 'class="px-2 py-1.5 rounded border border-[var(--border)] bg-[var(--card)] inline-flex items-center justify-center' + (!isLocked && !lockCheck.canLock ? " opacity-45 cursor-not-allowed" : "") + '">' + (isLocked ? UNLOCK_ICON_SVG : LOCK_ICON_SVG) + "</button>" +
-          '<div class="flex gap-1.5"><button type="button" data-comment-decision="' + escapeHtml(decisionId) + '" class="px-2 py-1 rounded border border-[var(--border)] bg-[var(--card)]">Comment</button>' +
-          (isLocked ? '<button type="button" data-materialize-one="' + escapeHtml(decisionId) + '" class="px-2 py-1 rounded bg-[var(--primary)] text-[var(--primary-foreground)]">Materialize</button>' : "") +
+        '<div id="decision-options-list" class="mdo-options-list">' + rowsHtml + "</div>" +
+        '<div class="mdo-popover-footer">' +
+          '<button type="button" data-lock="' + escapeHtml(decisionId) + '" aria-label="' + escapeHtml(lockTitle) + '" title="' + escapeHtml(lockTitle) + '" ' + (!isLocked && !lockCheck.canLock ? "disabled " : "") + 'class="mdo-btn mdo-btn-icon-sq">' + (isLocked ? UNLOCK_ICON_SVG : LOCK_ICON_SVG) + "</button>" +
+          '<div class="mdo-popover-footer-actions"><button type="button" data-comment-decision="' + escapeHtml(decisionId) + '" class="mdo-btn">Comment</button>' +
+          (isLocked ? '<button type="button" data-materialize-one="' + escapeHtml(decisionId) + '" class="mdo-btn mdo-btn-primary">Materialize</button>' : "") +
           "</div></div>";
       document.getElementById("menu-backdrop").classList.remove("hidden");
       menu.classList.remove("hidden");
@@ -958,13 +1000,13 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
       if (prev && (prev === "general" || parsedAst.metadata.decisions[prev])) selectEl.value = prev;
       const listEl = document.getElementById("comments-list");
       listEl.innerHTML = comments.length === 0
-        ? '<div class="text-[var(--muted-foreground)]">No comments yet.</div>'
+        ? '<div class="mdo-comments-empty">No review comments yet. Select a decision or add a general note below.</div>'
         : comments.map((c) =>
-            '<div class="rounded border border-[var(--border)] bg-[var(--background)] px-3 py-2 flex items-start justify-between gap-3">' +
-              '<div><span class="px-1.5 py-0.5 rounded bg-[var(--card)] border border-[var(--border)]">' + escapeHtml(c.target) + "</span> " +
-              (c.resolved ? '<span class="text-[var(--success)]">Resolved</span>' : "") + "<div>" + escapeHtml(c.text) + "</div></div>" +
-              '<div class="flex gap-1.5 shrink-0"><button type="button" data-toggle-comment="' + escapeHtml(c.id) + '" class="px-2 py-0.5 rounded border border-[var(--border)]">' + (c.resolved ? "Reopen" : "Resolve") + '</button>' +
-              '<button type="button" data-delete-comment="' + escapeHtml(c.id) + '" class="px-2 py-0.5 rounded border border-[var(--border)] text-[var(--error)]">Delete</button></div>' +
+            '<div class="mdo-comment-card">' +
+              '<div class="mdo-comment-body"><div class="mdo-comment-meta-row"><span class="mdo-comment-target-badge">' + escapeHtml(c.target) + "</span>" +
+              (c.resolved ? '<span class="mdo-comment-resolved-tag">Resolved</span>' : "") + '</div><div class="mdo-comment-text">' + escapeHtml(c.text) + "</div></div>" +
+              '<div class="mdo-comment-actions"><button type="button" data-toggle-comment="' + escapeHtml(c.id) + '" class="mdo-btn">' + (c.resolved ? "Reopen" : "Resolve") + '</button>' +
+              '<button type="button" data-delete-comment="' + escapeHtml(c.id) + '" class="mdo-btn mdo-btn-danger">Delete</button></div>' +
             "</div>"
           ).join("");
     }
@@ -1042,7 +1084,12 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
       const maturityCountEl = document.getElementById("maturity-count");
       if (maturityCountEl) maturityCountEl.textContent = lockedCount + "/" + allIds.length;
       const maturityBadge = document.getElementById("maturity-badge");
-      if (maturityBadge) maturityBadge.title = lockedCount + "/" + allIds.length + " decisions locked";
+      if (maturityBadge) {
+        maturityBadge.title = lockedCount + "/" + allIds.length + " decisions locked";
+        if (maturityBadge.classList) {
+          maturityBadge.classList.toggle("mdo-maturity-complete", allIds.length > 0 && lockedCount === allIds.length);
+        }
+      }
       if (INITIAL.sidecarMode) {
         syncSidecarFileUi(state.activeFile);
         const undoBtn = document.getElementById("btn-undo");
@@ -1178,7 +1225,10 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
         state.findMatches = [];
         state.findActiveIndex = -1;
         targetEl.textContent = rawText;
-        if (countEl) countEl.textContent = state.findOpen ? "0/0" : "";
+        if (countEl) {
+          countEl.textContent = state.findOpen ? "0/0" : "";
+          if (countEl.classList) countEl.classList.remove("mdo-find-no-results");
+        }
         return;
       }
       const haystack = state.findCaseSensitive ? rawText : rawText.toLowerCase();
@@ -1196,9 +1246,13 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
       if (matches.length === 0) {
         state.findActiveIndex = -1;
         targetEl.textContent = rawText;
-        if (countEl) countEl.textContent = "No results";
+        if (countEl) {
+          countEl.textContent = "No results";
+          if (countEl.classList) countEl.classList.add("mdo-find-no-results");
+        }
         return;
       }
+      if (countEl && countEl.classList) countEl.classList.remove("mdo-find-no-results");
       if (state.findActiveIndex < 0 || state.findActiveIndex >= matches.length) {
         state.findActiveIndex = 0;
       }
@@ -1685,7 +1739,7 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
         ? menu.querySelector('[data-numeric-readout="' + decId + '"]')
         : null;
       if (readoutEl) {
-        readoutEl.innerHTML = '<span class="font-mono font-semibold text-sm">' + escapeHtml(String(chosenVal)) + "</span>";
+        readoutEl.innerHTML = '<span class="mdo-numeric-readout-val">' + escapeHtml(String(chosenVal)) + "</span>";
       }
       if (sliderEl.getAttribute("data-slider-mode") === "index" && Array.isArray(dom.values)) {
         const idx = dom.values.indexOf(chosenVal);
@@ -2115,14 +2169,44 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
           return;
         }
       }
+      if (e.key === "ArrowDown" || e.key === "ArrowUp" || e.key === "Home" || e.key === "End") {
+        const activeContainer = state.fileMenuOpen
+          ? document.getElementById("sidecar-file-menu")
+          : state.openMenuDecisionId !== null
+            ? document.getElementById("decision-menu")
+            : null;
+        const itemSelector = state.fileMenuOpen ? "[data-file-option]" : ".option-row:not([data-disabled-opt='true'])";
+        if (activeContainer && typeof activeContainer.querySelectorAll === "function") {
+          const items = Array.from(activeContainer.querySelectorAll(itemSelector));
+          if (items.length > 0) {
+            if (typeof e.preventDefault === "function") e.preventDefault();
+            const curIdx = items.indexOf(e.target);
+            let nextIdx = 0;
+            if (e.key === "Home") nextIdx = 0;
+            else if (e.key === "End") nextIdx = items.length - 1;
+            else if (e.key === "ArrowDown") nextIdx = curIdx < 0 ? 0 : (curIdx + 1) % items.length;
+            else nextIdx = curIdx <= 0 ? items.length - 1 : curIdx - 1;
+            const nextEl = items[nextIdx];
+            if (nextEl && typeof nextEl.focus === "function") nextEl.focus();
+            return;
+          }
+        }
+      }
       if (e.key === "Escape") {
         if (state.fileMenuOpen) {
-          closeSidecarFileMenu();
+          if (typeof e.preventDefault === "function") e.preventDefault();
+          closeSidecarFileMenu(true);
           return;
         }
         if (state.openMenuDecisionId !== null) {
-          closeDecisionMenu();
+          if (typeof e.preventDefault === "function") e.preventDefault();
+          const triggerId = state.openMenuDecisionId;
+          closeDecisionMenu(false);
           renderAll();
+          const fresh = typeof document.querySelector === "function"
+            ? document.querySelector('[data-decision-trigger="' + triggerId + '"]')
+            : null;
+          if (fresh && typeof fresh.focus === "function") fresh.focus();
           return;
         }
         if (state.findOpen) {
@@ -2178,9 +2262,75 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
       notifyHostSync(baseSource, edits);
     });
 
+    function applyHostThemeUpdate(payload) {
+      if (!payload || typeof payload !== "object") return false;
+      const rootEl = typeof document !== "undefined" && document.documentElement ? document.documentElement : null;
+      if (!rootEl) return false;
+      const rawTheme = payload.theme ?? payload.themeType ?? payload.mode ?? (payload.params && payload.params.theme);
+      if (rawTheme === "light" || rawTheme === "dark") {
+        if (rootEl.dataset) rootEl.dataset.theme = rawTheme;
+        if (typeof rootEl.setAttribute === "function") rootEl.setAttribute("data-theme", rawTheme);
+        if (rootEl.classList && typeof rootEl.classList.toggle === "function") {
+          rootEl.classList.toggle("light", rawTheme === "light");
+          rootEl.classList.toggle("dark", rawTheme === "dark");
+        }
+        if (rootEl.style) rootEl.style.colorScheme = rawTheme;
+      }
+      if (payload.contrast === "high" || payload.contrast === "normal") {
+        if (rootEl.dataset) rootEl.dataset.contrast = payload.contrast;
+        if (typeof rootEl.setAttribute === "function") rootEl.setAttribute("data-contrast", payload.contrast);
+      }
+      const vars =
+        payload.cssVariables ||
+        payload.variables ||
+        payload.vars ||
+        (payload.styles && payload.styles.variables) ||
+        (payload.params && payload.params.styles && payload.params.styles.variables);
+      if (vars && typeof vars === "object" && rootEl.style && typeof rootEl.style.setProperty === "function") {
+        for (const [key, val] of Object.entries(vars)) {
+          if (typeof key === "string" && key.startsWith("--") && typeof val === "string") {
+            rootEl.style.setProperty(key, val);
+          }
+        }
+      }
+      return true;
+    }
+
+    function syncVscodeBodyTheme() {
+      if (typeof document === "undefined" || !document.body || !document.documentElement) return;
+      const cls = typeof document.body.className === "string" ? document.body.className : "";
+      if (!cls) return;
+      const isLight = cls.includes("vscode-light") || cls.includes("vscode-high-contrast-light");
+      const isDark = cls.includes("vscode-dark") || (cls.includes("vscode-high-contrast") && !cls.includes("vscode-high-contrast-light"));
+      const isHigh = cls.includes("vscode-high-contrast");
+      if (isLight || isDark) {
+        applyHostThemeUpdate({
+          theme: isLight ? "light" : "dark",
+          contrast: isHigh ? "high" : "normal"
+        });
+      }
+    }
+
+    if (INITIAL.vscodeWebview) {
+      syncVscodeBodyTheme();
+      if (typeof MutationObserver === "function" && typeof document !== "undefined" && document.body) {
+        const themeObserver = new MutationObserver(syncVscodeBodyTheme);
+        themeObserver.observe(document.body, { attributes: true, attributeFilter: ["class"] });
+      }
+    }
+
     window.addEventListener("message", (event) => {
-      const msg = event.data;
-      if (msg && msg.type === "externalUpdate" && typeof msg.rawSource === "string") {
+      const msg = event && event.data;
+      if (!msg || typeof msg !== "object") return;
+      if (
+        msg.type === "theme-change" ||
+        msg.type === "themeChange" ||
+        msg.method === "ui/notifications/host-context-changed"
+      ) {
+        applyHostThemeUpdate(msg.payload && typeof msg.payload === "object" ? msg.payload : msg);
+        return;
+      }
+      if (msg.type === "externalUpdate" && typeof msg.rawSource === "string") {
         if (msg.rawSource === liveSource && state.materializedSet.size === 0) {
           return;
         }
@@ -2232,12 +2382,13 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
       if (pill && typeof pill.setAttribute === "function") pill.setAttribute("aria-expanded", "true");
     }
 
-    function closeSidecarFileMenu() {
+    function closeSidecarFileMenu(restoreFocus) {
       state.fileMenuOpen = false;
       const menu = document.getElementById("sidecar-file-menu");
       const pill = document.getElementById("sidecar-file-pill");
       if (menu && menu.classList) menu.classList.add("hidden");
       if (pill && typeof pill.setAttribute === "function") pill.setAttribute("aria-expanded", "false");
+      if (restoreFocus && pill && typeof pill.focus === "function") pill.focus();
     }
 
     function syncSidecarFileOptions(filePaths) {
@@ -2442,21 +2593,38 @@ export function renderInteractiveHtml(rawSource, options = {}) {
         ? [opts.activeFile]
         : [];
 
+  const rawHostMode = opts.hostTheme ? (opts.hostTheme.mode || opts.hostTheme.theme) : null;
+  const htmlThemeMode =
+    rawHostMode === "light" || rawHostMode === "dark"
+      ? rawHostMode
+      : null;
+  const htmlContrast =
+    opts.hostTheme && (opts.hostTheme.contrast === "high" || opts.hostTheme.contrast === "normal")
+      ? opts.hostTheme.contrast
+      : null;
+  const htmlTagAttrs = [
+    'lang="en"',
+    htmlThemeMode ? `class="${htmlThemeMode}" data-theme="${htmlThemeMode}" style="color-scheme: ${htmlThemeMode};"` : "",
+    htmlContrast ? `data-contrast="${htmlContrast}"` : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+
   return `<!DOCTYPE html>
-<html lang="en">
+<html ${htmlTagAttrs}>
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>${escapeHtmlText(metadata.title)} — MDO</title>
   ${opts.sidecarMode ? '<script src="/preload.js"></script>' : ""}
-  <script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
   ${renderViewerStylesheet({
     vscodeWebview: opts.vscodeWebview,
     sidecarMode: opts.sidecarMode,
     markdownPreviewConfig: opts.markdownPreviewConfig,
+    ...(opts.hostTheme ? { hostTheme: opts.hostTheme } : {}),
   })}
 </head>
-<body class="mdo-viewer-body antialiased min-h-screen">
+<body class="mdo-viewer-body">
   <header id="mdo-top-panel">
     <nav class="mdo-panel-tabs" role="tablist">
       <button data-tab="interactive" type="button" class="tab-btn tab-btn-active">Preview</button>
@@ -2467,84 +2635,84 @@ export function renderInteractiveHtml(rawSource, options = {}) {
       ${opts.sidecarMode
         ? `<div id="sidecar-file-picker" class="mdo-file-picker">
              <button id="sidecar-file-pill" type="button" class="mdo-file-pill" aria-haspopup="listbox" aria-expanded="false" title="${escapeHtmlText(opts.activeFile || sidecarSelectFiles[0] || "")}">
-               <svg class="mdo-toolbar-svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.5 2H4.5A1.5 1.5 0 0 0 3 3.5v9A1.5 1.5 0 0 0 4.5 14h7a1.5 1.5 0 0 0 1.5-1.5V5.5L9.5 2Z"/><path d="M9.5 2v3.5H13"/></svg>
+               ${MDO_ICONS.file}
                <span id="sidecar-file-label" class="mdo-file-pill-label">${escapeHtmlText(getDisplayFileName(opts.activeFile || sidecarSelectFiles[0] || ""))}</span>
-               <svg class="mdo-file-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4.5 6 3.5 3.5L11.5 6"/></svg>
+               ${MDO_ICONS.chevronDown}
              </button>
              <div id="sidecar-file-menu" class="mdo-file-menu hidden" role="listbox" aria-label="Active workspace document">${sidecarSelectFiles.map((f) => `<button type="button" role="option" data-file-option="${escapeHtmlText(f)}" aria-selected="${f === opts.activeFile ? "true" : "false"}" class="mdo-file-option${f === opts.activeFile ? " mdo-file-option-active" : ""}" title="${escapeHtmlText(f)}">${escapeHtmlText(f)}</button>`).join("")}</div>
            </div>`
         : (!embeddedHost
-            ? `<input id="viewer-file-input" type="file" accept=".mdo,.opt.md" class="hidden" /><button id="btn-open-file" type="button" class="mdo-file-pill" title="${escapeHtmlText(opts.activeFile || "Open .mdo or .opt.md file")}"><svg class="mdo-toolbar-svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.5 2H4.5A1.5 1.5 0 0 0 3 3.5v9A1.5 1.5 0 0 0 4.5 14h7a1.5 1.5 0 0 0 1.5-1.5V5.5L9.5 2Z"/><path d="M9.5 2v3.5H13"/></svg><span id="viewer-file-label" class="mdo-file-pill-label">${escapeHtmlText(opts.activeFile ? getDisplayFileName(opts.activeFile) : "Open File")}</span></button>`
+            ? `<input id="viewer-file-input" type="file" accept=".mdo,.opt.md" class="hidden" /><button id="btn-open-file" type="button" class="mdo-file-pill" title="${escapeHtmlText(opts.activeFile || "Open .mdo or .opt.md file")}">${MDO_ICONS.file}<span id="viewer-file-label" class="mdo-file-pill-label">${escapeHtmlText(opts.activeFile ? getDisplayFileName(opts.activeFile) : "Open File")}</span></button>`
             : "")}
-      <span id="maturity-badge" title="0/0 decisions locked"><svg class="mdo-lock-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="7" width="9" height="6.5" rx="1.5"/><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2"/></svg><span id="maturity-count">0/0</span></span>
+      <span id="maturity-badge" title="0/0 decisions locked">${MDO_ICONS.lockSm}<span id="maturity-count">0/0</span></span>
     </div>
     <div class="mdo-toolbar-actions">
       <button id="toggle-reactive" type="button" role="switch" aria-checked="false" title="Toggle reactive bounds" aria-label="Toggle reactive bounds" class="mdo-icon-btn">
-        <svg class="mdo-toolbar-svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m8 2 6 3.2-6 3.2-6-3.2L8 2Z"/><path d="m2 8 6 3.2L14 8"/><path d="m2 10.8 6 3.2 6-3.2"/></svg>
+        ${MDO_ICONS.layers}
       </button>
       <button id="btn-toggle-comments" type="button" title="Comments (0)" aria-label="Comments" class="mdo-icon-btn">
-        <svg class="mdo-toolbar-svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13.5 8a5 5 0 0 1-7.4 4.4L2.5 13.5l1.1-3.3A5 5 0 1 1 13.5 8Z"/></svg>
+        ${MDO_ICONS.comment}
         <span id="comments-count" class="mdo-icon-badge hidden">0</span>
       </button>
       <span class="mdo-toolbar-sep" aria-hidden="true"></span>
       ${embeddedHost
-        ? `<button id="btn-undo" type="button" title="Undo (Ctrl+Z)" aria-label="Undo" class="mdo-icon-btn"><svg class="mdo-toolbar-svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 6.5H10a3.5 3.5 0 1 1 0 7H7.5"/><path d="M7 4 4.5 6.5 7 9"/></svg></button><button id="btn-redo" type="button" title="Redo (Ctrl+Y / Ctrl+Shift+Z)" aria-label="Redo" class="mdo-icon-btn"><svg class="mdo-toolbar-svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11.5 6.5H6a3.5 3.5 0 1 0 0 7h2.5"/><path d="M9 4l2.5 2.5L9 9"/></svg></button>${opts.vscodeWebview ? '<button id="btn-open-source" type="button" title="Raw Source" aria-label="Raw Source" class="mdo-icon-btn"><svg class="mdo-toolbar-svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5.5 5-3 3 3 3"/><path d="m10.5 5 3 3-3 3"/><path d="m9 3.5-2 9"/></svg></button>' : ""}`
-        : '<button id="btn-reset" type="button" title="Reset" aria-label="Reset" class="mdo-icon-btn"><svg class="mdo-toolbar-svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8a5 5 0 1 0 1.46-3.54L3 6"/><path d="M3 2.5V6h3.5"/></svg></button>'}
+        ? `<button id="btn-undo" type="button" title="Undo (Ctrl+Z)" aria-label="Undo" class="mdo-icon-btn">${MDO_ICONS.undo}</button><button id="btn-redo" type="button" title="Redo (Ctrl+Y / Ctrl+Shift+Z)" aria-label="Redo" class="mdo-icon-btn">${MDO_ICONS.redo}</button>${opts.vscodeWebview ? `<button id="btn-open-source" type="button" title="Raw Source" aria-label="Raw Source" class="mdo-icon-btn">${MDO_ICONS.code}</button>` : ""}`
+        : `<button id="btn-reset" type="button" title="Reset" aria-label="Reset" class="mdo-icon-btn">${MDO_ICONS.reset}</button>`}
     </div>
   </header>
-  <section id="comments-panel" class="hidden space-y-2.5">
-    <div class="flex items-center justify-between pb-1.5 border-b border-[var(--card-border)]">
-      <span class="font-semibold text-[var(--foreground)]">Review Comments</span>
-      <span class="text-[var(--muted-foreground)]">Saved in <code class="text-[var(--code-foreground)]">comments:</code> frontmatter</span>
+  <section id="comments-panel" class="hidden">
+    <div class="mdo-comments-header">
+      <span class="mdo-comments-title">Review Comments</span>
+      <span class="mdo-comments-meta">Saved in <code>comments:</code> frontmatter</span>
     </div>
-    <div id="comments-list" class="space-y-2"></div>
-    <form id="comment-form" class="flex flex-wrap items-center gap-2 pt-1.5 border-t border-[var(--card-border)]">
-      <select id="comment-target" class="px-2 py-1 rounded border border-[var(--border)] bg-[var(--background)] text-[var(--foreground)]"></select>
-      <input id="comment-input" type="text" placeholder="Add a review comment or question…" class="flex-1 min-w-[200px] px-2.5 py-1 rounded border border-[var(--border)] bg-[var(--background)] text-[var(--foreground)]" />
-      <button type="submit" class="px-3 py-1 rounded bg-[var(--primary)] text-[var(--primary-foreground)] font-medium">Add Comment</button>
+    <div id="comments-list"></div>
+    <form id="comment-form" class="mdo-comment-form">
+      <select id="comment-target" class="mdo-select" aria-label="Comment target"></select>
+      <input id="comment-input" type="text" placeholder="Add a review comment or question…" class="mdo-input mdo-comment-input" />
+      <button type="submit" class="mdo-btn mdo-btn-primary">Add Comment</button>
     </form>
   </section>
-  <div id="viewer-file-error" role="alert" class="hidden">
-    <span id="viewer-file-error-text" class="break-words"></span>
-    <button id="btn-dismiss-file-error" type="button" class="mdo-toolbar-btn shrink-0">Dismiss</button>
+  <div id="viewer-file-error" role="alert" class="hidden mdo-banner-error">
+    <span class="mdo-banner-msg">${MDO_ICONS.conflict}<span id="viewer-file-error-text"></span></span>
+    <button id="btn-dismiss-file-error" type="button" class="mdo-toolbar-btn">Dismiss</button>
   </div>
   <div id="mdo-find-bar" class="hidden" role="search" aria-label="Find in document">
     <input id="mdo-find-input" class="mdo-find-input" type="text" placeholder="Find..." aria-label="Find text" />
     <span id="mdo-find-count" class="mdo-find-count">0/0</span>
     <button id="mdo-find-case" type="button" class="mdo-find-btn" title="Match Case" aria-pressed="false">Aa</button>
-    <button id="mdo-find-prev" type="button" class="mdo-find-btn" title="Previous Match (Shift+Enter)" aria-label="Previous Match">&#8593;</button>
-    <button id="mdo-find-next" type="button" class="mdo-find-btn" title="Next Match (Enter)" aria-label="Next Match">&#8595;</button>
-    <button id="mdo-find-close" type="button" class="mdo-find-btn" title="Close (Escape)" aria-label="Close">&#10005;</button>
+    <button id="mdo-find-prev" type="button" class="mdo-find-btn" title="Previous Match (Shift+Enter)" aria-label="Previous Match">${MDO_ICONS.findPrev}</button>
+    <button id="mdo-find-next" type="button" class="mdo-find-btn" title="Next Match (Enter)" aria-label="Next Match">${MDO_ICONS.findNext}</button>
+    <button id="mdo-find-close" type="button" class="mdo-find-btn" title="Close (Escape)" aria-label="Close">${MDO_ICONS.close}</button>
   </div>
   <div id="mdo-document-shell">
     <main id="pane-interactive">${initialInteractiveHtml}</main>
     <section id="pane-markdown" class="hidden">
       <div class="mdo-subpane-bar">
-        <span class="text-[var(--muted-foreground)]">Compiled Markdown + Decision Records</span>
-        <div class="flex items-center gap-1.5">
-          <button id="btn-find-md" type="button" title="Find (Ctrl+F)" class="px-2.5 py-1 rounded font-medium border border-[var(--border)] bg-[var(--background)] text-[var(--foreground)]">Find</button>
-          <button id="btn-copy-md" type="button" class="px-2.5 py-1 rounded font-medium border border-[var(--border)] bg-[var(--background)] text-[var(--foreground)]">Copy .md</button>
+        <span class="mdo-subpane-label">Compiled Markdown + Decision Records</span>
+        <div class="mdo-subpane-actions">
+          <button id="btn-find-md" type="button" title="Find (Ctrl+F)" class="mdo-btn">Find</button>
+          <button id="btn-copy-md" type="button" class="mdo-btn">Copy .md</button>
         </div>
       </div>
       <pre id="md-output"></pre>
     </section>
     <section id="pane-source" class="hidden">
       <div class="mdo-subpane-bar">
-        <span class="text-[var(--muted-foreground)]">Live <code id="source-ext-label" class="text-[var(--code-foreground)]">${initialSourceExt}</code> source</span>
-        <div class="flex items-center gap-1.5">
-          <button id="btn-find-source" type="button" title="Find (Ctrl+F)" class="px-2.5 py-1 rounded font-medium border border-[var(--border)] bg-[var(--background)] text-[var(--foreground)]">Find</button>
-          <button id="btn-copy-source" type="button" class="px-2.5 py-1 rounded font-medium border border-[var(--border)] bg-[var(--background)] text-[var(--foreground)]">Copy ${initialSourceExt}</button>
+        <span class="mdo-subpane-label">Live <code id="source-ext-label">${initialSourceExt}</code> source</span>
+        <div class="mdo-subpane-actions">
+          <button id="btn-find-source" type="button" title="Find (Ctrl+F)" class="mdo-btn">Find</button>
+          <button id="btn-copy-source" type="button" class="mdo-btn">Copy ${initialSourceExt}</button>
         </div>
       </div>
-      <div id="source-validation-error" role="alert" class="hidden"></div>
+      <div id="source-validation-error" role="alert" class="hidden mdo-banner-error"></div>
       <textarea id="source-editor" spellcheck="false" aria-label="Edit ${initialSourceExt} source"></textarea>
       <pre id="source-output" class="hidden"></pre>
     </section>
   </div>
-  ${!embeddedHost ? `<div id="viewer-drop-overlay" class="hidden fixed inset-0 z-50 flex items-center justify-center bg-[var(--background)]/85 backdrop-blur-sm pointer-events-none"><div class="rounded-lg border-2 border-dashed border-[var(--primary)] bg-[var(--card)] px-8 py-6 text-center shadow-lg"><div class="text-sm font-semibold text-[var(--foreground)]">Drop a .mdo or .opt.md document to open</div><div class="text-xs text-[var(--muted-foreground)] mt-1">Supports primary .mdo and Markdown-compatible .opt.md files</div></div></div>` : ""}
-  <div id="menu-backdrop" class="hidden fixed inset-0 z-40 mdo-backdrop"></div>
-  <div id="decision-menu" class="hidden fixed z-50 w-72 rounded-lg mdo-popover-surface overflow-hidden text-xs"></div>
-  <div id="option-hover-card" class="hidden fixed z-50 w-80 rounded-lg mdo-popover-surface p-3.5 space-y-2.5 text-xs pointer-events-none"></div>
+  ${!embeddedHost ? `<div id="viewer-drop-overlay" class="hidden mdo-drop-overlay"><div class="mdo-drop-card">${MDO_ICONS.file}<div class="mdo-drop-title">Drop a .mdo or .opt.md document to open</div><div class="mdo-drop-desc">Supports primary .mdo and Markdown-compatible .opt.md files</div></div></div>` : ""}
+  <div id="menu-backdrop" class="hidden mdo-backdrop"></div>
+  <div id="decision-menu" role="dialog" aria-modal="false" class="hidden mdo-popover-surface"></div>
+  <div id="option-hover-card" class="hidden mdo-popover-surface"></div>
   ${renderClientScript({ rawSource, highlightReactiveDefault: opts.highlightReactiveDefault, vscodeWebview: opts.vscodeWebview, sidecarMode: opts.sidecarMode, activeFile: opts.activeFile, sidecarFiles: sidecarSelectFiles }, browserRuntimeBundle)}
 </body>
 </html>`;

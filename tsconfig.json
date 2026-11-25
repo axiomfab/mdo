@@ -17,6 +17,9 @@
     "src/persistence.mjs",
     "src/frontmatter.mjs",
     "src/compiler.mjs",
+    "src/host-theme.mjs",
+    "src/html-styles.mjs",
+    "src/html-renderer.mjs",
     "src/when-evaluator.mjs",
     "src/browser-runtime-entry.mjs"
   ]

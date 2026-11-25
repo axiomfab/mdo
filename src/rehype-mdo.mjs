@@ -552,7 +552,7 @@ export function resolveChoiceValue(node, metadata, resolved) {
 }
 
 /**
- * Creates a pure-HAST conflict exclamation icon `<span class="mdo-conflict-icon" title="Constraint conflict">!</span>`.
+ * Creates a pure-HAST conflict alert SVG icon `<span class="mdo-conflict-icon" title="Constraint conflict">`.
  * @returns {HastElement}
  */
 function buildConflictIconElement() {
@@ -564,7 +564,76 @@ function buildConflictIconElement() {
       ariaHidden: "true",
       title: "Constraint conflict",
     },
-    children: [{ type: "text", value: "!" }],
+    children: [
+      {
+        type: "element",
+        tagName: "svg",
+        properties: {
+          xmlns: "http://www.w3.org/2000/svg",
+          width: "12",
+          height: "12",
+          viewBox: "0 0 16 16",
+          fill: "none",
+          stroke: "currentColor",
+          strokeWidth: "1.7",
+          strokeLinecap: "round",
+          strokeLinejoin: "round",
+          ariaHidden: "true",
+        },
+        children: [
+          {
+            type: "element",
+            tagName: "circle",
+            properties: { cx: "8", cy: "8", r: "6" },
+            children: [],
+          },
+          {
+            type: "element",
+            tagName: "path",
+            properties: { d: "M8 5v3.5" },
+            children: [],
+          },
+          {
+            type: "element",
+            tagName: "circle",
+            properties: { cx: "8", cy: "11.2", r: "0.6", fill: "currentColor" },
+            children: [],
+          },
+        ],
+      },
+    ],
+  };
+}
+
+/**
+ * Creates a pure-HAST monochrome stroke SVG icon on a `16x16` grid.
+ * @param {string[]} pathDefs
+ * @param {string} [size="11"]
+ * @param {string} [strokeWidth="1.7"]
+ * @returns {HastElement}
+ */
+function buildStrokeSvg16(pathDefs, size = "11", strokeWidth = "1.7") {
+  return {
+    type: "element",
+    tagName: "svg",
+    properties: {
+      xmlns: "http://www.w3.org/2000/svg",
+      width: size,
+      height: size,
+      viewBox: "0 0 16 16",
+      fill: "none",
+      stroke: "currentColor",
+      strokeWidth,
+      strokeLinecap: "round",
+      strokeLinejoin: "round",
+      ariaHidden: "true",
+    },
+    children: pathDefs.map((d) => ({
+      type: "element",
+      tagName: "path",
+      properties: { d },
+      children: [],
+    })),
   };
 }
 
@@ -806,7 +875,7 @@ export function createMdoToHastHandlers(context) {
             title: prevVal !== null ? `Step down to ${prevVal}` : `At minimum (${feasibleMin})`,
             ...(prevVal === null ? { disabled: true } : {}),
           },
-          children: [{ type: "text", value: "−" }],
+          children: [buildStrokeSvg16(["M3.5 8h9"], "10", "1.9")],
         });
       }
 
@@ -879,7 +948,7 @@ export function createMdoToHastHandlers(context) {
             title: nextVal !== null ? `Step up to ${nextVal}` : `At maximum (${feasibleMax})`,
             ...(nextVal === null ? { disabled: true } : {}),
           },
-          children: [{ type: "text", value: "+" }],
+          children: [buildStrokeSvg16(["M3.5 8h9", "M8 3.5v9"], "10", "1.9")],
         });
       }
 
@@ -1009,7 +1078,7 @@ export function createMdoToHastHandlers(context) {
               ariaLabel: `More options for ${displayName}`,
               title: "Options, lock, comment & details",
             },
-            children: [{ type: "text", value: "▾" }],
+            children: [buildStrokeSvg16(["m4.5 6 3.5 3.5L11.5 6"], "11", "1.6")],
           },
         ],
       };
@@ -1826,7 +1895,7 @@ function buildWhenGroupElement(group, groupId, metadata, selections) {
             type: "element",
             tagName: "span",
             properties: { className: ["mdo-when-branch-chevron"], ariaHidden: "true" },
-            children: [{ type: "text", value: "▸" }],
+            children: [buildStrokeSvg16(["m6 4.5 3.5 3.5L6 11.5"], "11", "1.7")],
           },
           renderFormulaHast(expr, metadata.decisions),
         ],

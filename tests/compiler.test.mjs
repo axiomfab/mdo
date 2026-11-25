@@ -323,10 +323,10 @@ function runViewerScriptInVm(html) {
   return { ctx, elements, getEl, windowListeners };
 }
 
-test("renderInteractiveHtml — happy path generates self-contained HTML artifact with allowlisted Tailwind", () => {
+test("renderInteractiveHtml — happy path generates self-contained HTML artifact without runtime Tailwind CDN", () => {
   const html = renderInteractiveHtml(SAMPLE_MDO);
   assert.match(html, /<!DOCTYPE html>/);
-  assert.match(html, /tailwindcss\.min\.js/);
+  assert.doesNotMatch(html, /tailwindcss\.min\.js/);
   assert.match(html, />Preview</);
   assert.match(html, />\.md</);
   assert.match(html, /Compiled Markdown \+ Decision Records/);
@@ -2841,7 +2841,7 @@ test("renderInteractiveHtml VM — visually distinguishes SAT/PB-implied options
   ctx.openDecisionMenu("mcu", trigger);
   const mcuMenu = getEl("decision-menu").innerHTML;
   assert.match(mcuMenu, /mdo-option-selected/);
-  assert.match(mcuMenu, /✓/);
+  assert.match(mcuMenu, /mdo-opt-sym-default"><svg[^>]*><path d="m3 8\.5 3\.2 3\.2L13 4\.5"/);
   assert.match(mcuMenu, /data-clear-decision="mcu"/);
   assert.doesNotMatch(mcuMenu, /Click to clear/);
 
@@ -2850,7 +2850,7 @@ test("renderInteractiveHtml VM — visually distinguishes SAT/PB-implied options
   const batteryMenu = getEl("decision-menu").innerHTML;
   assert.match(batteryMenu, /mdo-option-implied/);
   assert.doesNotMatch(batteryMenu, /mdo-option-selected/);
-  assert.doesNotMatch(batteryMenu, /✓/);
+  assert.doesNotMatch(batteryMenu, /m3 8\.5 3\.2 3\.2L13 4\.5/);
   assert.doesNotMatch(batteryMenu, /data-clear-decision="battery"/);
   assert.doesNotMatch(batteryMenu, /mdo-option-toggleable/);
   assert.match(batteryMenu, /data-implied-opt="true"/);
@@ -3449,7 +3449,7 @@ test("renderInteractiveHtml VM — Ctrl+F / Cmd+F find bar searches Compiled .md
 test("renderInteractiveHtml VM — allows direct editing in .mdo view with inline validation, host sync, and Undo/Redo", async () => {
   const html = renderInteractiveHtml(SAMPLE_MDO, { vscodeWebview: true, activeFile: "test.mdo" });
   assert.match(html, /<textarea id="source-editor"[^>]*>/);
-  assert.match(html, /<div id="source-validation-error" role="alert" class="hidden"><\/div>/);
+  assert.match(html, /<div id="source-validation-error" role="alert" class="hidden mdo-banner-error"><\/div>/);
 
   const scriptBlocks = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)];
   assert.equal(scriptBlocks.length, 1);
@@ -4562,6 +4562,277 @@ Locked branch.
   assert.match(html, /\.mdo-halo-amber\s*\{\s*animation:\s*mdoHaloAmber\s+1\.66s\s+ease-in-out\s+3;\s*\}/);
   assert.match(html, /\.mdo-halo-amber\.mdo-halo-continuous[\s\S]*?animation-iteration-count:\s*infinite;/);
 });
+
+test("renderInteractiveHtml — hostTheme attributes, live theme-change postMessage, VS Code body class sync, and maturity complete state", () => {
+  const sidecarThemedHtml = renderInteractiveHtml(SAMPLE_MDO, {
+    sidecarMode: true,
+    activeFile: "sample.mdo",
+    hostTheme: {
+      mode: "light",
+      contrast: "high",
+      cssVariables: { "--background": "#fafafa", "--foreground": "#111111" },
+    },
+  });
+  assert.match(sidecarThemedHtml, /--background:\s*#fafafa;/);
+
+  const html = renderInteractiveHtml(SAMPLE_MDO, {
+    vscodeWebview: true,
+    hostTheme: {
+      theme: "light",
+      contrast: "high",
+    },
+  });
+  assert.match(
+    html,
+    /<html lang="en" class="light" data-theme="light" style="color-scheme: light;" data-contrast="high">/
+  );
+  assert.doesNotMatch(html, /var\(--destructive\)/);
+
+  const scriptMatch = html.match(/<script>([\s\S]*?)<\/script>/);
+  assert.ok(scriptMatch);
+
+  const makeClassList = (initial = []) => {
+    const s = new Set(initial);
+    return {
+      add: (...n) => n.forEach((x) => s.add(x)),
+      remove: (...n) => n.forEach((x) => s.delete(x)),
+      toggle: (n, f) => {
+        const next = f === undefined ? !s.has(n) : Boolean(f);
+        if (next) s.add(n);
+        else s.delete(n);
+        return next;
+      },
+      contains: (n) => s.has(n),
+    };
+  };
+
+  /** @type {Record<string, string>} */
+  const rootVars = {};
+  const rootEl = {
+    dataset: { theme: "light", contrast: "high" },
+    classList: makeClassList(["light"]),
+    style: {
+      colorScheme: "light",
+      setProperty(k, v) {
+        rootVars[k] = v;
+      },
+    },
+    setAttribute(k, v) {
+      if (k === "data-theme") this.dataset.theme = v;
+      if (k === "data-contrast") this.dataset.contrast = v;
+    },
+  };
+  const bodyEl = { className: "mdo-viewer-body vscode-dark" };
+
+  /** @type {Array<(cb: () => void) => void>} */
+  let mutationCallback = null;
+  class MockMutationObserver {
+    constructor(cb) {
+      mutationCallback = cb;
+    }
+    observe() {}
+  }
+
+  /** @type {Record<string, Array<(e: any) => void>>} */
+  const windowListeners = {};
+  const elements = new Map();
+  const getEl = (id) => {
+    if (!elements.has(id)) {
+      elements.set(id, {
+        id,
+        textContent: "",
+        innerHTML: "",
+        value: "",
+        title: "",
+        style: {},
+        classList: makeClassList(["hidden"]),
+        addEventListener() {},
+        setAttribute() {},
+        getAttribute: () => null,
+        querySelectorAll: () => [],
+      });
+    }
+    return elements.get(id);
+  };
+
+  const ctx = vm.createContext({
+    URLSearchParams,
+    MutationObserver: MockMutationObserver,
+    navigator: { clipboard: { writeText: async () => {} } },
+    setTimeout,
+    console,
+    document: {
+      title: "",
+      documentElement: rootEl,
+      body: bodyEl,
+      getElementById: getEl,
+      querySelector: () => null,
+      querySelectorAll: () => [],
+      addEventListener() {},
+    },
+    window: {
+      innerWidth: 1024,
+      innerHeight: 768,
+      location: { search: "" },
+      addEventListener(type, fn) {
+        windowListeners[type] = windowListeners[type] || [];
+        windowListeners[type].push(fn);
+      },
+    },
+  });
+
+  vm.runInContext(scriptMatch[1], ctx);
+
+  // Initial syncVscodeBodyTheme picks up vscode-dark from body.className
+  assert.equal(rootEl.dataset.theme, "dark");
+  assert.equal(rootEl.dataset.contrast, "normal");
+  assert.equal(rootEl.classList.contains("dark"), true);
+
+  // MutationObserver updates root theme/contrast when VS Code switches to high-contrast light
+  bodyEl.className = "mdo-viewer-body vscode-high-contrast vscode-high-contrast-light";
+  assert.ok(mutationCallback);
+  mutationCallback();
+  assert.equal(rootEl.dataset.theme, "light");
+  assert.equal(rootEl.dataset.contrast, "high");
+
+  // Live postMessage theme-change updates theme, contrast, and CSS custom properties without reload
+  for (const fn of windowListeners.message || []) {
+    fn({
+      data: {
+        type: "theme-change",
+        payload: {
+          theme: "dark",
+          contrast: "normal",
+          cssVariables: { "--primary": "#38bdf8", "--background": "#0f172a" },
+        },
+      },
+    });
+  }
+  assert.equal(rootEl.dataset.theme, "dark");
+  assert.equal(rootEl.dataset.contrast, "normal");
+  assert.equal(rootVars["--primary"], "#38bdf8");
+  assert.equal(rootVars["--background"], "#0f172a");
+
+  // Materializing remaining open decisions marks #maturity-badge with .mdo-maturity-complete
+  assert.equal(getEl("maturity-badge").classList.contains("mdo-maturity-complete"), false);
+  vm.runInContext('Object.keys(parsedAst.metadata.decisions).forEach((id) => state.materializedSet.add(id)); renderAll();', ctx);
+  assert.equal(getEl("maturity-badge").classList.contains("mdo-maturity-complete"), true);
+});
+
+test("renderInteractiveHtml — neutral Pros/Cons hover card, narrow-pane vertical flip, and popover keyboard navigation", () => {
+  const html = renderInteractiveHtml(SAMPLE_MDO);
+  // Neutral Pros/Cons labels in CSS (no colored heading overrides)
+  assert.match(html, /\.mdo-hover-section-label\s*\{[^}]*color:\s*var\(--mdo-muted-fg\)/);
+
+  const scriptMatch = html.match(/<script>([\s\S]*?)<\/script>/);
+  assert.ok(scriptMatch);
+
+  const makeClassList = (initial = []) => {
+    const s = new Set(initial);
+    return {
+      add: (...n) => n.forEach((x) => s.add(x)),
+      remove: (...n) => n.forEach((x) => s.delete(x)),
+      toggle: (n, f) => {
+        const next = f === undefined ? !s.has(n) : Boolean(f);
+        if (next) s.add(n);
+        else s.delete(n);
+        return next;
+      },
+      contains: (n) => s.has(n),
+    };
+  };
+
+  /** @type {Record<string, Array<(e: any) => void>>} */
+  const docListeners = {};
+  let focusedItem = null;
+  let triggerFocused = false;
+
+  const optRow0 = { addEventListener() {}, getAttribute: () => null, focus() { focusedItem = "row0"; } };
+  const optRow1 = { addEventListener() {}, getAttribute: () => null, focus() { focusedItem = "row1"; } };
+
+  const elements = new Map();
+  const getEl = (id) => {
+    if (!elements.has(id)) {
+      elements.set(id, {
+        id,
+        textContent: "",
+        innerHTML: "",
+        value: "",
+        title: "",
+        offsetWidth: id === "option-hover-card" ? 296 : 272,
+        offsetHeight: 160,
+        style: {},
+        classList: makeClassList(["hidden"]),
+        addEventListener() {},
+        setAttribute() {},
+        getAttribute: () => null,
+        querySelectorAll: (sel) => (id === "decision-menu" && sel.includes(".option-row") ? [optRow0, optRow1] : []),
+        getBoundingClientRect: () => ({ left: 20, right: 292, top: 50, bottom: 180 }),
+      });
+    }
+    return elements.get(id);
+  };
+
+  const ctx = vm.createContext({
+    URLSearchParams,
+    navigator: { clipboard: { writeText: async () => {} } },
+    setTimeout,
+    console,
+    document: {
+      title: "",
+      getElementById: getEl,
+      querySelector: (sel) =>
+        sel.startsWith('[data-decision-trigger=') ? { focus() { triggerFocused = true; } } : null,
+      querySelectorAll: () => [],
+      addEventListener(type, fn) {
+        docListeners[type] = docListeners[type] || [];
+        docListeners[type].push(fn);
+      },
+    },
+    // Narrow 380px sidecar viewport forces hover card below menu instead of overlapping horizontally
+    window: {
+      innerWidth: 380,
+      innerHeight: 768,
+      location: { search: "" },
+      addEventListener() {},
+    },
+  });
+
+  vm.runInContext(scriptMatch[1], ctx);
+
+  const firstDecId = vm.runInContext("Object.keys(parsedAst.metadata.decisions)[0]", ctx);
+  const firstOptId = vm.runInContext("Object.keys(parsedAst.metadata.decisions[Object.keys(parsedAst.metadata.decisions)[0]].options)[0]", ctx);
+  ctx.openDecisionMenu(firstDecId, {
+    classList: makeClassList(),
+    getBoundingClientRect: () => ({ left: 20, right: 140, top: 40, bottom: 60 }),
+  });
+
+  ctx.showOptionHoverCard(firstDecId, firstOptId, {
+    getBoundingClientRect: () => ({ left: 24, right: 288, top: 80, bottom: 108 }),
+  });
+  const hoverCard = getEl("option-hover-card");
+  assert.equal(hoverCard.classList.contains("hidden"), false);
+  // Vertically flipped below menu bottom (180 + 6 = 186px)
+  assert.equal(hoverCard.style.top, "186px");
+  assert.doesNotMatch(hoverCard.innerHTML, /color:\s*var\(--success\)/);
+  assert.doesNotMatch(hoverCard.innerHTML, /color:\s*var\(--warning\)/);
+
+  // ArrowDown focuses row0 -> row1; Escape closes menu and restores focus to trigger pill
+  for (const fn of docListeners.keydown || []) {
+    fn({ key: "ArrowDown", target: {}, preventDefault() {} });
+  }
+  assert.equal(focusedItem, "row0");
+  for (const fn of docListeners.keydown || []) {
+    fn({ key: "ArrowDown", target: optRow0, preventDefault() {} });
+  }
+  assert.equal(focusedItem, "row1");
+  for (const fn of docListeners.keydown || []) {
+    fn({ key: "Escape", target: optRow1, preventDefault() {} });
+  }
+  assert.equal(getEl("decision-menu").classList.contains("hidden"), true);
+  assert.equal(triggerFocused, true);
+});
+
 
 
 

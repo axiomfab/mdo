@@ -1,0 +1,770 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MDO UI Redesign Mockups — Option A vs Option B &amp; Component Gallery</title>
+  <style>
+    :root {
+      --page-bg: #0b0b0e;
+      --page-card: #141418;
+      --page-border: rgba(255,255,255,0.1);
+      --page-fg: #f4f4f5;
+      --page-muted: #9ca3af;
+      --font-sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 24px;
+      background: var(--page-bg);
+      color: var(--page-fg);
+      font-family: var(--font-sans);
+      font-size: 13px;
+      line-height: 1.5;
+    }
+    .gallery-header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding-bottom: 16px;
+      margin-bottom: 24px;
+      border-bottom: 1px solid var(--page-border);
+    }
+    .gallery-header h1 { margin: 0; font-size: 18px; font-weight: 600; }
+    .gallery-header p { margin: 2px 0 0; color: var(--page-muted); font-size: 12px; }
+    .theme-switcher { display: flex; gap: 6px; flex-wrap: wrap; }
+    .theme-btn {
+      padding: 5px 10px;
+      border-radius: 6px;
+      border: 1px solid var(--page-border);
+      background: #1c1c22;
+      color: #e4e4e7;
+      font-size: 12px;
+      cursor: pointer;
+    }
+    .theme-btn.active { background: #2f71e3; border-color: #2f71e3; color: #fff; font-weight: 600; }
+
+    .section { margin-bottom: 36px; }
+    .section-title { margin: 0 0 4px; font-size: 15px; font-weight: 600; }
+    .section-sub { margin: 0 0 14px; font-size: 12px; color: var(--page-muted); }
+    .pair-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; }
+    @media (max-width: 980px) { .pair-grid { grid-template-columns: 1fr; } }
+
+    .frame-wrap { display: flex; flex-direction: column; gap: 6px; }
+    .frame-caption {
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      color: var(--page-muted);
+      display: flex;
+      justify-content: space-between;
+    }
+
+    /* ================= HOST THEME SCOPES ================= */
+    .mdo-scope {
+      border-radius: 10px;
+      overflow: hidden;
+      border: 1px solid var(--mdo-border-strong);
+      background: var(--mdo-bg);
+      color: var(--mdo-fg);
+      font-family: var(--font-sans);
+      position: relative;
+    }
+    .mdo-scope[data-host="dark"] {
+      --mdo-bg: #070708;
+      --mdo-surface: #111114;
+      --mdo-card: #131317;
+      --mdo-popover: #16161b;
+      --mdo-sunken: #0e0e12;
+      --mdo-hover: rgba(255,255,255,0.08);
+      --mdo-border: rgba(255,255,255,0.08);
+      --mdo-border-strong: rgba(255,255,255,0.15);
+      --mdo-scrim: rgba(0,0,0,0.52);
+      --mdo-fg: #f4f4f5;
+      --mdo-fg-secondary: #bcbdc6;
+      --mdo-muted-fg: #87888f;
+      --mdo-primary: #2f71e3;
+      --mdo-primary-fg: #ffffff;
+      --mdo-code-fg: #d7ba7d;
+      --mdo-code-bg: rgba(255,255,255,0.08);
+      --mdo-success: #7aae66;
+      --mdo-warning: #f3c949;
+      --mdo-error: #de5555;
+      --mdo-pill-mix: 25%;
+      --mdo-shadow-overlay: 0 8px 24px rgba(0,0,0,0.42), 0 2px 6px rgba(0,0,0,0.24);
+    }
+    .mdo-scope[data-host="light"] {
+      --mdo-bg: #ffffff;
+      --mdo-surface: #fafafa;
+      --mdo-card: #ffffff;
+      --mdo-popover: #ffffff;
+      --mdo-sunken: #f4f5f7;
+      --mdo-hover: rgba(10,10,12,0.06);
+      --mdo-border: rgba(10,10,12,0.09);
+      --mdo-border-strong: rgba(10,10,12,0.16);
+      --mdo-scrim: rgba(10,10,12,0.18);
+      --mdo-fg: #0a0a0c;
+      --mdo-fg-secondary: #3f3f46;
+      --mdo-muted-fg: #6b7280;
+      --mdo-primary: #2f75c3;
+      --mdo-primary-fg: #ffffff;
+      --mdo-code-fg: #953800;
+      --mdo-code-bg: rgba(10,10,12,0.06);
+      --mdo-success: #1a7f37;
+      --mdo-warning: #9a6700;
+      --mdo-error: #cf222e;
+      --mdo-pill-mix: 15%;
+      --mdo-shadow-overlay: 0 8px 24px rgba(10,10,12,0.12), 0 2px 6px rgba(10,10,12,0.06);
+    }
+    .mdo-scope[data-host="hc-dark"] {
+      --mdo-bg: #050507;
+      --mdo-surface: #121216;
+      --mdo-card: #17171c;
+      --mdo-popover: #17171c;
+      --mdo-sunken: #0d0d11;
+      --mdo-hover: rgba(255,255,255,0.13);
+      --mdo-border: rgba(255,255,255,0.22);
+      --mdo-border-strong: rgba(255,255,255,0.34);
+      --mdo-scrim: rgba(0,0,0,0.7);
+      --mdo-fg: #ffffff;
+      --mdo-fg-secondary: #eaebf1;
+      --mdo-muted-fg: #a8a9b2;
+      --mdo-primary: #4c8dff;
+      --mdo-primary-fg: #ffffff;
+      --mdo-code-fg: #f3c949;
+      --mdo-code-bg: rgba(255,255,255,0.12);
+      --mdo-success: #7aae66;
+      --mdo-warning: #f3c949;
+      --mdo-error: #ff6b6b;
+      --mdo-pill-mix: 28%;
+      --mdo-shadow-overlay: 0 8px 24px rgba(0,0,0,0.6);
+    }
+
+    /* ================= SHARED PRIMITIVES ================= */
+    .m-topbar {
+      height: 36px;
+      padding: 0 12px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      background: var(--mdo-surface);
+      border-bottom: 1px solid var(--mdo-border);
+      font-size: 12px;
+    }
+    .option-b .m-topbar {
+      height: 44px;
+      padding: 0 20px;
+      background: var(--mdo-bg);
+    }
+    .m-tabs { display: flex; align-items: stretch; height: 100%; gap: 14px; }
+    .option-b .m-tabs {
+      height: 28px;
+      align-items: center;
+      gap: 2px;
+      padding: 2px;
+      border-radius: 7px;
+      background: var(--mdo-sunken);
+      border: 1px solid var(--mdo-border);
+    }
+    .m-tab {
+      display: inline-flex; align-items: center;
+      font-size: 12px; font-weight: 500;
+      color: var(--mdo-muted-fg);
+      border-bottom: 2px solid transparent;
+      padding: 0 2px;
+    }
+    .m-tab.active { color: var(--mdo-fg); font-weight: 600; border-bottom-color: var(--mdo-primary); }
+    .option-b .m-tab { border-bottom: none; padding: 3px 9px; border-radius: 5px; }
+    .option-b .m-tab.active { background: var(--mdo-card); color: var(--mdo-fg); box-shadow: 0 1px 2px rgba(0,0,0,0.12); }
+
+    .m-center { display: flex; align-items: center; gap: 8px; min-width: 0; }
+    .m-file-pill {
+      display: inline-flex; align-items: center; gap: 5px;
+      padding: 3px 9px; border-radius: 6px;
+      background: var(--mdo-sunken);
+      border: 1px solid var(--mdo-border-strong);
+      font-family: var(--font-mono); font-size: 11px; color: var(--mdo-fg);
+      white-space: nowrap; flex-shrink: 0;
+    }
+    .m-maturity {
+      display: inline-flex; align-items: center; gap: 4px;
+      padding: 2px 8px; border-radius: 999px;
+      background: var(--mdo-hover); color: var(--mdo-fg-secondary);
+      font-family: var(--font-mono); font-size: 11px;
+      white-space: nowrap; flex-shrink: 0;
+    }
+    .m-actions { display: flex; align-items: center; gap: 2px; }
+    .m-icon-btn {
+      position: relative; width: 26px; height: 26px; border-radius: 5px;
+      display: inline-flex; align-items: center; justify-content: center;
+      color: var(--mdo-muted-fg); font-size: 13px;
+    }
+    .m-icon-btn.active {
+      background: color-mix(in srgb, var(--mdo-primary) 15%, transparent);
+      color: var(--mdo-primary);
+    }
+    .m-icon-badge {
+      position: absolute; top: 0; right: 0;
+      min-width: 14px; height: 14px; padding: 0 3px; border-radius: 999px;
+      background: var(--mdo-primary); color: var(--mdo-primary-fg);
+      font-size: 9.5px; font-weight: 600; line-height: 14px; text-align: center;
+    }
+    .m-sep { width: 1px; height: 14px; background: var(--mdo-border-strong); margin: 0 4px; }
+
+    .m-doc { padding: 16px 20px 22px; font-size: 13.5px; line-height: 1.6; }
+    .option-b .m-doc { padding: 24px 32px 28px; max-width: 720px; margin: 0 auto; font-size: 14px; line-height: 1.68; }
+    .m-doc h2 { margin: 0 0 10px; font-size: 18px; font-weight: 600; padding-bottom: 6px; border-bottom: 1px solid var(--mdo-border); }
+    .m-doc p { margin: 0 0 12px; }
+
+    /* Inline Pills */
+    .pill {
+      display: inline-flex; align-items: center; gap: 4px;
+      padding: 1px 7px; border-radius: 5px; font-size: 0.88em; font-weight: 500;
+      line-height: 1.35; vertical-align: baseline; color: var(--mdo-fg);
+    }
+    .option-b .pill { padding: 2px 8px; border-radius: 6px; border: 1px solid transparent; }
+    .pill-selected { background: color-mix(in srgb, var(--mdo-success) var(--mdo-pill-mix), transparent); }
+    .pill-undecided { background: color-mix(in srgb, var(--mdo-warning) var(--mdo-pill-mix), transparent); }
+    .pill-locked { background: var(--mdo-hover); }
+    .pill-conflict { background: color-mix(in srgb, var(--mdo-error) var(--mdo-pill-mix), transparent); }
+    .pill-false { background: color-mix(in srgb, var(--mdo-fg) 6%, transparent); color: var(--mdo-muted-fg); text-decoration: line-through; }
+    .pill-value {
+      font-family: var(--font-mono); font-size: 0.88em; padding: 1px 5px; border-radius: 4px;
+      background: var(--mdo-code-bg); border: 1px dashed var(--mdo-warning); color: var(--mdo-warning);
+    }
+    .pill-num { padding: 0; overflow: hidden; }
+    .pill-num span { padding: 1px 6px; font-family: var(--font-mono); }
+
+    /* When group */
+    .m-when {
+      margin: 10px 0 0;
+      padding: 6px 10px;
+      border-left: 2px solid color-mix(in srgb, var(--mdo-warning) 78%, transparent);
+      border-radius: 0 6px 6px 0;
+      background: linear-gradient(90deg, color-mix(in srgb, var(--mdo-warning) 6%, transparent), transparent 65%);
+      font-size: 12px;
+    }
+    .option-b .m-when { padding: 9px 14px; background: var(--mdo-sunken); }
+    .m-when-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .m-dot { width: 6px; height: 6px; border-radius: 999px; background: var(--mdo-warning); display: inline-block; }
+    .m-when-eyebrow { font-size: 10.5px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--mdo-muted-fg); display: inline-flex; align-items: center; gap: 5px; }
+    .m-when-tabs { display: inline-flex; border-radius: 5px; overflow: hidden; background: var(--mdo-hover); }
+    .m-when-tab { padding: 2px 9px; font-size: 11.5px; color: var(--mdo-fg); }
+    .m-when-tab.preview { background: color-mix(in srgb, var(--mdo-fg) 15%, transparent); font-weight: 600; }
+    .m-when-inline {
+      display: inline-flex; align-items: center; gap: 5px; padding: 1px 8px; border-radius: 999px;
+      background: var(--mdo-hover); color: var(--mdo-muted-fg); font-size: 11.5px;
+    }
+
+    /* Popover & Hover Card */
+    .m-overlay-stage {
+      padding: 16px;
+      background: var(--mdo-bg);
+      display: flex;
+      align-items: flex-start;
+      gap: 10px;
+      flex-wrap: nowrap;
+    }
+    .m-popover {
+      background: var(--mdo-popover);
+      border: 1px solid var(--mdo-border-strong);
+      border-radius: 8px;
+      box-shadow: var(--mdo-shadow-overlay);
+      font-size: 12px;
+      overflow: hidden;
+    }
+    .m-pop-header {
+      padding: 8px 12px;
+      background: var(--mdo-surface);
+      border-bottom: 1px solid var(--mdo-border);
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      font-weight: 600;
+    }
+    .m-pop-rationale {
+      padding: 6px 12px;
+      font-size: 11px;
+      color: var(--mdo-muted-fg);
+      background: var(--mdo-sunken);
+      border-bottom: 1px solid var(--mdo-border);
+    }
+    .m-pop-list { padding: 6px; display: flex; flex-direction: column; gap: 2px; }
+    .m-opt-row {
+      padding: 6px 8px; border-radius: 5px;
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    }
+    .m-opt-row.selected { background: color-mix(in srgb, var(--mdo-success) 16%, transparent); font-weight: 600; }
+    .m-opt-row.implied { background: color-mix(in srgb, var(--mdo-success) 12%, transparent); border-left: 2px dashed var(--mdo-success); font-weight: 600; }
+    .m-opt-row.conflict { background: color-mix(in srgb, var(--mdo-error) 16%, transparent); color: var(--mdo-error); }
+    .m-conf-pill {
+      padding: 1px 6px; border-radius: 999px; background: var(--mdo-hover);
+      color: var(--mdo-muted-fg); font-family: var(--font-mono); font-size: 10.5px;
+    }
+    .m-pop-footer {
+      padding: 8px 12px;
+      background: var(--mdo-surface);
+      border-top: 1px solid var(--mdo-border);
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    }
+
+    /* Buttons */
+    .m-btn {
+      padding: 4px 10px; border-radius: 5px; font-size: 11.5px; font-weight: 500;
+      border: 1px solid var(--mdo-border-strong); background: var(--mdo-card); color: var(--mdo-fg);
+      display: inline-flex; align-items: center; gap: 4px;
+    }
+    .m-btn-primary { background: var(--mdo-primary); border-color: var(--mdo-primary); color: var(--mdo-primary-fg); }
+    .m-btn-danger { color: var(--mdo-error); border-color: color-mix(in srgb, var(--mdo-error) 40%, var(--mdo-border)); background: transparent; }
+    .m-btn-ghost { border-color: transparent; background: var(--mdo-hover); color: var(--mdo-muted-fg); padding: 2px 7px; font-size: 11px; }
+
+    /* Hover card details */
+    .m-hover-card { width: 260px; flex: 1 1 240px; padding: 12px; display: flex; flex-direction: column; gap: 8px; }
+    .m-attr-pill {
+      display: inline-flex; gap: 4px; padding: 2px 6px; border-radius: 4px;
+      background: var(--mdo-hover); font-size: 10.5px; color: var(--mdo-muted-fg);
+    }
+    .m-attr-pill b { font-family: var(--font-mono); color: var(--mdo-fg); }
+    .m-formula-atom {
+      display: inline-block; padding: 1px 6px; border-radius: 4px;
+      background: var(--mdo-sunken); border: 1px solid var(--mdo-border-strong);
+      font-weight: 600; font-size: 11px;
+    }
+
+    /* Numeric slider */
+    .m-track { position: relative; height: 6px; border-radius: 999px; background: var(--mdo-hover); margin: 8px 0; }
+    .m-feasible { position: absolute; top: 0; bottom: 0; left: 18%; width: 52%; border-radius: 999px; background: color-mix(in srgb, var(--mdo-success) 55%, transparent); }
+    .m-thumb { position: absolute; top: -4px; left: 42%; width: 14px; height: 14px; border-radius: 999px; background: var(--mdo-fg); border: 2px solid var(--mdo-popover); }
+
+    /* Comments drawer */
+    .m-drawer { padding: 10px 16px; background: var(--mdo-surface); border-bottom: 1px solid var(--mdo-border); display: flex; flex-direction: column; gap: 8px; font-size: 12px; }
+    .m-comment-card {
+      padding: 8px 10px; border-radius: 6px; background: var(--mdo-bg); border: 1px solid var(--mdo-border);
+      display: flex; justify-content: space-between; align-items: flex-start; gap: 10px;
+    }
+    .m-input {
+      height: 28px; padding: 0 8px; border-radius: 5px;
+      border: 1px solid var(--mdo-border-strong); background: var(--mdo-sunken); color: var(--mdo-fg);
+      font-size: 12px;
+    }
+
+    /* Banner & Find Bar */
+    .m-banner-err {
+      padding: 8px 12px; border-radius: 6px; font-size: 12px;
+      background: color-mix(in srgb, var(--mdo-error) 10%, var(--mdo-card));
+      border: 1px solid color-mix(in srgb, var(--mdo-error) 45%, var(--mdo-border));
+      color: var(--mdo-error);
+      display: flex; justify-content: space-between; align-items: center; gap: 10px;
+    }
+    .m-find-bar {
+      display: inline-flex; align-items: center; gap: 5px; padding: 5px 8px;
+      border-radius: 7px; background: var(--mdo-popover);
+      border: 1px solid var(--mdo-border-strong); box-shadow: var(--mdo-shadow-overlay);
+      font-size: 12px;
+    }
+    .m-code-box {
+      padding: 12px; border-radius: 6px; background: var(--mdo-sunken);
+      border: 1px solid var(--mdo-border-strong); font-family: var(--font-mono);
+      font-size: 12px; line-height: 1.5; color: var(--mdo-fg); white-space: pre-wrap;
+    }
+    mark.m-match { background: color-mix(in srgb, var(--mdo-warning) 28%, transparent); color: inherit; border-radius: 2px; }
+    mark.m-match-active { background: color-mix(in srgb, var(--mdo-warning) 55%, transparent); outline: 1px solid var(--mdo-warning); border-radius: 2px; }
+
+    /* Empty / Error State Pages */
+    .m-state-page {
+      padding: 28px 24px;
+      display: flex; flex-direction: column; align-items: flex-start; gap: 8px;
+      max-width: 460px; margin: 0 auto;
+    }
+    .m-state-page h3 { margin: 0; font-size: 15px; font-weight: 600; }
+    .m-state-page p { margin: 0; font-size: 12.5px; color: var(--mdo-muted-fg); }
+    .m-path-box {
+      width: 100%; padding: 8px 10px; border-radius: 6px;
+      background: var(--mdo-sunken); border: 1px solid var(--mdo-border);
+      font-family: var(--font-mono); font-size: 11.5px; color: var(--mdo-fg);
+      overflow-wrap: anywhere;
+    }
+    .ico { width: 14px; height: 14px; flex-shrink: 0; stroke: currentColor; fill: none; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; display: inline-block; vertical-align: middle; }
+    .ico-12 { width: 12px; height: 12px; stroke-width: 1.7; }
+    .ico-sm { width: 11px; height: 11px; stroke-width: 1.6; }
+    .ico-lg { width: 20px; height: 20px; stroke-width: 1.5; }
+  </style>
+</head>
+<body>
+  <svg xmlns="http://www.w3.org/2000/svg" style="display:none">
+    <symbol id="ico-file" viewBox="0 0 16 16"><path d="M9.5 2H4.5A1.5 1.5 0 0 0 3 3.5v9A1.5 1.5 0 0 0 4.5 14h7a1.5 1.5 0 0 0 1.5-1.5V5.5L9.5 2Z"/><path d="M9.5 2v3.5H13"/></symbol>
+    <symbol id="ico-lock" viewBox="0 0 16 16"><rect x="3.5" y="7" width="9" height="6.5" rx="1.5"/><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2"/></symbol>
+    <symbol id="ico-unlock" viewBox="0 0 16 16"><rect x="3.5" y="7" width="9" height="6.5" rx="1.5"/><path d="M5.5 7V5a2.5 2.5 0 0 1 4.8-1"/></symbol>
+    <symbol id="ico-implied" viewBox="0 0 16 16"><polyline points="10 7 13.5 10.5 10 14"/><path d="M3 3v4.5a3 3 0 0 0 3 3h7.5"/></symbol>
+    <symbol id="ico-layers" viewBox="0 0 16 16"><path d="m8 2 6 3.2-6 3.2-6-3.2L8 2Z"/><path d="m2 8 6 3.2L14 8"/><path d="m2 10.8 6 3.2 6-3.2"/></symbol>
+    <symbol id="ico-comment" viewBox="0 0 16 16"><path d="M13.5 8a5 5 0 0 1-7.4 4.4L2.5 13.5l1.1-3.3A5 5 0 1 1 13.5 8Z"/></symbol>
+    <symbol id="ico-undo" viewBox="0 0 16 16"><path d="M4.5 6.5H10a3.5 3.5 0 1 1 0 7H7.5"/><path d="M7 4 4.5 6.5 7 9"/></symbol>
+    <symbol id="ico-redo" viewBox="0 0 16 16"><path d="M11.5 6.5H6a3.5 3.5 0 1 0 0 7h2.5"/><path d="M9 4l2.5 2.5L9 9"/></symbol>
+    <symbol id="ico-code" viewBox="0 0 16 16"><path d="m5.5 5-3 3 3 3"/><path d="m10.5 5 3 3-3 3"/><path d="m9 3.5-2 9"/></symbol>
+    <symbol id="ico-reset" viewBox="0 0 16 16"><path d="M3 8a5 5 0 1 0 1.46-3.54L3 6"/><path d="M3 2.5V6h3.5"/></symbol>
+    <symbol id="ico-chev" viewBox="0 0 16 16"><path d="m4.5 6 3.5 3.5L11.5 6"/></symbol>
+    <symbol id="ico-chev-right" viewBox="0 0 16 16"><path d="m6 4.5 3.5 3.5L6 11.5"/></symbol>
+    <symbol id="ico-check" viewBox="0 0 16 16"><path d="m3 8.5 3.2 3.2L13 4.5"/></symbol>
+    <symbol id="ico-close" viewBox="0 0 16 16"><path d="M4.5 4.5 11.5 11.5M11.5 4.5l-7 7"/></symbol>
+    <symbol id="ico-conflict" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6"/><path d="M8 5v3.5"/><circle cx="8" cy="11.2" r="0.6" fill="currentColor"/></symbol>
+    <symbol id="ico-minus" viewBox="0 0 16 16"><path d="M3.5 8h9"/></symbol>
+    <symbol id="ico-plus" viewBox="0 0 16 16"><path d="M3.5 8h9M8 3.5v9"/></symbol>
+    <symbol id="ico-find-prev" viewBox="0 0 16 16"><path d="M8 12.5v-9m0 0L4.5 7M8 3.5 11.5 7"/></symbol>
+    <symbol id="ico-find-next" viewBox="0 0 16 16"><path d="M8 3.5v9m0 0L4.5 9M8 12.5 11.5 9"/></symbol>
+  </svg>
+  <header class="gallery-header">
+    <div>
+      <h1>MDO UI Redesign — Interactive Mockup Gallery</h1>
+      <p>Native host theme inheritance (Antigravity <code>agy</code> &amp; VS Code <code>--vscode-*</code>) · Zero Tailwind CDN · Full State Coverage</p>
+    </div>
+    <div class="theme-switcher">
+      <button class="theme-btn active" onclick="setGlobalHost('split')">Side-by-Side (Dark / Light)</button>
+      <button class="theme-btn" onclick="setGlobalHost('dark')">All Onyx Dark</button>
+      <button class="theme-btn" onclick="setGlobalHost('light')">All Onyx Light</button>
+      <button class="theme-btn" onclick="setGlobalHost('hc-dark')">All High Contrast Dark</button>
+    </div>
+  </header>
+
+  <!-- 1. OPTION A vs OPTION B -->
+  <section class="section" id="mock-options">
+    <h2 class="section-title">1. Design Options Comparison — Option A vs. Option B</h2>
+    <p class="section-sub">Option A (Compact IDE Tool Density, recommended for sidecars &amp; split panes) vs. Option B (Airy Editorial Document Hierarchy).</p>
+    <div class="pair-grid">
+      <!-- Option A -->
+      <div class="frame-wrap">
+        <div class="frame-caption"><span>Option A — Compact IDE Tool Density (Recommended)</span><span>36px bar · full-bleed</span></div>
+        <div class="mdo-scope option-a" data-host="dark" data-default-host="dark">
+          <div class="m-topbar">
+            <div class="m-tabs">
+              <span class="m-tab active">Preview</span>
+              <span class="m-tab">.md</span>
+              <span class="m-tab">.mdo</span>
+            </div>
+            <div class="m-center">
+              <span class="m-file-pill"><svg class="ico"><use href="#ico-file"/></svg>telemetry-engine.mdo<svg class="ico ico-sm" style="opacity:0.7"><use href="#ico-chev"/></svg></span>
+              <span class="m-maturity"><svg class="ico ico-sm"><use href="#ico-lock"/></svg>1/6</span>
+            </div>
+            <div class="m-actions">
+              <span class="m-icon-btn"><svg class="ico"><use href="#ico-layers"/></svg></span>
+              <span class="m-icon-btn"><svg class="ico"><use href="#ico-comment"/></svg><span class="m-icon-badge">2</span></span>
+              <span class="m-sep"></span>
+              <span class="m-icon-btn"><svg class="ico"><use href="#ico-undo"/></svg></span>
+              <span class="m-icon-btn" style="opacity:0.4"><svg class="ico"><use href="#ico-redo"/></svg></span>
+              <span class="m-icon-btn" title="Raw Source (VS Code)"><svg class="ico"><use href="#ico-code"/></svg></span>
+            </div>
+          </div>
+          <div class="m-doc">
+            <h2>Telemetry Ingestion Architecture</h2>
+            <p>Edge collectors push batches over <span class="pill pill-undecided">Wire Protocol?</span> on port <span class="m-when-inline"><span class="m-dot"></span>2 variants</span>, buffering locally with <span class="pill pill-selected"><svg class="ico ico-12" style="color:var(--mdo-success)"><use href="#ico-implied"/></svg>RocksDB LSM</span> and <span class="pill pill-locked"><svg class="ico ico-sm" style="opacity:0.75"><use href="#ico-lock"/></svg>TLS 1.3</span>. Estimated RAM: <span class="pill-value">128–256 MB</span>.</p>
+            <div class="m-when">
+              <div class="m-when-bar">
+                <span class="m-when-eyebrow"><span class="m-dot"></span>Wire Protocol</span>
+                <span class="m-when-tabs">
+                  <span class="m-when-tab preview">gRPC (HTTP/2)</span>
+                  <span class="m-when-tab">HTTP/1.1 + NDJSON</span>
+                </span>
+              </div>
+              <div style="margin-top:6px; color:var(--mdo-fg-secondary);">Persistent HTTP/2 streams with Protobuf framing on port <code style="font-family:var(--font-mono);background:var(--mdo-code-bg);color:var(--mdo-code-fg);padding:1px 4px;border-radius:4px;">4317/tcp</code>.</div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Option B -->
+      <div class="frame-wrap">
+        <div class="frame-caption"><span>Option B — Airy Editorial Document Hierarchy</span><span>44px bar · 780px measure</span></div>
+        <div class="mdo-scope option-b" data-host="light" data-default-host="light">
+          <div class="m-topbar">
+            <div class="m-tabs">
+              <span class="m-tab active">Preview</span>
+              <span class="m-tab">.md</span>
+              <span class="m-tab">.mdo</span>
+            </div>
+            <div class="m-center">
+              <span class="m-file-pill"><svg class="ico"><use href="#ico-file"/></svg>telemetry-engine.mdo<svg class="ico ico-sm" style="opacity:0.7"><use href="#ico-chev"/></svg></span>
+              <span class="m-maturity"><svg class="ico ico-sm"><use href="#ico-lock"/></svg>1/6</span>
+            </div>
+            <div class="m-actions">
+              <span class="m-icon-btn"><svg class="ico"><use href="#ico-layers"/></svg></span>
+              <span class="m-icon-btn"><svg class="ico"><use href="#ico-comment"/></svg><span class="m-icon-badge">2</span></span>
+              <span class="m-sep"></span>
+              <span class="m-icon-btn" title="Reset (Standalone)"><svg class="ico"><use href="#ico-reset"/></svg></span>
+            </div>
+          </div>
+          <div class="m-doc">
+            <h2>Telemetry Ingestion Architecture</h2>
+            <p>Edge collectors push batches over <span class="pill pill-undecided" style="border-color:color-mix(in srgb,var(--mdo-warning) 30%,transparent);">Wire Protocol?</span> on port <span class="m-when-inline"><span class="m-dot"></span>2 variants</span>, buffering locally with <span class="pill pill-selected" style="border-color:color-mix(in srgb,var(--mdo-success) 30%,transparent);"><svg class="ico ico-12" style="color:var(--mdo-success)"><use href="#ico-implied"/></svg>RocksDB LSM</span> and <span class="pill pill-locked"><svg class="ico ico-sm" style="opacity:0.75"><use href="#ico-lock"/></svg>TLS 1.3</span>. Estimated RAM: <span class="pill-value">128–256 MB</span>.</p>
+            <div class="m-when">
+              <div class="m-when-bar">
+                <span class="m-when-eyebrow"><span class="m-dot"></span>Wire Protocol</span>
+                <span class="m-when-tabs">
+                  <span class="m-when-tab preview">gRPC (HTTP/2)</span>
+                  <span class="m-when-tab">HTTP/1.1 + NDJSON</span>
+                </span>
+              </div>
+              <div style="margin-top:8px; color:var(--mdo-fg-secondary);">Persistent HTTP/2 streams with Protobuf framing on port <code style="font-family:var(--font-mono);background:var(--mdo-code-bg);color:var(--mdo-code-fg);padding:1px 4px;border-radius:4px;">4317/tcp</code>.</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 2. DECISION POPOVER + HOVER CARD (DARK & LIGHT) -->
+  <section class="section" id="mock-popover">
+    <h2 class="section-title">2. Categorical Decision Popover &amp; Option Hover Card</h2>
+    <p class="section-sub">Unified <code>.mdo-popover</code> surface, restrained elevation, keyboard focus/arrow nav, and automatic vertical flip below 520px width.</p>
+    <div class="pair-grid">
+      <div class="frame-wrap">
+        <div class="frame-caption"><span>Dark Host Mode</span><span>#decision-menu + #option-hover-card</span></div>
+        <div class="mdo-scope" data-host="dark" data-default-host="dark">
+          <div class="m-overlay-stage">
+            <div class="m-popover" style="width:248px;">
+              <div class="m-pop-header"><span>Wire Protocol</span><span class="m-btn m-btn-ghost">Clear</span></div>
+              <div class="m-pop-rationale">Select transport framing for edge telemetry batches.</div>
+              <div class="m-pop-list">
+                <div class="m-opt-row selected"><span style="display:inline-flex;align-items:center;gap:6px;"><svg class="ico ico-12"><use href="#ico-check"/></svg>gRPC (HTTP/2)</span><span class="m-conf-pill">78%</span></div>
+                <div class="m-opt-row implied"><span style="display:inline-flex;align-items:center;gap:6px;"><svg class="ico ico-12" style="color:var(--mdo-success)"><use href="#ico-implied"/></svg>HTTP/1.1 + NDJSON</span><span class="m-conf-pill">22%</span></div>
+                <div class="m-opt-row conflict"><span style="display:inline-flex;align-items:center;gap:6px;"><svg class="ico ico-12"><use href="#ico-conflict"/></svg>Raw UDP Datagrams</span></div>
+              </div>
+              <div class="m-pop-footer">
+                <span class="m-btn" title="Unlock choice"><svg class="ico"><use href="#ico-unlock"/></svg></span>
+                <div style="display:flex;gap:6px;"><span class="m-btn">Comment</span><span class="m-btn m-btn-primary">Materialize</span></div>
+              </div>
+            </div>
+            <div class="m-popover m-hover-card">
+              <div style="display:flex;justify-content:space-between;align-items:center;"><strong>gRPC (HTTP/2)</strong><span class="m-conf-pill">78%</span></div>
+              <div style="display:flex;gap:5px;flex-wrap:wrap;"><span class="m-attr-pill">LATENCY: <b>4ms</b></span><span class="m-attr-pill">PAYLOAD: <b>compact</b></span></div>
+              <div style="color:var(--mdo-muted-fg);">Persistent HTTP/2 streams with Protobuf framing.</div>
+              <div style="border-top:1px solid var(--mdo-border);padding-top:6px;">
+                <div style="color:var(--mdo-muted-fg);font-weight:600;font-size:11px;text-transform:uppercase;letter-spacing:0.03em;">Pros</div>
+                <div>+ Multiplexed bidirectional streams</div>
+                <div style="color:var(--mdo-muted-fg);font-weight:600;font-size:11px;text-transform:uppercase;letter-spacing:0.03em;margin-top:6px;">Cons</div>
+                <div>− Requires HTTP/2 proxy support</div>
+              </div>
+              <div style="border-top:1px solid var(--mdo-border);padding-top:6px;color:var(--mdo-muted-fg);">
+                <div style="margin-bottom:4px;">Constraints</div>
+                <span class="m-formula-atom">gRPC</span> ⇒ <span class="m-formula-atom">Protobuf</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="frame-wrap">
+        <div class="frame-caption"><span>Light Host Mode</span><span>#decision-menu + #option-hover-card</span></div>
+        <div class="mdo-scope" data-host="light" data-default-host="light">
+          <div class="m-overlay-stage">
+            <div class="m-popover" style="width:248px;">
+              <div class="m-pop-header"><span>Wire Protocol</span><span class="m-btn m-btn-ghost">Clear</span></div>
+              <div class="m-pop-rationale">Select transport framing for edge telemetry batches.</div>
+              <div class="m-pop-list">
+                <div class="m-opt-row selected"><span style="display:inline-flex;align-items:center;gap:6px;"><svg class="ico ico-12"><use href="#ico-check"/></svg>gRPC (HTTP/2)</span><span class="m-conf-pill">78%</span></div>
+                <div class="m-opt-row implied"><span style="display:inline-flex;align-items:center;gap:6px;"><svg class="ico ico-12" style="color:var(--mdo-success)"><use href="#ico-implied"/></svg>HTTP/1.1 + NDJSON</span><span class="m-conf-pill">22%</span></div>
+                <div class="m-opt-row conflict"><span style="display:inline-flex;align-items:center;gap:6px;"><svg class="ico ico-12"><use href="#ico-conflict"/></svg>Raw UDP Datagrams</span></div>
+              </div>
+              <div class="m-pop-footer">
+                <span class="m-btn" title="Unlock choice"><svg class="ico"><use href="#ico-unlock"/></svg></span>
+                <div style="display:flex;gap:6px;"><span class="m-btn">Comment</span><span class="m-btn m-btn-primary">Materialize</span></div>
+              </div>
+            </div>
+            <div class="m-popover m-hover-card">
+              <div style="display:flex;justify-content:space-between;align-items:center;"><strong>gRPC (HTTP/2)</strong><span class="m-conf-pill">78%</span></div>
+              <div style="display:flex;gap:5px;flex-wrap:wrap;"><span class="m-attr-pill">LATENCY: <b>4ms</b></span><span class="m-attr-pill">PAYLOAD: <b>compact</b></span></div>
+              <div style="color:var(--mdo-muted-fg);">Persistent HTTP/2 streams with Protobuf framing.</div>
+              <div style="border-top:1px solid var(--mdo-border);padding-top:6px;">
+                <div style="color:var(--mdo-muted-fg);font-weight:600;font-size:11px;text-transform:uppercase;letter-spacing:0.03em;">Pros</div>
+                <div>+ Multiplexed bidirectional streams</div>
+                <div style="color:var(--mdo-muted-fg);font-weight:600;font-size:11px;text-transform:uppercase;letter-spacing:0.03em;margin-top:6px;">Cons</div>
+                <div>− Requires HTTP/2 proxy support</div>
+              </div>
+              <div style="border-top:1px solid var(--mdo-border);padding-top:6px;color:var(--mdo-muted-fg);">
+                <div style="margin-bottom:4px;">Constraints</div>
+                <span class="m-formula-atom">gRPC</span> ⇒ <span class="m-formula-atom">Protobuf</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 3. NUMERIC POPOVER + COMMENTS DRAWER -->
+  <section class="section" id="mock-numeric-comments">
+    <h2 class="section-title">3. Numeric Popover (Slider &amp; Chips) &amp; Docked Comments Drawer</h2>
+    <p class="section-sub">Feasible-band slider, small-domain numeric chips, and unified docked Review Comments drawer.</p>
+    <div class="pair-grid">
+      <div class="frame-wrap">
+        <div class="frame-caption"><span>Numeric Popover (Dark &amp; Light)</span><span>Slider + Small-Domain Chips</span></div>
+        <div class="mdo-scope" data-host="dark" data-default-host="dark">
+          <div class="m-overlay-stage">
+            <div class="m-popover" style="width:246px;">
+              <div class="m-pop-header"><span>Egg Count</span><span class="m-btn m-btn-ghost">Clear</span></div>
+              <div style="padding:10px 12px;">
+                <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+                  <span><strong style="font-family:var(--font-mono);font-size:14px;">3</strong> <span style="font-size:10.5px;color:var(--mdo-success);display:inline-flex;align-items:center;gap:3px;"><svg class="ico ico-12"><use href="#ico-implied"/></svg>implied</span></span>
+                  <span style="display:flex;gap:4px;"><span class="m-btn" style="padding:4px 6px;"><svg class="ico ico-12"><use href="#ico-minus"/></svg></span><span class="m-btn" style="padding:4px 6px;"><svg class="ico ico-12"><use href="#ico-plus"/></svg></span></span>
+                </div>
+                <div class="m-track"><div class="m-feasible"></div><div class="m-thumb"></div></div>
+                <div style="font-family:var(--font-mono);font-size:10.5px;color:var(--mdo-success);">feasible 2–6</div>
+              </div>
+              <div class="m-pop-footer"><span class="m-btn"><svg class="ico"><use href="#ico-lock"/></svg></span><span class="m-btn">Comment</span></div>
+            </div>
+            <div class="m-popover" style="width:246px;">
+              <div class="m-pop-header"><span>Servings (Small Domain)</span></div>
+              <div style="padding:10px 12px;display:flex;flex-wrap:wrap;gap:6px;">
+                <span class="m-btn" style="font-family:var(--font-mono);">1</span>
+                <span class="m-btn" style="font-family:var(--font-mono);background:color-mix(in srgb,var(--mdo-success) 22%,transparent);border-color:var(--mdo-success);font-weight:600;">2</span>
+                <span class="m-btn" style="font-family:var(--font-mono);">3</span>
+                <span class="m-btn" style="font-family:var(--font-mono);">4</span>
+                <span class="m-btn" style="font-family:var(--font-mono);opacity:0.42;">5 <svg class="ico ico-sm" style="color:var(--mdo-error)"><use href="#ico-conflict"/></svg></span>
+                <span class="m-btn" style="font-family:var(--font-mono);opacity:0.42;">6 <svg class="ico ico-sm" style="color:var(--mdo-error)"><use href="#ico-conflict"/></svg></span>
+              </div>
+              <div class="m-pop-footer"><span class="m-btn"><svg class="ico"><use href="#ico-lock"/></svg></span><span class="m-btn">Comment</span></div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="frame-wrap">
+        <div class="frame-caption"><span>Docked Review Comments Drawer (Light Host)</span><span>#comments-panel</span></div>
+        <div class="mdo-scope" data-host="light" data-default-host="light">
+          <div class="m-drawer">
+            <div style="display:flex;justify-content:space-between;align-items:center;padding-bottom:6px;border-bottom:1px solid var(--mdo-border);">
+              <strong>Review Comments</strong>
+              <span style="color:var(--mdo-muted-fg);font-size:11px;">Saved in <code style="font-family:var(--font-mono);color:var(--mdo-code-fg);">comments:</code> frontmatter</span>
+            </div>
+            <div class="m-comment-card">
+              <div>
+                <span style="padding:1px 6px;border-radius:4px;background:var(--mdo-sunken);border:1px solid var(--mdo-border);font-family:var(--font-mono);font-size:11px;">wire_protocol</span>
+                <div style="margin-top:4px;">Confirm whether HTTP/2 framing is required for v1 edge sensors.</div>
+              </div>
+              <div style="display:flex;gap:5px;flex-shrink:0;"><span class="m-btn">Resolve</span><span class="m-btn m-btn-danger">Delete</span></div>
+            </div>
+            <div style="display:flex;gap:6px;align-items:center;padding-top:6px;border-top:1px solid var(--mdo-border);">
+              <span class="m-input" style="display:inline-flex;align-items:center;gap:5px;">General Document <svg class="ico ico-sm" style="opacity:0.7"><use href="#ico-chev"/></svg></span>
+              <span class="m-input" style="flex:1;display:inline-flex;align-items:center;color:var(--mdo-muted-fg);">Add a review comment or question…</span>
+              <span class="m-btn m-btn-primary">Add Comment</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 4. SOURCE TAB, FIND BAR & INLINE ERROR BANNER -->
+  <section class="section" id="mock-source-find">
+    <h2 class="section-title">4. Source / .md Tab, Floating Find Bar &amp; Validation Error Banner</h2>
+    <p class="section-sub">Fixes undefined <code>--destructive</code> token, aligns Find Bar elevation and active match highlights across themes.</p>
+    <div class="pair-grid">
+      <div class="frame-wrap">
+        <div class="frame-caption"><span>Dark Host — Source Tab + Validation Error + Find Bar</span><span>#pane-source + #mdo-find-bar</span></div>
+        <div class="mdo-scope" data-host="dark" data-default-host="dark">
+          <div style="padding:14px 18px;display:flex;flex-direction:column;gap:10px;">
+            <div style="display:flex;justify-content:space-between;align-items:center;padding-bottom:8px;border-bottom:1px solid var(--mdo-border);font-size:12px;">
+              <span style="color:var(--mdo-muted-fg);">Live <code style="color:var(--mdo-code-fg);">.mdo</code> source</span>
+              <div style="display:flex;gap:6px;"><span class="m-btn">Find</span><span class="m-btn">Copy .mdo</span></div>
+            </div>
+            <div class="m-banner-err">
+              <span style="display:inline-flex;align-items:center;gap:6px;"><svg class="ico"><use href="#ico-conflict"/></svg>CRITICAL: Unknown decision "wire_proto" referenced in &lt;When&gt; expression.</span>
+              <span class="m-btn m-btn-ghost">Dismiss</span>
+            </div>
+            <div style="display:flex;justify-content:flex-end;">
+              <div class="m-find-bar">
+                <span class="m-input" style="width:130px;height:24px;display:inline-flex;align-items:center;">decision</span>
+                <span style="font-size:11px;color:var(--mdo-muted-fg);font-family:var(--font-mono);">1/4</span>
+                <span class="m-btn m-btn-ghost" style="color:var(--mdo-primary);">Aa</span>
+                <span class="m-btn m-btn-ghost" style="padding:3px 5px;"><svg class="ico ico-12"><use href="#ico-find-prev"/></svg></span>
+                <span class="m-btn m-btn-ghost" style="padding:3px 5px;"><svg class="ico ico-12"><use href="#ico-find-next"/></svg></span>
+                <span class="m-btn m-btn-ghost" style="padding:3px 5px;"><svg class="ico ico-12"><use href="#ico-close"/></svg></span>
+              </div>
+            </div>
+            <div class="m-code-box" style="border-color:var(--mdo-error);">decisions:
+  wire_protocol:
+    label: "Wire Protocol"
+    # <mark class="m-match-active">decision</mark> syntax validated live on every <mark class="m-match">decision</mark> edit</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="frame-wrap">
+        <div class="frame-caption"><span>Light Host — Source Tab + Validation Error + Find Bar</span><span>#pane-source + #mdo-find-bar</span></div>
+        <div class="mdo-scope" data-host="light" data-default-host="light">
+          <div style="padding:14px 18px;display:flex;flex-direction:column;gap:10px;">
+            <div style="display:flex;justify-content:space-between;align-items:center;padding-bottom:8px;border-bottom:1px solid var(--mdo-border);font-size:12px;">
+              <span style="color:var(--mdo-muted-fg);">Live <code style="color:var(--mdo-code-fg);">.mdo</code> source</span>
+              <div style="display:flex;gap:6px;"><span class="m-btn">Find</span><span class="m-btn">Copy .mdo</span></div>
+            </div>
+            <div class="m-banner-err">
+              <span style="display:inline-flex;align-items:center;gap:6px;"><svg class="ico"><use href="#ico-conflict"/></svg>CRITICAL: Unknown decision "wire_proto" referenced in &lt;When&gt; expression.</span>
+              <span class="m-btn m-btn-ghost">Dismiss</span>
+            </div>
+            <div style="display:flex;justify-content:flex-end;">
+              <div class="m-find-bar">
+                <span class="m-input" style="width:130px;height:24px;display:inline-flex;align-items:center;">decision</span>
+                <span style="font-size:11px;color:var(--mdo-muted-fg);font-family:var(--font-mono);">1/4</span>
+                <span class="m-btn m-btn-ghost" style="color:var(--mdo-primary);">Aa</span>
+                <span class="m-btn m-btn-ghost" style="padding:3px 5px;"><svg class="ico ico-12"><use href="#ico-find-prev"/></svg></span>
+                <span class="m-btn m-btn-ghost" style="padding:3px 5px;"><svg class="ico ico-12"><use href="#ico-find-next"/></svg></span>
+                <span class="m-btn m-btn-ghost" style="padding:3px 5px;"><svg class="ico ico-12"><use href="#ico-close"/></svg></span>
+              </div>
+            </div>
+            <div class="m-code-box" style="border-color:var(--mdo-error);">decisions:
+  wire_protocol:
+    label: "Wire Protocol"
+    # <mark class="m-match-active">decision</mark> syntax validated live on every <mark class="m-match">decision</mark> edit</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 5. EMPTY, LOADING & VS CODE ERROR STATES -->
+  <section class="section" id="mock-states">
+    <h2 class="section-title">5. Empty, Loading &amp; Error States (Host-Theme Native)</h2>
+    <p class="section-sub">Replaces hardcoded <code>#0d1117</code> / <code>#161b22</code> / <code>#2563eb</code> fallback HTML in sidecar &amp; VS Code extension with shared <code>.mdo-state-page</code>.</p>
+    <div class="pair-grid">
+      <div class="frame-wrap">
+        <div class="frame-caption"><span>Sidecar Empty State (Light Host — Previously Hardcoded Dark)</span><span>plugin/sidecars/panel/main.mjs</span></div>
+        <div class="mdo-scope" data-host="light" data-default-host="light">
+          <div class="m-state-page">
+            <span style="color:var(--mdo-muted-fg);"><svg class="ico ico-lg"><use href="#ico-file"/></svg></span>
+            <h3>No .mdo or .opt.md documents found</h3>
+            <p>Create a <code>*.mdo</code> or <code>*.opt.md</code> document in this workspace to explore interactive decisions here.</p>
+            <div class="m-path-box">/workspace/mdo-project</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="frame-wrap">
+        <div class="frame-caption"><span>VS Code Custom Editor Error Page (Dark &amp; Light Native)</span><span>extension/extension.js · renderErrorHtml()</span></div>
+        <div class="mdo-scope" data-host="dark" data-default-host="dark">
+          <div class="m-state-page">
+            <span style="color:var(--mdo-error);"><svg class="ico ico-lg"><use href="#ico-conflict"/></svg></span>
+            <h3 style="color:var(--mdo-error);">Invalid .mdo / .opt.md Document</h3>
+            <div class="m-path-box" style="border-color:color-mix(in srgb,var(--mdo-error) 40%,var(--mdo-border));">CRITICAL: Frontmatter decision "storage_engine" has invalid selected option "sqlite3".</div>
+            <div style="display:flex;align-items:center;gap:10px;margin-top:4px;">
+              <span class="m-btn m-btn-primary"><svg class="ico"><use href="#ico-code"/></svg>Open Raw Source</span>
+              <span style="font-size:11.5px;color:var(--mdo-muted-fg);">Press Ctrl+Z to undo the last edit.</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <script>
+    function setGlobalHost(mode) {
+      document.querySelectorAll('.theme-btn').forEach((b) => b.classList.remove('active'));
+      if (event && event.target) event.target.classList.add('active');
+      document.querySelectorAll('.mdo-scope').forEach((el) => {
+        el.setAttribute('data-host', mode === 'split' ? el.getAttribute('data-default-host') : mode);
+      });
+    }
+  </script>
+</body>
+</html>

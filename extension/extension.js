@@ -59,12 +59,117 @@ function renderErrorHtml(message) {
     .replace(/>/g, "&gt;");
   return `<!DOCTYPE html>
 <html lang="en">
-<body style="font-family: system-ui, sans-serif; padding: 24px; color: var(--vscode-editor-foreground, #e6edf3); background: var(--vscode-editor-background, #0d1117);">
-  <h2 style="margin-top:0; color: var(--vscode-errorForeground, #ef4444);">Invalid .mdo / .opt.md Document</h2>
-  <pre style="white-space: pre-wrap; padding: 12px; border-radius: 6px; border: 1px solid #30363d; background: #161b22;">${escaped}</pre>
-  <button id="open-raw" style="margin-top: 12px; padding: 6px 12px; border-radius: 6px; border: 1px solid #30363d; background: #2563eb; color: #fff; cursor: pointer;">Open Raw Source</button>
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 28px 24px;
+      font-family: var(--vscode-font-family, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif);
+      font-size: 13px;
+      line-height: 1.5;
+      color: var(--vscode-editor-foreground, #e4e4e7);
+      background: var(--vscode-editor-background, #18181b);
+    }
+    .mdo-state-page {
+      max-width: 520px;
+      margin: 12px auto 0;
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 10px;
+    }
+    .mdo-state-icon {
+      color: var(--vscode-errorForeground, #f85149);
+      display: inline-flex;
+    }
+    .mdo-state-title {
+      margin: 0;
+      font-size: 16px;
+      font-weight: 600;
+      color: var(--vscode-errorForeground, #f85149);
+    }
+    .mdo-state-pre {
+      width: 100%;
+      margin: 0;
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+      padding: 10px 12px;
+      border-radius: 6px;
+      border: 1px solid color-mix(in srgb, var(--vscode-errorForeground, #f85149) 42%, var(--vscode-panel-border, rgba(128, 128, 128, 0.25)));
+      background: var(--vscode-textCodeBlock-background, var(--vscode-editorWidget-background, rgba(128, 128, 128, 0.1)));
+      font-family: var(--monaco-monospace-font, var(--vscode-editor-font-family, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace));
+      font-size: 12px;
+      color: var(--vscode-editor-foreground, inherit);
+    }
+    .mdo-state-actions {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 10px;
+      margin-top: 2px;
+    }
+    .mdo-btn-primary {
+      height: 28px;
+      padding: 0 12px;
+      border-radius: 5px;
+      border: 1px solid var(--vscode-button-background, #007acc);
+      background: var(--vscode-button-background, #007acc);
+      color: var(--vscode-button-foreground, #ffffff);
+      font-family: inherit;
+      font-size: 12px;
+      font-weight: 500;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      cursor: pointer;
+    }
+    .mdo-btn-primary:hover {
+      background: var(--vscode-button-hoverBackground, var(--vscode-button-background, #007acc));
+    }
+    .mdo-btn-primary:focus-visible {
+      outline: 2px solid var(--vscode-focusBorder, #007acc);
+      outline-offset: 2px;
+    }
+    .mdo-state-hint {
+      font-size: 12px;
+      color: var(--vscode-descriptionForeground, rgba(128, 128, 128, 0.9));
+    }
+  </style>
+</head>
+<body>
+  <div class="mdo-state-page" role="alert">
+    <span class="mdo-state-icon" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="6"/><path d="M8 5v3.5"/><circle cx="8" cy="11.2" r="0.6" fill="currentColor"/></svg></span>
+    <h2 class="mdo-state-title">Invalid .mdo / .opt.md Document</h2>
+    <pre class="mdo-state-pre">${escaped}</pre>
+    <div class="mdo-state-actions">
+      <button id="open-raw" type="button" class="mdo-btn-primary"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5.5 5-3 3 3 3"/><path d="m10.5 5 3 3-3 3"/><path d="m9 3.5-2 9"/></svg>Open Raw Source</button>
+      <span class="mdo-state-hint">Press Ctrl+Z to undo the last edit.</span>
+    </div>
+  </div>
   <script>
     const vscode = acquireVsCodeApi();
+    function syncBodyTheme() {
+      if (!document.body || !document.documentElement) return;
+      const cls = document.body.className || "";
+      const isLight = cls.includes("vscode-light") || cls.includes("vscode-high-contrast-light");
+      const isHigh = cls.includes("vscode-high-contrast");
+      document.documentElement.dataset.theme = isLight ? "light" : "dark";
+      document.documentElement.dataset.contrast = isHigh ? "high" : "normal";
+    }
+    syncBodyTheme();
+    if (typeof MutationObserver !== "undefined" && document.body) {
+      new MutationObserver(syncBodyTheme).observe(document.body, { attributes: true, attributeFilter: ["class"] });
+    }
+    window.addEventListener("message", (event) => {
+      const msg = event && event.data;
+      if (msg && (msg.type === "theme-change" || msg.type === "themeChange")) {
+        const mode = (msg.payload && msg.payload.theme) || msg.theme || msg.mode;
+        if (mode === "light" || mode === "dark") document.documentElement.dataset.theme = mode;
+      }
+    });
     document.getElementById("open-raw").addEventListener("click", () => vscode.postMessage({ type: "openSource" }));
     document.addEventListener("keydown", (e) => {
       const key = typeof e.key === "string" ? e.key.toLowerCase() : "";
