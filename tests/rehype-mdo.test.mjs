@@ -975,9 +975,9 @@ Use <Decision id="power" />, <Decision id="flag" />, and <Decision id="count" />
   const parsed = parseMdoAst(src);
   const resolved = resolveDecisionState(parsed.metadata);
   const html = renderMdastToHtml(parsed.tree, { metadata: parsed.metadata, resolved });
-  assert.match(html, /class="mdo-decision-pill mdo-pill-conflict"[^>]*data-decision-id="power"[^>]*><span class="mdo-conflict-icon"[^>]*>!<\/span>/);
-  assert.match(html, /class="mdo-decision-pill mdo-boolean-pill mdo-boolean-true mdo-pill-conflict"[^>]*data-decision-id="flag"[^>]*><span class="mdo-conflict-icon"[^>]*>!<\/span>/);
-  assert.match(html, /class="mdo-decision-pill mdo-numeric-pill mdo-pill-conflict"[^>]*data-decision-id="count"[^>]*>.*?<span class="mdo-conflict-icon"[^>]*>!<\/span>/);
+  assert.match(html, /class="mdo-decision-pill mdo-pill-conflict"[^>]*data-decision-id="power"[^>]*><span class="mdo-conflict-icon"[^>]*><svg[^>]*>[\s\S]*?<\/svg><\/span>/);
+  assert.match(html, /class="mdo-decision-pill mdo-boolean-pill mdo-boolean-true mdo-pill-conflict"[^>]*data-decision-id="flag"[^>]*><span class="mdo-conflict-icon"[^>]*><svg[^>]*>[\s\S]*?<\/svg><\/span>/);
+  assert.match(html, /class="mdo-decision-pill mdo-numeric-pill mdo-pill-conflict"[^>]*data-decision-id="count"[^>]*>[\s\S]*?<span class="mdo-conflict-icon"[^>]*><svg[^>]*>[\s\S]*?<\/svg><\/span>/);
 });
 
 test("renderMdastToHtml keeps mutually exclusive inline and block <When> groups collapsed during a conflict state", () => {

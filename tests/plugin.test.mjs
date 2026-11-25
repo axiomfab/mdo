@@ -557,6 +557,7 @@ test("repository identifier hygiene — zero legacy product or outdated terminol
   const EXCLUDED_NAMES = new Set([
     ".git",
     ".solony",
+    ".agents",
     "node_modules",
     "dist",
     "tmp",
@@ -624,3 +625,63 @@ test("repository identifier hygiene — zero legacy product or outdated terminol
 
   assert.deepEqual(violations, []);
 });
+
+test("host-theme — resolves Antigravity presets, contrast, font scaling, monochrome SVGs, and sidecar state pages", async () => {
+  const {
+    MDO_ICONS,
+    normalizeHostFontSize,
+    resolveAntigravityHostTheme,
+    formatCssVariablesBlock,
+    renderSidecarStateHtml,
+  } = await import("../src/host-theme.mjs");
+
+  for (const [name, svg] of Object.entries(MDO_ICONS)) {
+    assert.match(svg, /^<svg\b[^>]*stroke="currentColor"/, `icon ${name} must be monochrome stroke SVG`);
+  }
+
+  assert.deepEqual(normalizeHostFontSize("small"), { fontSizePx: 12, fontScale: 0.857143 });
+  assert.deepEqual(normalizeHostFontSize("large"), { fontSizePx: 16, fontScale: 1.142857 });
+  assert.deepEqual(normalizeHostFontSize(1.25), { fontSizePx: 17.5, fontScale: 1.25 });
+
+  const onyxLight = resolveAntigravityHostTheme({
+    settings: { themeMode: "THEME_MODE_LIGHT", contrast: "CONTRAST_HIGH", "jetski.fontSize": "large" },
+  });
+  assert.equal(onyxLight.mode, "light");
+  assert.equal(onyxLight.contrast, "high");
+  assert.equal(onyxLight.cssVariables["--background"], "#FFFFFF");
+  assert.equal(onyxLight.cssVariables["--foreground"], "#000000");
+  assert.equal(onyxLight.cssVariables["--app-font-scale"], "1.142857");
+
+  const catppuccinDark = resolveAntigravityHostTheme({
+    settings: { userSettings: { themeMode: "dark", themePresetDark: "Catppuccin" } },
+  });
+  assert.equal(catppuccinDark.mode, "dark");
+  assert.equal(catppuccinDark.cssVariables["--background"], "#24273A");
+  assert.equal(catppuccinDark.cssVariables["--primary"], "#C6A0F6");
+
+  // Sanitizes unsafe CSS variable values
+  const safeCss = formatCssVariablesBlock({
+    "--primary": "#2f71e3",
+    "--bad": "red; } body { display: none",
+  });
+  assert.match(safeCss, /--primary:\s*#2f71e3;/);
+  assert.doesNotMatch(safeCss, /--bad/);
+
+  const emptyHtml = renderSidecarStateHtml({
+    kind: "empty",
+    workspacePath: "/workspace/sample",
+    hostTheme: onyxLight,
+  });
+  assert.match(emptyHtml, /data-theme="light"/);
+  assert.match(emptyHtml, /data-contrast="high"/);
+  assert.match(emptyHtml, /<script src="\/preload\.js"><\/script>/);
+  assert.doesNotMatch(emptyHtml, /#0d1117|#161b22|#8b949e/i);
+  assert.match(emptyHtml, /\/workspace\/sample/);
+  assert.match(emptyHtml, /theme-change/);
+
+  // @ts-expect-error testing runtime check
+  assert.throws(() => resolveAntigravityHostTheme(null), { name: "TypeError" });
+  // @ts-expect-error testing runtime check
+  assert.throws(() => renderSidecarStateHtml(null), { name: "TypeError" });
+});
+

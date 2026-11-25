@@ -7,6 +7,10 @@ import {
   discoverMdoFiles,
   resolveWorkspaceMdo,
 } from "./src/file-loader.mjs";
+import {
+  resolveAntigravityHostTheme,
+  renderSidecarStateHtml,
+} from "./src/host-theme.mjs";
 import { renderInteractiveHtml } from "./src/html-renderer.mjs";
 
 /**
@@ -195,14 +199,15 @@ if (isSidecar) {
 
   const renderDocPage = (data) => {
     const ws = resolveSidecarWorkspace(data);
+    const hostTheme = resolveAntigravityHostTheme();
     const payload = readWorkspaceDocumentPayload(ws, typeof data?.file === "string" ? data.file : undefined);
     if (!payload) {
       return new Response(
-        `<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8" /><script src="/preload.js"></script></head><body style="font-family:system-ui,sans-serif;padding:24px;background:#0d1117;color:#e6edf3;">
-          <h3 style="margin-top:0;">No .mdo or .opt.md documents found</h3>
-          <p style="color:#8b949e;">Workspace: <code>${escapeHtml(ws)}</code></p>
-          <p style="color:#8b949e;">Create a <code>*.mdo</code> or <code>*.opt.md</code> document in your workspace to explore its interactive dropdowns here.</p>
-        </body></html>`,
+        renderSidecarStateHtml({
+          kind: "empty",
+          workspacePath: ws,
+          hostTheme,
+        }),
         { contentType: "text/html; charset=utf-8", headers: NO_CACHE_HEADERS }
       );
     }
@@ -211,6 +216,7 @@ if (isSidecar) {
       sidecarMode: true,
       activeFile: payload.file,
       sidecarFiles: payload.files,
+      hostTheme,
     });
     return new Response(html, {
       contentType: "text/html; charset=utf-8",
@@ -222,53 +228,13 @@ if (isSidecar) {
     if (data?.workspaceUri || data?.workspacePath) {
       return renderDocPage(data);
     }
+    const hostTheme = resolveAntigravityHostTheme();
     return new Response(
-      `<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8" /><script src="/preload.js"></script></head><body style="font-family:system-ui,sans-serif;padding:24px;background:#0d1117;color:#e6edf3;">
-        <div id="status" style="color:#8b949e;font-size:13px;">Loading workspace .mdo / .opt.md documents…</div>
-        <script>
-          (async () => {
-            let loaded = false;
-            async function loadWithUri(wsUri) {
-              if (loaded) return;
-              loaded = true;
-              const params = new URLSearchParams(window.location.search);
-              if (wsUri) params.set("workspaceUri", wsUri);
-              const fetchFn = window.sidecar && typeof window.sidecar.fetch === "function"
-                ? window.sidecar.fetch.bind(window.sidecar)
-                : fetch;
-              const res = await fetchFn("/api/render?" + params.toString(), { cache: "no-store" });
-              const html = await res.text();
-              document.open();
-              document.write(html);
-              document.close();
-            }
-
-            if (window.sidecar && typeof window.sidecar.onWorkspaceChange === "function") {
-              window.sidecar.onWorkspaceChange((uris) => {
-                if (uris && uris.length > 0) loadWithUri(uris[0]);
-              });
-            }
-
-            let wsUri = null;
-            if (window.sidecar && typeof window.sidecar.getWorkspaceUris === "function") {
-              try {
-                const uris = await Promise.race([
-                  window.sidecar.getWorkspaceUris(),
-                  new Promise((r) => setTimeout(() => r(null), 2500))
-                ]);
-                if (uris && uris.length > 0) wsUri = uris[0];
-              } catch {}
-            }
-
-            if (wsUri) {
-              await loadWithUri(wsUri);
-            } else {
-              document.getElementById("status").innerHTML =
-                '<h3 style="margin-top:0;color:#e6edf3;">Waiting for workspace…</h3><p style="color:#8b949e;">Open a workspace containing <code>*.mdo</code> or <code>*.opt.md</code> files to explore them here.</p>';
-            }
-          })();
-        </script>
-      </body></html>`,
+      renderSidecarStateHtml({
+        kind: "loading",
+        hostTheme,
+        includeBootstrapScript: true,
+      }),
       { contentType: "text/html; charset=utf-8", headers: NO_CACHE_HEADERS }
     );
   });

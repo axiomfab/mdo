@@ -1,10 +1,17 @@
 /**
- * Native VS Code / Antigravity Markdown Preview stylesheet and configuration validation
- * for `.mdo` and `.opt.md` interactive document viewers.
+ * Native VS Code / Antigravity (`agy`) stylesheet and configuration validation
+ * for `.mdo` and `.opt.md` interactive document viewers (Option A: Compact IDE Tool Density).
  */
 
+import { formatCssVariablesBlock } from "./host-theme.mjs";
+
 const ALLOWED_CONFIG_KEYS = new Set(["fontFamily", "fontSize", "lineHeight"]);
-const ALLOWED_STYLE_OPTIONS = new Set(["vscodeWebview", "sidecarMode", "markdownPreviewConfig"]);
+const ALLOWED_STYLE_OPTIONS = new Set([
+  "vscodeWebview",
+  "sidecarMode",
+  "markdownPreviewConfig",
+  "hostTheme",
+]);
 
 /**
  * Checks whether a value is a non-null plain object.
@@ -76,12 +83,14 @@ export function validateMarkdownPreviewConfig(config) {
 }
 
 /**
- * Renders the `<style>` block matching native VS Code / Antigravity Markdown Preview
- * typography, full-bleed docked top panel (`#mdo-top-panel`), and interactive pill styling.
+ * Renders the `<style>` block matching native VS Code / Antigravity (`agy`) host tokens,
+ * 4-level host-scaled typography, Option A Compact IDE Tool Density top panel (`#mdo-top-panel`),
+ * shared `.mdo-btn` / `.mdo-popover-surface` / `.mdo-banner-error` primitives, and soft chips.
  * @param {{
  *   vscodeWebview: boolean,
  *   sidecarMode: boolean,
- *   markdownPreviewConfig?: { fontFamily?: string | null, fontSize?: number | null, lineHeight?: number | null }
+ *   markdownPreviewConfig?: { fontFamily?: string | null, fontSize?: number | null, lineHeight?: number | null },
+ *   hostTheme?: { mode?: "light" | "dark", contrast?: "normal" | "high", cssVariables?: Record<string, string> }
  * }} options
  * @returns {string}
  */
@@ -103,6 +112,9 @@ export function renderViewerStylesheet(options) {
   if (options.vscodeWebview && options.sidecarMode) {
     throw new Error("CRITICAL: options.vscodeWebview and options.sidecarMode cannot both be true.");
   }
+  if (options.hostTheme !== undefined && !isPlainObject(options.hostTheme)) {
+    throw new TypeError("CRITICAL: options.hostTheme must be a plain object when provided.");
+  }
 
   const normalizedConfigInput = isPlainObject(options.markdownPreviewConfig)
     ? Object.fromEntries(
@@ -119,84 +131,262 @@ export function renderViewerStylesheet(options) {
     .filter(Boolean)
     .join(" ");
 
+  const injectedSidecarVars =
+    options.sidecarMode && options.hostTheme?.cssVariables
+      ? formatCssVariablesBlock(options.hostTheme.cssVariables)
+      : "";
+
   const fallbackSemanticTokens = `
-      --background: #1e1e1e;
-      --foreground: #cccccc;
-      --card: #252526;
-      --border: rgba(128, 128, 128, 0.25);
-      --card-border: rgba(128, 128, 128, 0.2);
-      --muted-foreground: #9d9d9d;
-      --primary: #007acc;
+      --background: #18181b;
+      --foreground: #e4e4e7;
+      --shell: #202024;
+      --card: #232328;
+      --secondary: rgba(255, 255, 255, 0.08);
+      --secondary-foreground: #bcbdc6;
+      --muted: rgba(255, 255, 255, 0.045);
+      --border: rgba(255, 255, 255, 0.12);
+      --card-border: rgba(255, 255, 255, 0.16);
+      --muted-foreground: #8e9099;
+      --primary: #2f71e3;
       --primary-foreground: #ffffff;
       --accent: #3794ff;
-      --success: #22c55e;
-      --warning: #eab308;
-      --error: #ef4444;
-      --code-foreground: #d7ba7d;`;
+      --link: #6a9fcb;
+      --scrim: rgba(0, 0, 0, 0.48);
+      --success: #3fb950;
+      --warning: #e3b341;
+      --error: #f85149;
+      --code-foreground: #d7ba7d;
+      --app-font-scale: 1;`;
+
+  const lightSemanticTokens = `
+      --background: #ffffff;
+      --foreground: #18181b;
+      --shell: #f6f8fa;
+      --card: #ffffff;
+      --secondary: rgba(10, 10, 12, 0.06);
+      --secondary-foreground: #3f3f46;
+      --muted: #f3f4f6;
+      --border: rgba(10, 10, 12, 0.12);
+      --card-border: rgba(10, 10, 12, 0.16);
+      --muted-foreground: #656d76;
+      --primary: #0969da;
+      --primary-foreground: #ffffff;
+      --accent: #0969da;
+      --link: #0969da;
+      --scrim: rgba(10, 10, 12, 0.2);
+      --success: #1a7f37;
+      --warning: #9a6700;
+      --error: #cf222e;
+      --code-foreground: #953800;
+      --mdo-md-rule-border: rgba(10, 10, 12, 0.14);
+      --mdo-md-th-border: rgba(10, 10, 12, 0.42);
+      --mdo-shadow-overlay: 0 8px 24px rgba(10, 10, 12, 0.12), 0 2px 6px rgba(10, 10, 12, 0.06);`;
 
   const webviewSemanticTokens = `
     body.mdo-viewer-body {
-      --background: var(--vscode-editor-background, #1e1e1e);
-      --foreground: var(--vscode-editor-foreground, #cccccc);
-      --card: var(--vscode-editorWidget-background, #252526);
-      --border: var(--vscode-panel-border, var(--vscode-widget-border, rgba(128, 128, 128, 0.25)));
-      --card-border: var(--vscode-editorGroup-border, rgba(128, 128, 128, 0.2));
-      --muted-foreground: var(--vscode-descriptionForeground, #9d9d9d);
+      --background: var(--vscode-editor-background, #18181b);
+      --foreground: var(--vscode-editor-foreground, #e4e4e7);
+      --shell: var(--vscode-editorGroupHeader-tabsBackground, var(--vscode-sideBar-background, #202024));
+      --card: var(--vscode-editorWidget-background, #232328);
+      --secondary: var(--vscode-toolbar-hoverBackground, var(--vscode-list-hoverBackground, rgba(128, 128, 128, 0.16)));
+      --secondary-foreground: var(--vscode-foreground, var(--foreground));
+      --muted: var(--vscode-textCodeBlock-background, var(--vscode-input-background, rgba(128, 128, 128, 0.1)));
+      --border: var(--vscode-panel-border, var(--vscode-widget-border, rgba(128, 128, 128, 0.22)));
+      --card-border: var(--vscode-menu-border, var(--vscode-editorGroup-border, rgba(128, 128, 128, 0.22)));
+      --muted-foreground: var(--vscode-descriptionForeground, #8e9099);
       --primary: var(--vscode-focusBorder, var(--vscode-button-background, #007acc));
       --primary-foreground: var(--vscode-button-foreground, #ffffff);
       --accent: var(--vscode-textLink-foreground, #3794ff);
-      --success: var(--vscode-testing-iconPassed, #22c55e);
-      --warning: var(--vscode-editorWarning-foreground, #eab308);
-      --error: var(--vscode-errorForeground, #ef4444);
+      --link: var(--vscode-textLink-foreground, var(--accent));
+      --success: var(--vscode-testing-iconPassed, #3fb950);
+      --warning: var(--vscode-editorWarning-foreground, #e3b341);
+      --error: var(--vscode-errorForeground, #f85149);
       --code-foreground: var(--vscode-textPreformat-foreground, #d7ba7d);
+      --mdo-bg: var(--background);
+      --mdo-surface: var(--shell);
+      --mdo-card: var(--card);
+      --mdo-popover: var(--vscode-menu-background, var(--card));
+      --mdo-sunken: var(--muted);
+      --mdo-hover: var(--secondary);
+      --mdo-border: var(--border);
+      --mdo-border-strong: var(--card-border);
+      --mdo-fg: var(--foreground);
+      --mdo-fg-secondary: var(--secondary-foreground);
+      --mdo-muted-fg: var(--muted-foreground);
+      --mdo-primary: var(--primary);
+      --mdo-primary-fg: var(--primary-foreground);
+      --mdo-link: var(--link);
+      --mdo-code-fg: var(--code-foreground);
+      --mdo-code-bg: var(--vscode-textPreformat-background, color-mix(in srgb, var(--foreground) 8%, transparent));
+      --mdo-success: var(--success);
+      --mdo-warning: var(--warning);
+      --mdo-error: var(--error);
     }`;
 
   return `<style>
     :root {
-      --mdo-md-rule-border: rgba(255, 255, 255, 0.18);
-      --mdo-md-th-border: rgba(255, 255, 255, 0.69);
+      --mdo-md-rule-border: rgba(255, 255, 255, 0.16);
+      --mdo-md-th-border: rgba(255, 255, 255, 0.55);
+      --mdo-shadow-overlay: 0 8px 24px rgba(0, 0, 0, 0.36), 0 2px 6px rgba(0, 0, 0, 0.22);
+      --mdo-z-header: 20;
+      --mdo-z-dropdown: 30;
+      --mdo-z-backdrop: 40;
+      --mdo-z-spotlight: 45;
+      --mdo-z-popover: 50;
+      --mdo-radius-xs: 4px;
+      --mdo-radius-sm: 5px;
+      --mdo-radius-md: 8px;
+      --mdo-radius-pill: 9999px;
       ${!options.vscodeWebview ? fallbackSemanticTokens : ""}
+      ${injectedSidecarVars}
       ${rootMarkdownOverrides}
+      --mdo-font-sans: var(--vscode-font-family, var(--font-sans, -apple-system, BlinkMacSystemFont, "Segoe WPC", "Segoe UI", system-ui, sans-serif));
+      --mdo-font-mono: var(--monaco-monospace-font, var(--vscode-editor-font-family, var(--editor-font-family, ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace)));
+      --mdo-font-prose: var(--markdown-font-family, var(--mdo-font-sans));
+      --mdo-text-xs: calc(11px * var(--app-font-scale, 1));
+      --mdo-text-sm: calc(12px * var(--app-font-scale, 1));
+      --mdo-text-base: var(--markdown-font-size, calc(14px * var(--app-font-scale, 1)));
+      --mdo-text-lg: calc(16px * var(--app-font-scale, 1));
+      --mdo-bg: var(--background);
+      --mdo-surface: var(--shell, var(--card));
+      --mdo-card: var(--card);
+      --mdo-popover: var(--glass, var(--card));
+      --mdo-sunken: var(--muted, color-mix(in srgb, var(--foreground) 4%, var(--background)));
+      --mdo-hover: var(--secondary, color-mix(in srgb, var(--foreground) 7%, transparent));
+      --mdo-border: var(--border);
+      --mdo-border-strong: var(--card-border, var(--border));
+      --mdo-scrim: var(--scrim, rgba(0, 0, 0, 0.45));
+      --mdo-fg: var(--foreground);
+      --mdo-fg-secondary: var(--secondary-foreground, color-mix(in srgb, var(--foreground) 78%, var(--background)));
+      --mdo-muted-fg: var(--muted-foreground);
+      --mdo-primary: var(--primary);
+      --mdo-primary-fg: var(--primary-foreground, #ffffff);
+      --mdo-link: var(--link, var(--accent, var(--primary)));
+      --mdo-code-fg: var(--code-foreground);
+      --mdo-code-bg: color-mix(in srgb, var(--foreground) 8%, transparent);
+      --mdo-success: var(--success);
+      --mdo-warning: var(--warning);
+      --mdo-error: var(--error);
     }
     ${!options.vscodeWebview && !options.sidecarMode ? `
     @media (prefers-color-scheme: light) {
-      :root {
-        --background: #ffffff;
-        --foreground: #1f2328;
-        --card: #f6f8fa;
-        --border: rgba(31, 35, 40, 0.15);
-        --card-border: rgba(31, 35, 40, 0.12);
-        --muted-foreground: #656d76;
-        --primary: #0969da;
-        --primary-foreground: #ffffff;
-        --accent: #0969da;
-        --success: #1a7f37;
-        --warning: #9a6700;
-        --error: #cf222e;
-        --code-foreground: #953800;
-        --mdo-md-rule-border: rgba(0, 0, 0, 0.18);
-        --mdo-md-th-border: rgba(0, 0, 0, 0.69);
+      :root:not([data-theme="dark"]) {
+        ${lightSemanticTokens}
       }
+    }
+    :root[data-theme="light"], html.light {
+      ${lightSemanticTokens}
     }` : ""}
     ${options.vscodeWebview ? webviewSemanticTokens : ""}
-    body.vscode-light, html.light {
-      --mdo-md-rule-border: rgba(0, 0, 0, 0.18);
-      --mdo-md-th-border: rgba(0, 0, 0, 0.69);
+    body.vscode-light, body.vscode-high-contrast-light, :root[data-theme="light"], html.light {
+      --mdo-md-rule-border: rgba(10, 10, 12, 0.14);
+      --mdo-md-th-border: rgba(10, 10, 12, 0.42);
+      --mdo-shadow-overlay: 0 8px 24px rgba(10, 10, 12, 0.12), 0 2px 6px rgba(10, 10, 12, 0.06);
+      --mdo-scrim: var(--scrim, rgba(10, 10, 12, 0.2));
     }
+    *, *::before, *::after { box-sizing: border-box; }
     html, body.mdo-viewer-body {
       margin: 0;
       padding: 0;
-      background-color: var(--vscode-editor-background, var(--background));
-      color: var(--vscode-editor-foreground, var(--foreground));
+      min-height: 100vh;
+      background-color: var(--vscode-editor-background, var(--mdo-bg));
+      color: var(--vscode-editor-foreground, var(--mdo-fg));
+      font-family: var(--mdo-font-sans);
+      -webkit-font-smoothing: antialiased;
       word-wrap: break-word;
     }
     .hidden { display: none !important; }
+    .truncate { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-    /* Single-row docked IDE top panel (40px) */
+    /* Shared SVG icon sizing */
+    .mdo-svg-icon { width: 14px; height: 14px; flex-shrink: 0; display: inline-block; vertical-align: middle; }
+    .mdo-svg-icon-xs { width: 12px; height: 12px; flex-shrink: 0; display: inline-block; vertical-align: middle; }
+
+    /* Shared Button, Input & Banner Primitives */
+    .mdo-btn {
+      height: 26px;
+      padding: 0 9px;
+      border-radius: var(--mdo-radius-sm);
+      border: 1px solid var(--mdo-border-strong);
+      background: var(--mdo-card);
+      color: var(--mdo-fg);
+      font-family: var(--mdo-font-sans);
+      font-size: var(--mdo-text-sm);
+      font-weight: 500;
+      line-height: 1;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 5px;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+    }
+    .mdo-btn:hover:not(:disabled) {
+      background: var(--mdo-hover);
+    }
+    .mdo-btn:focus-visible,
+    .mdo-icon-btn:focus-visible,
+    .tab-btn:focus-visible,
+    .mdo-file-pill:focus-visible,
+    .mdo-file-option:focus-visible,
+    .mdo-option-row:focus-visible,
+    .mdo-numeric-chip:focus-visible,
+    .mdo-popover-clear-btn:focus-visible,
+    .mdo-find-btn:focus-visible,
+    .mdo-boolean-menu-btn:focus-visible,
+    .mdo-stepper-btn:focus-visible,
+    .mdo-when-inline-badge:focus-visible {
+      outline: 2px solid var(--mdo-primary);
+      outline-offset: 1px;
+    }
+    .mdo-btn:disabled {
+      opacity: 0.42;
+      cursor: not-allowed;
+    }
+    .mdo-btn-primary {
+      background: var(--vscode-button-background, var(--mdo-primary));
+      border-color: var(--vscode-button-background, var(--mdo-primary));
+      color: var(--vscode-button-foreground, var(--mdo-primary-fg));
+    }
+    .mdo-btn-primary:hover:not(:disabled) {
+      background: var(--vscode-button-hoverBackground, color-mix(in srgb, var(--mdo-primary) 88%, #ffffff));
+      border-color: var(--vscode-button-hoverBackground, color-mix(in srgb, var(--mdo-primary) 88%, #ffffff));
+    }
+    .mdo-btn-danger {
+      background: transparent;
+      border-color: color-mix(in srgb, var(--mdo-error) 40%, var(--mdo-border));
+      color: var(--mdo-error);
+    }
+    .mdo-btn-danger:hover:not(:disabled) {
+      background: color-mix(in srgb, var(--mdo-error) 12%, transparent);
+    }
+    .mdo-btn-icon-sq {
+      width: 26px;
+      padding: 0;
+    }
+    .mdo-input,
+    .mdo-select {
+      height: 28px;
+      padding: 0 8px;
+      border-radius: var(--mdo-radius-sm);
+      border: 1px solid var(--vscode-input-border, var(--mdo-border-strong));
+      background: var(--vscode-input-background, var(--mdo-sunken));
+      color: var(--vscode-input-foreground, var(--mdo-fg));
+      font-family: var(--mdo-font-sans);
+      font-size: var(--mdo-text-sm);
+      outline: none;
+    }
+    .mdo-input:focus,
+    .mdo-select:focus {
+      border-color: var(--vscode-focusBorder, var(--mdo-primary));
+    }
+
+    /* Option A: Single-row compact IDE top panel (36px; preserves 40px rhythm compat) */
     #mdo-top-panel {
       position: sticky;
       top: 0;
-      z-index: 20;
+      z-index: var(--mdo-z-header);
       width: 100%;
       box-sizing: border-box;
       height: 40px;
@@ -206,10 +396,10 @@ export function renderViewerStylesheet(options) {
       align-items: center;
       justify-content: space-between;
       gap: 12px;
-      background: var(--vscode-editorGroupHeader-tabsBackground, var(--vscode-editorWidget-background, var(--card)));
-      border-bottom: 1px solid var(--vscode-panel-border, var(--vscode-editorGroup-border, var(--card-border, var(--border))));
-      font-family: var(--vscode-font-family, -apple-system, BlinkMacSystemFont, "Segoe WPC", "Segoe UI", system-ui, sans-serif);
-      font-size: 12px;
+      background: var(--vscode-editorGroupHeader-tabsBackground, var(--mdo-surface));
+      border-bottom: 1px solid var(--vscode-panel-border, var(--mdo-border));
+      font-family: var(--mdo-font-sans);
+      font-size: var(--mdo-text-sm);
       line-height: 1.4;
       user-select: none;
     }
@@ -228,8 +418,9 @@ export function renderViewerStylesheet(options) {
       border-bottom: 2px solid transparent;
       border-radius: 0;
       background: transparent;
-      color: var(--vscode-panelTitle-inactiveForeground, var(--vscode-descriptionForeground, var(--muted-foreground)));
-      font-size: 12px;
+      color: var(--vscode-panelTitle-inactiveForeground, var(--mdo-muted-fg));
+      font-family: inherit;
+      font-size: var(--mdo-text-sm);
       font-weight: 500;
       cursor: pointer;
       display: inline-flex;
@@ -238,11 +429,11 @@ export function renderViewerStylesheet(options) {
       transition: color 0.12s, border-color 0.12s;
     }
     #mdo-top-panel .tab-btn:hover {
-      color: var(--vscode-panelTitle-activeForeground, var(--vscode-foreground, var(--foreground)));
+      color: var(--vscode-panelTitle-activeForeground, var(--mdo-fg));
     }
     #mdo-top-panel .tab-btn.tab-btn-active {
-      color: var(--vscode-panelTitle-activeForeground, var(--vscode-foreground, var(--foreground)));
-      border-bottom-color: var(--vscode-panelTitle-activeBorder, var(--vscode-focusBorder, var(--primary)));
+      color: var(--vscode-panelTitle-activeForeground, var(--mdo-fg));
+      border-bottom-color: var(--vscode-panelTitle-activeBorder, var(--mdo-primary));
       font-weight: 600;
     }
     #mdo-top-panel .mdo-toolbar-center {
@@ -262,7 +453,7 @@ export function renderViewerStylesheet(options) {
     #mdo-top-panel .mdo-toolbar-sep {
       width: 1px;
       height: 16px;
-      background: var(--vscode-panel-border, var(--card-border, var(--border)));
+      background: var(--vscode-panel-border, var(--mdo-border-strong));
       margin: 0 4px;
       opacity: 0.85;
     }
@@ -279,7 +470,7 @@ export function renderViewerStylesheet(options) {
       border-radius: 6px;
       border: 1px solid transparent;
       background: transparent;
-      color: var(--vscode-descriptionForeground, var(--muted-foreground));
+      color: var(--vscode-descriptionForeground, var(--mdo-muted-fg));
       display: inline-flex;
       align-items: center;
       justify-content: center;
@@ -287,8 +478,8 @@ export function renderViewerStylesheet(options) {
       transition: background-color 0.12s, color 0.12s, opacity 0.12s;
     }
     #mdo-top-panel .mdo-icon-btn:hover:not(:disabled) {
-      background: var(--vscode-toolbar-hoverBackground, rgba(90, 93, 94, 0.24));
-      color: var(--vscode-foreground, var(--foreground));
+      background: var(--vscode-toolbar-hoverBackground, var(--mdo-hover));
+      color: var(--vscode-foreground, var(--mdo-fg));
     }
     #mdo-top-panel .mdo-icon-btn.mdo-toolbar-btn-active {
       background: color-mix(in srgb, var(--primary) 15%, transparent);
@@ -307,7 +498,7 @@ export function renderViewerStylesheet(options) {
       min-width: 14px;
       height: 14px;
       padding: 0 3px;
-      border-radius: 9999px;
+      border-radius: var(--mdo-radius-pill);
       background: var(--primary);
       color: var(--primary-foreground, #ffffff);
       font-size: 9.5px;
@@ -316,22 +507,24 @@ export function renderViewerStylesheet(options) {
       text-align: center;
       pointer-events: none;
     }
-    #mdo-top-panel .mdo-toolbar-btn {
+    .mdo-toolbar-btn {
       height: 24px;
       padding: 0 8px;
-      border-radius: 4px;
+      border-radius: var(--mdo-radius-xs);
       border: 1px solid transparent;
       background: transparent;
-      color: var(--vscode-foreground, var(--foreground));
+      color: inherit;
+      font-family: var(--mdo-font-sans);
       font-size: 11.5px;
+      font-weight: 500;
       line-height: 1;
       display: inline-flex;
       align-items: center;
       gap: 4px;
       cursor: pointer;
     }
-    #mdo-top-panel .mdo-toolbar-btn:hover {
-      background: var(--vscode-toolbar-hoverBackground, rgba(90, 93, 94, 0.24));
+    .mdo-toolbar-btn:hover {
+      background: var(--vscode-toolbar-hoverBackground, var(--mdo-hover));
     }
     #mdo-top-panel .mdo-file-picker {
       position: relative;
@@ -345,18 +538,18 @@ export function renderViewerStylesheet(options) {
       max-width: 100%;
       padding: 3px 10px;
       border-radius: 6px;
-      border: 1px solid var(--vscode-dropdown-border, var(--card-border, var(--border)));
-      background: var(--vscode-dropdown-background, color-mix(in srgb, var(--background) 80%, var(--card)));
-      color: var(--vscode-dropdown-foreground, var(--foreground));
-      font-family: var(--monaco-monospace-font, var(--vscode-editor-font-family, ui-monospace, monospace));
+      border: 1px solid var(--vscode-dropdown-border, var(--mdo-border-strong));
+      background: var(--vscode-dropdown-background, var(--mdo-sunken));
+      color: var(--vscode-dropdown-foreground, var(--mdo-fg));
+      font-family: var(--mdo-font-mono);
       font-size: 11.5px;
       line-height: 1.35;
       cursor: pointer;
       transition: border-color 0.12s, background-color 0.12s;
     }
     #mdo-top-panel .mdo-file-pill:hover {
-      border-color: var(--vscode-focusBorder, var(--primary));
-      background: var(--vscode-toolbar-hoverBackground, color-mix(in srgb, var(--card) 92%, var(--foreground) 8%));
+      border-color: var(--vscode-focusBorder, var(--mdo-primary));
+      background: var(--vscode-toolbar-hoverBackground, var(--mdo-hover));
     }
     #mdo-top-panel .mdo-file-pill-label {
       overflow: hidden;
@@ -375,16 +568,16 @@ export function renderViewerStylesheet(options) {
       left: 50%;
       transform: translateX(-50%);
       min-width: 220px;
-      max-width: 340px;
+      max-width: min(340px, calc(100vw - 16px));
       max-height: 280px;
       overflow-y: auto;
       padding: 4px;
-      border-radius: 8px;
-      border: 1px solid var(--vscode-menu-border, var(--card-border, var(--border)));
-      background: var(--vscode-menu-background, var(--card));
-      color: var(--vscode-menu-foreground, var(--foreground));
-      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.25);
-      z-index: 40;
+      border-radius: var(--mdo-radius-md);
+      border: 1px solid var(--vscode-menu-border, var(--mdo-border-strong));
+      background: var(--vscode-menu-background, var(--mdo-popover));
+      color: var(--vscode-menu-foreground, var(--mdo-fg));
+      box-shadow: var(--mdo-shadow-overlay);
+      z-index: var(--mdo-z-dropdown);
       display: flex;
       flex-direction: column;
       gap: 2px;
@@ -394,10 +587,10 @@ export function renderViewerStylesheet(options) {
       text-align: left;
       padding: 5px 8px;
       border: none;
-      border-radius: 5px;
+      border-radius: var(--mdo-radius-sm);
       background: transparent;
       color: inherit;
-      font-family: var(--monaco-monospace-font, var(--vscode-editor-font-family, ui-monospace, monospace));
+      font-family: var(--mdo-font-mono);
       font-size: 11.5px;
       line-height: 1.35;
       overflow: hidden;
@@ -406,8 +599,8 @@ export function renderViewerStylesheet(options) {
       cursor: pointer;
     }
     #mdo-top-panel .mdo-file-option:hover {
-      background: var(--vscode-menu-selectionBackground, var(--vscode-list-hoverBackground, rgba(128, 128, 128, 0.16)));
-      color: var(--vscode-menu-selectionForeground, var(--foreground));
+      background: var(--vscode-menu-selectionBackground, var(--vscode-list-hoverBackground, var(--mdo-hover)));
+      color: var(--vscode-menu-selectionForeground, var(--mdo-fg));
     }
     #mdo-top-panel .mdo-file-option.mdo-file-option-active {
       background: color-mix(in srgb, var(--primary) 16%, transparent);
@@ -420,8 +613,9 @@ export function renderViewerStylesheet(options) {
       gap: 4px;
       padding: 2px 8px;
       border-radius: 9999px;
-      font-family: var(--monaco-monospace-font, var(--vscode-editor-font-family, ui-monospace, monospace));
+      font-family: var(--mdo-font-mono);
       font-size: 11px;
+      font-variant-numeric: tabular-nums;
       line-height: 1.3;
       white-space: nowrap;
       flex-shrink: 0;
@@ -435,29 +629,137 @@ export function renderViewerStylesheet(options) {
       height: 11px;
       flex-shrink: 0;
     }
+    #mdo-top-panel #maturity-badge.mdo-maturity-complete .mdo-lock-icon {
+      color: var(--mdo-success);
+    }
 
     /* Docked comments drawer directly below the top panel */
     #comments-panel {
       width: 100%;
       box-sizing: border-box;
       padding: 10px 26px 12px 26px;
-      background: var(--vscode-editorWidget-background, var(--card));
-      border-bottom: 1px solid var(--vscode-panel-border, var(--border));
-      font-family: var(--vscode-font-family, -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif);
-      font-size: 12px;
+      background: var(--vscode-editorWidget-background, var(--mdo-surface));
+      border-bottom: 1px solid var(--vscode-panel-border, var(--mdo-border));
+      font-family: var(--mdo-font-sans);
+      font-size: var(--mdo-text-sm);
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .mdo-comments-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding-bottom: 6px;
+      border-bottom: 1px solid var(--mdo-border);
+    }
+    .mdo-comments-title {
+      font-weight: 600;
+      color: var(--mdo-fg);
+    }
+    .mdo-comments-meta {
+      color: var(--mdo-muted-fg);
+      font-size: var(--mdo-text-xs);
+    }
+    .mdo-comments-meta code {
+      font-family: var(--mdo-font-mono);
+      color: var(--mdo-code-fg);
+    }
+    #comments-list {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .mdo-comments-empty {
+      color: var(--mdo-muted-fg);
+      font-size: var(--mdo-text-sm);
+    }
+    .mdo-comment-card {
+      border-radius: 6px;
+      border: 1px solid var(--mdo-border);
+      background: var(--mdo-bg);
+      padding: 8px 12px;
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .mdo-comment-body {
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .mdo-comment-meta-row {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    .mdo-comment-target-badge {
+      padding: 1px 6px;
+      border-radius: var(--mdo-radius-xs);
+      background: var(--mdo-sunken);
+      border: 1px solid var(--mdo-border);
+      font-family: var(--mdo-font-mono);
+      font-size: var(--mdo-text-xs);
+      color: var(--mdo-fg-secondary);
+    }
+    .mdo-comment-resolved-tag {
+      color: var(--mdo-success);
+      font-size: var(--mdo-text-xs);
+      font-weight: 500;
+    }
+    .mdo-comment-text {
+      color: var(--mdo-fg);
+      overflow-wrap: anywhere;
+    }
+    .mdo-comment-actions {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-shrink: 0;
+    }
+    .mdo-comment-form {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+      padding-top: 6px;
+      border-top: 1px solid var(--mdo-border);
+    }
+    .mdo-comment-input {
+      flex: 1 1 200px;
+      min-width: 180px;
+    }
+
+    /* Shared Error Alert Banner (#viewer-file-error & #source-validation-error) */
+    .mdo-banner-error,
+    #viewer-file-error,
+    #source-validation-error {
+      border-radius: 6px;
+      border: 1px solid color-mix(in srgb, var(--error) 45%, var(--mdo-border));
+      background: var(--vscode-inputValidation-errorBackground, color-mix(in srgb, var(--error) 10%, var(--mdo-card)));
+      padding: 8px 12px;
+      font-family: var(--mdo-font-sans);
+      font-size: var(--mdo-text-sm);
+      line-height: 1.4;
+      color: var(--vscode-errorForeground, var(--error));
     }
     #viewer-file-error {
       margin: 12px 26px 0 26px;
-      border-radius: 4px;
-      border: 1px solid var(--error);
-      background: var(--vscode-editorWidget-background, var(--card));
-      padding: 8px 12px;
-      font-size: 12px;
-      color: var(--error);
       display: flex;
       align-items: center;
       justify-content: space-between;
       gap: 12px;
+    }
+    .mdo-banner-msg {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      min-width: 0;
+      overflow-wrap: anywhere;
     }
 
     /* Native Markdown Preview document shell & typography (matches markdown.css) */
@@ -466,8 +768,8 @@ export function renderViewerStylesheet(options) {
       max-width: none;
       box-sizing: border-box;
       padding: 1em 26px 32px 26px;
-      font-family: var(--markdown-font-family, -apple-system, BlinkMacSystemFont, "Segoe WPC", "Segoe UI", system-ui, "Ubuntu", "Droid Sans", sans-serif);
-      font-size: var(--markdown-font-size, 14px);
+      font-family: var(--mdo-font-prose);
+      font-size: var(--mdo-text-base);
       line-height: var(--markdown-line-height, 1.6);
       word-wrap: break-word;
     }
@@ -527,11 +829,11 @@ export function renderViewerStylesheet(options) {
       margin-bottom: 0.7em;
     }
     #pane-interactive a {
-      color: var(--vscode-textLink-foreground, var(--accent));
+      color: var(--vscode-textLink-foreground, var(--mdo-link));
       text-decoration: none;
     }
     #pane-interactive a:hover {
-      color: var(--vscode-textLink-activeForeground, var(--accent));
+      color: var(--vscode-textLink-activeForeground, var(--mdo-link));
       text-decoration: underline;
     }
     #pane-interactive hr {
@@ -543,8 +845,8 @@ export function renderViewerStylesheet(options) {
     #pane-interactive blockquote {
       margin: 0 0 16px 0;
       padding: 0 16px 0 10px;
-      border-left: 5px solid var(--vscode-textBlockQuote-border, rgba(0, 122, 204, 0.5));
-      background: var(--vscode-textBlockQuote-background, rgba(127, 127, 127, 0.1));
+      border-left: 4px solid var(--vscode-textBlockQuote-border, color-mix(in srgb, var(--mdo-primary) 50%, transparent));
+      background: var(--vscode-textBlockQuote-background, var(--mdo-sunken));
       border-radius: 2px;
       color: inherit;
     }
@@ -552,20 +854,20 @@ export function renderViewerStylesheet(options) {
       margin-bottom: 0;
     }
     #pane-interactive code {
-      font-family: var(--monaco-monospace-font, var(--vscode-editor-font-family, "SF Mono", Monaco, Menlo, Consolas, "Ubuntu Mono", "Liberation Mono", "DejaVu Sans Mono", "Courier New", monospace));
-      font-size: 1em;
+      font-family: var(--mdo-font-mono);
+      font-size: 0.92em;
       line-height: 1.357em;
-      color: var(--vscode-textPreformat-foreground, var(--code-foreground));
-      background-color: var(--vscode-textPreformat-background, rgba(127, 127, 127, 0.16));
-      padding: 1px 3px;
-      border-radius: 4px;
+      color: var(--vscode-textPreformat-foreground, var(--mdo-code-fg));
+      background-color: var(--vscode-textPreformat-background, var(--mdo-code-bg));
+      padding: 1px 4px;
+      border-radius: var(--mdo-radius-xs);
       border: none;
     }
     #pane-interactive pre {
-      background-color: var(--vscode-textCodeBlock-background, rgba(10, 10, 10, 0.4));
-      border: 1px solid var(--vscode-widget-border, transparent);
-      padding: 16px;
-      border-radius: 3px;
+      background-color: var(--vscode-textCodeBlock-background, var(--mdo-sunken));
+      border: 1px solid var(--vscode-widget-border, var(--mdo-border));
+      padding: 14px 16px;
+      border-radius: 6px;
       overflow: auto;
       margin-top: 0;
       margin-bottom: 16px;
@@ -573,10 +875,11 @@ export function renderViewerStylesheet(options) {
     #pane-interactive pre code {
       display: inline-block;
       padding: 0;
+      font-size: 13px;
       background: none;
       border: none;
       border-radius: 0;
-      color: var(--vscode-editor-foreground, var(--foreground));
+      color: var(--vscode-editor-foreground, var(--mdo-fg));
       tab-size: 4;
     }
     #pane-interactive table {
@@ -603,25 +906,38 @@ export function renderViewerStylesheet(options) {
       display: flex;
       align-items: center;
       justify-content: space-between;
+      gap: 8px;
       padding-bottom: 8px;
       margin-bottom: 12px;
       border-bottom: 1px solid var(--mdo-md-rule-border);
-      font-family: var(--vscode-font-family, -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif);
-      font-size: 12px;
+      font-family: var(--mdo-font-sans);
+      font-size: var(--mdo-text-sm);
+    }
+    .mdo-subpane-label {
+      color: var(--mdo-muted-fg);
+    }
+    .mdo-subpane-label code {
+      font-family: var(--mdo-font-mono);
+      color: var(--mdo-code-fg);
+    }
+    .mdo-subpane-actions {
+      display: flex;
+      align-items: center;
+      gap: 6px;
     }
     #pane-markdown pre,
     #pane-source pre,
     #pane-source textarea#source-editor {
-      font-family: var(--monaco-monospace-font, var(--vscode-editor-font-family, "SF Mono", Monaco, Menlo, Consolas, monospace));
+      font-family: var(--mdo-font-mono);
       font-size: 13px;
       line-height: 1.5;
       white-space: pre-wrap;
-      background-color: var(--vscode-textCodeBlock-background, rgba(10, 10, 10, 0.4));
-      border: 1px solid var(--vscode-widget-border, var(--border));
-      border-radius: 3px;
-      padding: 16px;
+      background-color: var(--vscode-textCodeBlock-background, var(--mdo-sunken));
+      border: 1px solid var(--vscode-widget-border, var(--mdo-border-strong));
+      border-radius: 6px;
+      padding: 14px 16px;
       overflow-x: auto;
-      color: var(--vscode-editor-foreground, var(--foreground));
+      color: var(--vscode-editor-foreground, var(--mdo-fg));
       margin: 0;
     }
     #pane-source textarea#source-editor {
@@ -637,21 +953,13 @@ export function renderViewerStylesheet(options) {
       display: none;
     }
     #pane-source textarea#source-editor:focus {
-      border-color: var(--vscode-focusBorder, var(--primary));
+      border-color: var(--vscode-focusBorder, var(--mdo-primary));
     }
     #pane-source textarea#source-editor[aria-invalid="true"] {
-      border-color: var(--vscode-inputValidation-errorBorder, var(--destructive));
+      border-color: var(--vscode-inputValidation-errorBorder, var(--error));
     }
     #source-validation-error {
       margin-bottom: 10px;
-      padding: 8px 12px;
-      border-radius: 3px;
-      border: 1px solid var(--vscode-inputValidation-errorBorder, var(--destructive));
-      background-color: var(--vscode-inputValidation-errorBackground, rgba(239, 68, 68, 0.12));
-      color: var(--vscode-errorForeground, var(--destructive));
-      font-family: var(--vscode-font-family, -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif);
-      font-size: 12px;
-      line-height: 1.4;
       white-space: pre-wrap;
       word-break: break-word;
     }
@@ -662,70 +970,79 @@ export function renderViewerStylesheet(options) {
     /* In-webview find bar for Compiled .md and .mdo/.opt.md views */
     #mdo-find-bar {
       position: fixed;
-      top: 52px;
-      right: 20px;
-      z-index: 45;
+      top: 48px;
+      right: 16px;
+      z-index: var(--mdo-z-dropdown);
       display: flex;
       align-items: center;
       gap: 4px;
       padding: 5px 8px;
-      border-radius: 6px;
-      background: var(--vscode-editorWidget-background, var(--card));
-      border: 1px solid var(--vscode-widget-border, var(--border));
-      box-shadow: 0 4px 14px rgba(0, 0, 0, 0.24);
-      font-family: var(--vscode-font-family, -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif);
+      border-radius: var(--mdo-radius-md);
+      background: var(--vscode-editorWidget-background, var(--mdo-popover));
+      border: 1px solid var(--vscode-widget-border, var(--mdo-border-strong));
+      box-shadow: var(--mdo-shadow-overlay);
+      font-family: var(--mdo-font-sans);
     }
     #mdo-find-bar.hidden {
       display: none;
     }
     .mdo-find-input {
-      width: 190px;
+      width: 180px;
       padding: 3px 7px;
-      font-size: 12px;
-      border-radius: 3px;
-      border: 1px solid var(--vscode-input-border, var(--border));
-      background: var(--vscode-input-background, var(--background));
-      color: var(--vscode-input-foreground, var(--foreground));
+      font-size: var(--mdo-text-sm);
+      border-radius: var(--mdo-radius-xs);
+      border: 1px solid var(--vscode-input-border, var(--mdo-border-strong));
+      background: var(--vscode-input-background, var(--mdo-sunken));
+      color: var(--vscode-input-foreground, var(--mdo-fg));
       outline: none;
     }
     .mdo-find-input:focus {
-      border-color: var(--vscode-focusBorder, var(--primary));
+      border-color: var(--vscode-focusBorder, var(--mdo-primary));
     }
     .mdo-find-count {
-      min-width: 52px;
+      min-width: 56px;
       text-align: center;
-      font-size: 11px;
-      color: var(--muted-foreground);
+      font-size: var(--mdo-text-xs);
+      color: var(--mdo-muted-fg);
       font-variant-numeric: tabular-nums;
       user-select: none;
     }
+    .mdo-find-count.mdo-find-no-results {
+      color: var(--mdo-error);
+    }
     .mdo-find-btn {
-      padding: 2px 6px;
-      font-size: 12px;
-      line-height: 1.3;
-      border-radius: 3px;
+      width: 24px;
+      height: 24px;
+      padding: 0;
+      font-size: var(--mdo-text-sm);
+      line-height: 1;
+      border-radius: var(--mdo-radius-xs);
       border: 1px solid transparent;
       background: transparent;
-      color: var(--foreground);
+      color: var(--mdo-fg);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
       cursor: pointer;
     }
     .mdo-find-btn:hover {
-      background: var(--vscode-toolbar-hoverBackground, rgba(128, 128, 128, 0.16));
+      background: var(--vscode-toolbar-hoverBackground, var(--mdo-hover));
     }
     .mdo-find-btn-active {
-      background: color-mix(in srgb, var(--primary) 20%, transparent);
-      border-color: var(--primary);
+      background: color-mix(in srgb, var(--primary) 18%, transparent);
+      border-color: color-mix(in srgb, var(--primary) 45%, transparent);
       color: var(--primary);
+      font-weight: 600;
     }
     mark.mdo-find-match {
-      background: var(--vscode-editor-findMatchHighlightBackground, rgba(234, 179, 8, 0.32));
+      background: var(--vscode-editor-findMatchHighlightBackground, color-mix(in srgb, var(--warning) 28%, transparent));
       color: inherit;
       border-radius: 2px;
       padding: 0;
     }
     mark.mdo-find-match-active {
-      background: var(--vscode-editor-findMatchBackground, rgba(249, 115, 22, 0.55));
-      outline: 1px solid var(--vscode-editor-findMatchBorder, #f97316);
+      background: var(--vscode-editor-findMatchBackground, color-mix(in srgb, var(--warning) 52%, transparent));
+      outline: 1px solid var(--vscode-editor-findMatchBorder, var(--warning));
     }
 
     /* Interactive MDO pills, choice chips, and reactive bounds */
@@ -768,6 +1085,30 @@ export function renderViewerStylesheet(options) {
     }
     .mdo-pill-conflict:hover {
       background: color-mix(in srgb, var(--error) 46%, transparent);
+    }
+    /* High Contrast accessibility borders */
+    :root[data-contrast="high"] .mdo-pill-open,
+    :root[data-contrast="high"] .mdo-pill-implied,
+    body.vscode-high-contrast .mdo-pill-open,
+    body.vscode-high-contrast .mdo-pill-implied,
+    body.vscode-high-contrast-light .mdo-pill-open,
+    body.vscode-high-contrast-light .mdo-pill-implied {
+      border-color: var(--success);
+    }
+    :root[data-contrast="high"] .mdo-pill-undecided,
+    body.vscode-high-contrast .mdo-pill-undecided,
+    body.vscode-high-contrast-light .mdo-pill-undecided {
+      border-color: var(--warning);
+    }
+    :root[data-contrast="high"] .mdo-pill-locked,
+    body.vscode-high-contrast .mdo-pill-locked,
+    body.vscode-high-contrast-light .mdo-pill-locked {
+      border-color: var(--mdo-border-strong);
+    }
+    :root[data-contrast="high"] .mdo-pill-conflict,
+    body.vscode-high-contrast .mdo-pill-conflict,
+    body.vscode-high-contrast-light .mdo-pill-conflict {
+      border-color: var(--error);
     }
     .mdo-pill-active-trigger { position: relative; z-index: 45; }
     .mdo-decision-pill:hover,
@@ -862,7 +1203,7 @@ export function renderViewerStylesheet(options) {
       justify-content: center;
       font-size: 0.75em;
       line-height: 1.35;
-      padding: 1px 4px;
+      padding: 2px 3px;
       margin-left: -1px;
       margin-right: 2px;
       border-radius: 5px;
@@ -872,8 +1213,12 @@ export function renderViewerStylesheet(options) {
       cursor: pointer;
       vertical-align: baseline;
     }
+    .mdo-boolean-menu-btn svg {
+      width: 11px;
+      height: 11px;
+    }
     .mdo-boolean-menu-btn:hover {
-      background: color-mix(in srgb, var(--foreground) 10%, var(--card));
+      background: var(--mdo-hover);
       color: var(--foreground);
     }
     .mdo-decision-numeric {
@@ -889,7 +1234,7 @@ export function renderViewerStylesheet(options) {
     }
     .mdo-numeric-trigger {
       display: inline-flex;
-      align-items: baseline;
+      align-items: center;
       gap: 0.25rem;
       padding: 1px 7px;
       border: none;
@@ -902,23 +1247,27 @@ export function renderViewerStylesheet(options) {
       background: color-mix(in srgb, var(--foreground) 8%, transparent);
     }
     .mdo-numeric-value {
-      font-family: var(--monaco-monospace-font, var(--vscode-editor-font-family, ui-monospace, monospace));
+      font-family: var(--mdo-font-mono);
       font-variant-numeric: tabular-nums;
     }
     .mdo-stepper-btn {
       display: inline-flex;
       align-items: center;
       justify-content: center;
-      padding: 1px 6px;
+      padding: 2px 5px;
       border: none;
       background: transparent;
       color: inherit;
-      font-family: var(--monaco-monospace-font, ui-monospace, monospace);
+      font-family: var(--mdo-font-mono);
       font-size: 0.92em;
       font-weight: 700;
       line-height: 1.35;
       cursor: pointer;
       user-select: none;
+    }
+    .mdo-stepper-btn svg {
+      width: 10px;
+      height: 10px;
     }
     .mdo-stepper-btn:hover:not(:disabled) {
       background: color-mix(in srgb, var(--foreground) 12%, transparent);
@@ -978,8 +1327,8 @@ export function renderViewerStylesheet(options) {
       margin-top: -4px;
       border-radius: 999px;
       background: var(--foreground);
-      border: 2px solid var(--card);
-      box-shadow: 0 1px 3px rgba(0, 0, 0, 0.4);
+      border: 2px solid var(--mdo-popover);
+      box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
       transition: transform 0.1s ease;
     }
     .mdo-numeric-slider:hover:not(:disabled)::-webkit-slider-thumb,
@@ -996,36 +1345,48 @@ export function renderViewerStylesheet(options) {
       height: 14px;
       border-radius: 999px;
       background: var(--foreground);
-      border: 2px solid var(--card);
-      box-shadow: 0 1px 3px rgba(0, 0, 0, 0.4);
+      border: 2px solid var(--mdo-popover);
+      box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
     }
     .mdo-numeric-slider:disabled {
       opacity: 0.45;
       cursor: not-allowed;
     }
     .mdo-numeric-feasible-label {
-      font-family: var(--monaco-monospace-font, ui-monospace, monospace);
+      font-family: var(--mdo-font-mono);
       font-variant-numeric: tabular-nums;
-      font-size: 10.5px;
-      color: color-mix(in srgb, var(--success) 68%, var(--foreground));
+      font-size: var(--mdo-text-xs);
+      color: color-mix(in srgb, var(--success) 72%, var(--foreground));
+    }
+    .mdo-numeric-chip-grid {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
     }
     .mdo-numeric-chip {
       padding: 4px 10px;
       border-radius: 6px;
-      border: none;
-      background: color-mix(in srgb, var(--foreground) 8%, transparent);
+      border: 1px solid var(--mdo-border);
+      background: var(--mdo-hover);
       color: var(--foreground);
-      font-family: var(--monaco-monospace-font, ui-monospace, monospace);
+      font-family: var(--mdo-font-mono);
       font-variant-numeric: tabular-nums;
       font-size: 11.5px;
       line-height: 1.35;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
       cursor: pointer;
     }
     .mdo-numeric-chip:hover:not([data-disabled-opt="true"]) {
-      background: color-mix(in srgb, var(--foreground) 15%, transparent);
+      background: color-mix(in srgb, var(--foreground) 14%, transparent);
+    }
+    .mdo-numeric-chip-infeasible {
+      opacity: 0.45;
     }
     .mdo-numeric-chip.mdo-option-selected {
       background: color-mix(in srgb, var(--success) 20%, var(--card));
+      border-color: color-mix(in srgb, var(--success) 45%, transparent);
       color: var(--foreground);
       font-weight: 600;
     }
@@ -1036,35 +1397,39 @@ export function renderViewerStylesheet(options) {
       font-weight: 600;
     }
     .mdo-materialized-value {
+      font: inherit;
       font-weight: 600;
+      padding: 0;
+      border: none;
+      background: transparent;
       color: var(--foreground);
       border-bottom: 1px dotted var(--success);
       cursor: pointer;
     }
     .mdo-choice-chip {
-      font-family: var(--monaco-monospace-font, var(--vscode-editor-font-family, ui-monospace, monospace));
-      font-size: 0.95em;
+      font-family: var(--mdo-font-mono);
+      font-size: 0.92em;
       line-height: 1.35;
       padding: 1px 5px;
-      border-radius: 4px;
-      background: var(--vscode-textPreformat-background, rgba(127, 127, 127, 0.16));
-      color: var(--vscode-textPreformat-foreground, var(--code-foreground));
-      border: 1px dashed rgba(127, 127, 127, 0.35);
+      border-radius: var(--mdo-radius-xs);
+      background: var(--vscode-textPreformat-background, var(--mdo-code-bg));
+      color: var(--vscode-textPreformat-foreground, var(--mdo-code-fg));
+      border: 1px dashed var(--mdo-border-strong);
       cursor: pointer;
     }
-    .mdo-choice-pending { border-style: dashed; color: var(--warning); }
+    .mdo-choice-pending { border-style: dashed; border-color: color-mix(in srgb, var(--warning) 60%, transparent); color: var(--warning); }
     .mdo-value-chip {
-      font-family: var(--monaco-monospace-font, var(--vscode-editor-font-family, ui-monospace, monospace));
-      font-size: 0.95em;
+      font-family: var(--mdo-font-mono);
+      font-size: 0.92em;
       font-variant-numeric: tabular-nums;
       line-height: 1.35;
       padding: 1px 5px;
-      border-radius: 4px;
-      background: var(--vscode-textPreformat-background, rgba(127, 127, 127, 0.16));
+      border-radius: var(--mdo-radius-xs);
+      background: var(--vscode-textPreformat-background, var(--mdo-code-bg));
       color: var(--foreground);
-      border: 1px solid rgba(127, 127, 127, 0.35);
+      border: 1px solid var(--mdo-border-strong);
     }
-    .mdo-value-range { border-style: dashed; color: var(--warning); }
+    .mdo-value-range { border-style: dashed; border-color: color-mix(in srgb, var(--warning) 60%, transparent); color: var(--warning); }
     .mdo-value-resolved { border-style: solid; font-weight: 600; }
     .mdo-reactive-highlight { border-color: var(--accent); }
     mdo-when { display: inline; }
@@ -1077,7 +1442,7 @@ export function renderViewerStylesheet(options) {
     .mdo-when-reactive[data-layout="block"]::before {
       content: attr(data-reactive-label);
       display: block;
-      font-family: var(--monaco-monospace-font, ui-monospace, monospace);
+      font-family: var(--mdo-font-mono);
       font-size: 0.72rem;
       color: var(--muted-foreground);
       margin-bottom: 0.25rem;
@@ -1102,8 +1467,8 @@ export function renderViewerStylesheet(options) {
       padding: 0;
       border: none;
       background: transparent;
-      font-family: var(--vscode-font-family, -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif);
-      font-size: 12px;
+      font-family: var(--mdo-font-sans);
+      font-size: var(--mdo-text-sm);
       line-height: 1.4;
     }
     .mdo-when-amber-dot,
@@ -1141,6 +1506,7 @@ export function renderViewerStylesheet(options) {
       border: none;
       background: transparent;
       color: var(--vscode-foreground, var(--foreground));
+      font-family: inherit;
       font-size: 11.5px;
       font-weight: 500;
       line-height: 1.4;
@@ -1196,11 +1562,16 @@ export function renderViewerStylesheet(options) {
       border-color: transparent;
     }
     .mdo-when-branch-chevron {
-      display: inline-block;
-      font-size: 11px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
       color: var(--vscode-descriptionForeground, var(--muted-foreground));
       transition: transform 120ms ease;
       flex-shrink: 0;
+    }
+    .mdo-when-branch-chevron svg {
+      width: 11px;
+      height: 11px;
     }
     .mdo-when-branch-btn-preview .mdo-when-branch-chevron {
       transform: rotate(90deg);
@@ -1217,15 +1588,15 @@ export function renderViewerStylesheet(options) {
       align-items: baseline;
       gap: 4px;
       padding: 1px 7px;
-      border-radius: 4px;
-      background: var(--vscode-editor-background, var(--background));
-      border: 1px solid color-mix(in srgb, var(--accent) 42%, var(--vscode-widget-border, var(--border)));
+      border-radius: var(--mdo-radius-xs);
+      background: var(--vscode-editor-background, var(--mdo-bg));
+      border: 1px solid color-mix(in srgb, var(--accent) 42%, var(--vscode-widget-border, var(--mdo-border)));
       white-space: nowrap;
       font-size: 11.5px;
       line-height: 1.4;
     }
     .mdo-formula-atom-neg {
-      border-color: color-mix(in srgb, var(--warning) 48%, var(--vscode-widget-border, var(--border)));
+      border-color: color-mix(in srgb, var(--warning) 48%, var(--vscode-widget-border, var(--mdo-border)));
     }
     .mdo-formula-val {
       color: var(--vscode-foreground, var(--foreground));
@@ -1237,7 +1608,7 @@ export function renderViewerStylesheet(options) {
       color: color-mix(in srgb, var(--warning) 80%, var(--vscode-foreground, var(--foreground)));
     }
     .mdo-formula-op {
-      font-family: var(--monaco-monospace-font, ui-monospace, monospace);
+      font-family: var(--mdo-font-mono);
       font-size: 10.5px;
       font-weight: 700;
       text-transform: uppercase;
@@ -1246,7 +1617,7 @@ export function renderViewerStylesheet(options) {
       padding: 0 2px;
     }
     .mdo-formula-paren {
-      font-family: var(--monaco-monospace-font, ui-monospace, monospace);
+      font-family: var(--mdo-font-mono);
       font-size: 13px;
       font-weight: 600;
       color: var(--vscode-descriptionForeground, var(--muted-foreground));
@@ -1344,57 +1715,268 @@ export function renderViewerStylesheet(options) {
       z-index: 45;
     }
     mdo-constraint[hidden] { display: none; }
+
+    /* Shared Popover, Decision Menu, Hover Card & Backdrop Primitives */
+    .mdo-backdrop {
+      position: fixed;
+      inset: 0;
+      z-index: var(--mdo-z-backdrop);
+      background: var(--mdo-scrim);
+      backdrop-filter: blur(1.5px);
+    }
     .mdo-popover-surface {
-      background: color-mix(in srgb, var(--foreground) 9%, var(--card));
-      border: 1.5px solid color-mix(in srgb, var(--foreground) 26%, var(--border));
-      box-shadow: 0 18px 40px rgba(0, 0, 0, 0.65), 0 4px 12px rgba(0, 0, 0, 0.35);
+      background: var(--vscode-menu-background, var(--mdo-popover));
+      border: 1.5px solid var(--vscode-menu-border, var(--mdo-border-strong));
+      border-radius: var(--mdo-radius-md);
+      box-shadow: var(--mdo-shadow-overlay);
+      color: var(--mdo-fg);
+      font-family: var(--mdo-font-sans);
+      font-size: var(--mdo-text-sm);
+      overflow-wrap: anywhere;
+    }
+    #decision-menu {
+      position: fixed;
+      z-index: var(--mdo-z-popover);
+      width: min(276px, calc(100vw - 16px));
+      overflow: hidden;
+    }
+    #option-hover-card {
+      position: fixed;
+      z-index: var(--mdo-z-popover);
+      width: min(304px, calc(100vw - 16px));
+      max-height: min(420px, calc(100vh - 24px));
+      overflow-y: auto;
+      padding: 12px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      pointer-events: none;
     }
     .mdo-popover-header {
-      background: color-mix(in srgb, var(--foreground) 13%, var(--card));
-      border-bottom: 1px solid color-mix(in srgb, var(--foreground) 18%, var(--border));
+      padding: 8px 12px;
+      background: var(--mdo-surface);
+      border-bottom: 1px solid var(--mdo-border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .mdo-popover-title {
+      font-weight: 600;
+      color: var(--mdo-fg);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .mdo-popover-rationale {
+      padding: 6px 12px;
+      font-size: var(--mdo-text-xs);
+      color: var(--mdo-muted-fg);
+      background: var(--mdo-sunken);
+      border-bottom: 1px solid var(--mdo-border);
+    }
+    .mdo-popover-footer {
+      padding: 8px 12px;
+      background: var(--mdo-surface);
+      border-top: 1px solid var(--mdo-border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .mdo-popover-footer-actions {
+      display: flex;
+      align-items: center;
+      gap: 6px;
     }
     .mdo-popover-clear-btn {
       padding: 2px 8px;
-      border-radius: 5px;
-      border: none;
-      background: color-mix(in srgb, var(--foreground) 9%, transparent);
-      color: var(--muted-foreground);
-      font-size: 11px;
+      border-radius: var(--mdo-radius-sm);
+      border: 1px solid transparent;
+      background: var(--mdo-hover);
+      color: var(--mdo-muted-fg);
+      font-family: var(--mdo-font-sans);
+      font-size: var(--mdo-text-xs);
       font-weight: 500;
       line-height: 1.35;
       cursor: pointer;
       flex-shrink: 0;
     }
     .mdo-popover-clear-btn:hover {
-      background: color-mix(in srgb, var(--foreground) 16%, transparent);
-      color: var(--foreground);
+      background: color-mix(in srgb, var(--foreground) 14%, transparent);
+      color: var(--mdo-fg);
     }
-    .mdo-option-row { border-radius: 6px; }
-    .mdo-option-row:hover { background: color-mix(in srgb, var(--foreground) 15%, var(--card)); }
-    .mdo-option-selected { background: color-mix(in srgb, var(--success) 16%, var(--card)); }
+    .mdo-options-list {
+      padding: 6px;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      max-height: 280px;
+      overflow-y: auto;
+    }
+    .mdo-option-row {
+      width: 100%;
+      text-align: left;
+      padding: 6px 9px;
+      border-radius: 6px;
+      border: none;
+      background: transparent;
+      color: var(--mdo-fg);
+      font-family: var(--mdo-font-sans);
+      font-size: var(--mdo-text-sm);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      cursor: pointer;
+    }
+    .mdo-option-row:hover {
+      background: var(--mdo-hover);
+    }
+    .mdo-option-row-left {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+    }
+    .mdo-option-sym {
+      width: 15px;
+      flex-shrink: 0;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .mdo-option-right {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-shrink: 0;
+    }
+    .mdo-option-selected {
+      background: color-mix(in srgb, var(--success) 16%, var(--card));
+      font-weight: 600;
+    }
     .mdo-option-implied {
       background: color-mix(in srgb, var(--success) 16%, var(--card));
       border-left: 2.5px dashed color-mix(in srgb, var(--success) 65%, transparent);
+      font-weight: 600;
     }
     .mdo-opt-implied-sym { color: var(--success); }
-    .mdo-opt-implied-hint { color: color-mix(in srgb, var(--success) 55%, var(--foreground)); }
-    .mdo-option-conflict { background: color-mix(in srgb, var(--error) 18%, var(--card)); }
+    .mdo-opt-implied-hint {
+      color: color-mix(in srgb, var(--success) 62%, var(--foreground));
+      font-size: 10.5px;
+      font-weight: 400;
+      flex-shrink: 0;
+    }
+    .mdo-option-conflict {
+      background: color-mix(in srgb, var(--error) 16%, var(--card));
+      color: var(--error);
+      font-weight: 600;
+    }
+    .mdo-numeric-body {
+      padding: 10px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .mdo-numeric-readout-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .mdo-numeric-readout-val {
+      font-family: var(--mdo-font-mono);
+      font-weight: 600;
+      font-size: 14px;
+    }
+    .mdo-numeric-undecided {
+      color: var(--mdo-muted-fg);
+      font-style: italic;
+    }
+    .mdo-numeric-steppers {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+    }
+    .mdo-popover-conflict-wrap {
+      margin: 8px 12px 0;
+    }
     .mdo-constraint-conflict-row {
-      background: color-mix(in srgb, var(--error) 14%, var(--background));
-      border: 1px solid color-mix(in srgb, var(--error) 55%, var(--border));
-      color: color-mix(in srgb, var(--error) 55%, var(--foreground));
+      border-radius: var(--mdo-radius-xs);
+      padding: 6px 8px;
+      background: color-mix(in srgb, var(--error) 12%, var(--mdo-bg));
+      border: 1px solid color-mix(in srgb, var(--error) 50%, var(--mdo-border));
+      color: color-mix(in srgb, var(--error) 65%, var(--foreground));
     }
     .mdo-opt-sym-hover { display: none; }
     .mdo-option-toggleable:hover .mdo-opt-sym-default { display: none; }
-    .mdo-option-toggleable:hover .mdo-opt-sym-hover { display: inline; }
+    .mdo-option-toggleable:hover .mdo-opt-sym-hover { display: inline-flex; }
+
+    /* Hover card sections (Neutral Pros & Cons — zero decorative rainbow headings) */
+    .mdo-hover-header {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .mdo-hover-header-divider {
+      padding-bottom: 8px;
+      border-bottom: 1px solid var(--mdo-border);
+    }
+    .mdo-hover-title-row {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .mdo-hover-title {
+      font-weight: 600;
+      color: var(--mdo-fg);
+    }
+    .mdo-hover-summary {
+      color: var(--mdo-muted-fg);
+    }
+    .mdo-option-attributes {
+      padding-top: 2px;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    .mdo-hover-section {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .mdo-hover-section-label {
+      font-size: var(--mdo-text-xs);
+      font-weight: 600;
+      color: var(--mdo-muted-fg);
+    }
+    .mdo-hover-list {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+      color: var(--mdo-fg);
+    }
+    .mdo-hover-constraints {
+      padding-top: 6px;
+      border-top: 1px solid var(--mdo-border);
+      color: var(--mdo-muted-fg);
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
     .mdo-confidence-pill {
       display: inline-flex;
       align-items: center;
       padding: 1px 6px;
       border-radius: 999px;
-      background: color-mix(in srgb, var(--foreground) 8%, transparent);
-      color: var(--muted-foreground);
-      font-family: var(--monaco-monospace-font, ui-monospace, monospace);
+      background: var(--mdo-hover);
+      color: var(--mdo-muted-fg);
+      font-family: var(--mdo-font-mono);
       font-variant-numeric: tabular-nums;
       font-size: 10.5px;
       font-weight: 500;
@@ -1406,22 +1988,66 @@ export function renderViewerStylesheet(options) {
       align-items: baseline;
       gap: 4px;
       padding: 2px 7px;
-      border-radius: 5px;
+      border-radius: var(--mdo-radius-sm);
       border: none;
-      background: color-mix(in srgb, var(--foreground) 8%, transparent);
-      color: var(--muted-foreground);
+      background: var(--mdo-hover);
+      color: var(--mdo-muted-fg);
       font-size: 11px;
       line-height: 1.4;
     }
+    .mdo-attr-key {
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      font-size: 10px;
+    }
+    .mdo-attr-val {
+      font-family: var(--mdo-font-mono);
+      font-weight: 600;
+      color: var(--mdo-fg);
+    }
     #option-hover-card .mdo-formula-atom {
-      border: none;
-      border-radius: 5px;
-      background: color-mix(in srgb, var(--foreground) 8%, transparent);
+      border: 1px solid var(--mdo-border);
+      border-radius: var(--mdo-radius-sm);
+      background: var(--mdo-sunken);
     }
     #option-hover-card .mdo-formula-atom-neg {
-      background: color-mix(in srgb, var(--warning) 12%, transparent);
+      background: color-mix(in srgb, var(--warning) 10%, var(--mdo-sunken));
+      border-color: color-mix(in srgb, var(--warning) 35%, var(--mdo-border));
     }
-    .mdo-backdrop { background: color-mix(in srgb, var(--background) 62%, transparent); backdrop-filter: blur(1.5px); }
+
+    /* Standalone Drag-and-Drop Overlay */
+    .mdo-drop-overlay {
+      position: fixed;
+      inset: 0;
+      z-index: var(--mdo-z-popover);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: var(--mdo-scrim);
+      backdrop-filter: blur(2px);
+      pointer-events: none;
+    }
+    .mdo-drop-card {
+      padding: 24px 32px;
+      border-radius: var(--mdo-radius-md);
+      border: 2px dashed var(--mdo-primary);
+      background: var(--mdo-popover);
+      box-shadow: var(--mdo-shadow-overlay);
+      text-align: center;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 6px;
+    }
+    .mdo-drop-title {
+      font-size: 14px;
+      font-weight: 600;
+      color: var(--mdo-fg);
+    }
+    .mdo-drop-desc {
+      font-size: var(--mdo-text-sm);
+      color: var(--mdo-muted-fg);
+    }
 
     /* Downstream implication 5s Soft Halo Glow Pulse */
     @keyframes mdoHaloGreen {

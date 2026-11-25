@@ -830,3 +830,15 @@ test("readMarkdownPreviewConfig & MdoCustomEditorProvider live config updates â€
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test("renderErrorHtml â€” binds to VS Code theme tokens, monochrome SVGs, and live theme-change messages", () => {
+  const errHtml = renderErrorHtml('CRITICAL: Invalid <Decision id="db" />');
+  assert.match(errHtml, /var\(--vscode-editor-background/);
+  assert.match(errHtml, /var\(--vscode-button-background/);
+  assert.match(errHtml, /var\(--vscode-errorForeground/);
+  assert.doesNotMatch(errHtml, /#161b22|#30363d|#2563eb|#0d1117/i);
+  assert.match(errHtml, /CRITICAL: Invalid &lt;Decision id="db" \/&gt;/);
+  assert.match(errHtml, /<svg[^>]*viewBox="0 0 16 16"/);
+  assert.match(errHtml, /theme-change/);
+});
+
