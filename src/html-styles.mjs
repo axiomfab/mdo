@@ -1413,9 +1413,10 @@ export function renderViewerStylesheet(options) {
       margin: 10px 0;
     }
     .mdo-perm-card {
+      position: relative;
       display: flex;
       flex-direction: column;
-      padding: 2px 0 2px 12px;
+      padding: 0 0 0 12px;
       border-left: 2px solid var(--mdo-border-strong);
       background: transparent;
       font-family: var(--mdo-font-prose);
@@ -1436,13 +1437,24 @@ export function renderViewerStylesheet(options) {
       border-left-color: var(--error);
     }
     .mdo-perm-header {
+      position: absolute;
+      top: -22px;
+      left: 12px;
+      right: 0;
+      z-index: 2;
       display: flex;
       align-items: center;
       justify-content: space-between;
       gap: 8px;
       padding: 0 4px 2px 2px;
-      min-height: 20px;
+      height: 20px;
       font-family: var(--mdo-font-sans);
+      pointer-events: none;
+    }
+    .mdo-perm-card-conflict .mdo-perm-header {
+      position: static;
+      margin-bottom: 2px;
+      pointer-events: auto;
     }
     .mdo-perm-header-left {
       display: inline-flex;
@@ -1469,6 +1481,7 @@ export function renderViewerStylesheet(options) {
       display: inline-flex;
       align-items: center;
       gap: 4px;
+      pointer-events: auto;
     }
     .mdo-perm-confirm-btn {
       height: 20px;
