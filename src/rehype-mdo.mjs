@@ -1210,20 +1210,6 @@ export function createMdoToHastHandlers(context) {
         },
       ];
 
-      if (hasConflict) {
-        cardChildren.push({
-          type: "element",
-          tagName: "span",
-          properties: { className: ["mdo-perm-conflict-banner"] },
-          children: conflicts.map((msg) => ({
-            type: "element",
-            tagName: "span",
-            properties: { className: ["mdo-perm-conflict-item"] },
-            children: [{ type: "text", value: msg }],
-          })),
-        });
-      }
-
       /** @type {HastElement} */
       const permEl = {
         type: "element",

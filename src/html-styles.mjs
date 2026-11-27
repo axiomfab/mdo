@@ -1618,22 +1618,6 @@ export function renderViewerStylesheet(options) {
       padding: 3px 4px;
       border-radius: var(--mdo-radius-xs);
     }
-    .mdo-perm-conflict-banner {
-      display: flex;
-      flex-direction: column;
-      gap: 2px;
-      margin-top: 6px;
-      padding: 5px 8px;
-      border-radius: var(--mdo-radius-xs);
-      border: 1px solid color-mix(in srgb, var(--error) 40%, var(--mdo-border));
-      background: color-mix(in srgb, var(--error) 10%, var(--mdo-card));
-      color: var(--mdo-error);
-      font-family: var(--mdo-font-sans);
-      font-size: var(--mdo-text-xs);
-    }
-    .mdo-perm-conflict-item {
-      display: block;
-    }
     .mdo-perm-popover-presets {
       display: flex;
       flex-direction: column;

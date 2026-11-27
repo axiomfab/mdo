@@ -1145,7 +1145,7 @@ Inline paragraph <Decision id="pipeline" /> and summary <Choice id="pipeline" />
     resolved: parsedConflict.constraintGraph.resolved,
   });
   assert.match(conflictHtml, /mdo-perm-card-conflict/);
-  assert.match(conflictHtml, /mdo-perm-conflict-banner/);
+  assert.doesNotMatch(conflictHtml, /mdo-perm-conflict-banner/);
   assert.match(conflictHtml, /CORS Preflight → TLS Termination → JWT Auth/);
 
   // Formula rendering for before / after / .pos
