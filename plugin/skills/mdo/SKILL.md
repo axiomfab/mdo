@@ -44,7 +44,9 @@ Authoring errors fail fast during validation. Follow every rule below literally:
   - On `"permutation"`: non-empty list of `{ order: [...], weight: <number> }` entries with valid permutations and a **positive total (`> 0`)**, normalized to `0%–100%` preset chips (when `selected: null`, the top SAT-viable preset is surfaced in `Preview`).
 - `options` *(required for `"select"`)*: mapping containing **at least 2 options** (`>= 2` entries; single-option maps fail validation). Optional `"true"`/`"false"` metadata overrides (`summary`, `details`, `pros`, `cons`, `attributes`) on `"boolean"`; forbidden on `"integer"` / `"number"` / `"permutation"`.
 - **Bounded integer / numeric fields (`type: "integer" | "number"`):** define either `min` & `max` (`max > min`, optional positive `step` defaulting to `1` where `max - min` is an exact multiple of `step`) **or** `values: [n1, n2, ...]` (`>= 2` distinct numbers, mutually exclusive with `min`/`max`/`step`), plus optional per-unit `attributes`. Numeric `<Decision />` and `<Choice />` tags render an interactive stepper + range slider with live feasible `[min, max]` bounds and materialize to plain scalar numbers in `.md`.
-- **Permutation / ordering fields (`type: "permutation"`):** define `items` (`2 <= N <= 10` entries, keys matching `^[a-z][a-z0-9_]*$`) either as a Mode A map (each with required `label` and optional `summary`, `details`, `pros`, `cons`, `attributes`; `pos` is reserved and forbidden in `attributes`) where `<Decision id="d" />` renders a reorderable list card (`1. <Label>\n2. <Label>` in `.md`), or as a Mode B array of item IDs (`[context, threat_model, architecture, rollout]`) paired with `<Permutation id="d"><Item id="...">...</Item></Permutation>` body blocks (unwrapped in resolved order on materialization, with leading headings auto-populating labels); `<Choice id="d" />` renders `<Label 1> → <Label 2> → ...`.
+- **Permutation / ordering fields (`type: "permutation"`):** define `items` (`2 <= N <= 10` entries, keys matching `^[a-z][a-z0-9_]*$`). Choose the mode that fits the document:
+  - **Mode A (compact ordered list card):** define `items` as a map (each with required `label` and optional `summary`, `details`, `pros`, `cons`, `attributes`; `pos` is reserved and forbidden in `attributes`) and render `<Decision id="d" />` (`1. <Label>\n2. <Label>` in `.md`).
+  - **Mode B (swappable paragraphs/sections, interleaved stationary prose, or sortable inline `<Decision />` / boolean chips):** define `items` as an array of item IDs (`[context, threat_model, architecture, rollout]`, or a map if you want custom labels without leading headings) and pair it with `<Permutation id="d"><Item id="...">...</Item></Permutation>` in the body. **Never emulate section swapping with repeated `<When expr="d.item.pos == N">` slots.** On materialization, `<Permutation>`/`<Item>` unwrap in resolved order (with leading headings auto-populating labels). `<Choice id="d" />` renders `<Label 1> → <Label 2> → ...`.
 
 ### 5. Option Object (`decisions.<decisionId>.options.<optionId>`)
 - `label` *(required for `"select"`; optional/omitted for `"boolean"`)*: non-empty string. Boolean decisions use the parent decision's `label` in pills, condition chips, and hover cards, so omit redundant `label:` fields on `options.true` / `options.false`.
@@ -60,7 +62,7 @@ Authoring errors fail fast during validation. Follow every rule below literally:
   - `<Constraint expr="<booleanExpr>" />` — **must be self-closing (`/>`)**; accepts only `expr`.
   - `<Value><expr></Value>` (or `<Value expr="<expr>" />`, with optional `format="0.00"` / `"$0.00"` / `".2f"` / `"fixed:2"`) — renders a live-computed arithmetic/attribute expression supporting `+`, `-`, `*`, and `/` (e.g., `sum(cost_usd)`, `auth_mode.cost + 10`, `sum(kcal) / people`), showing a `min – max` range while participating decisions are open and the exact scalar once resolved (and materialized to the formatted scalar once all referenced decisions are finalized).
   - `<When expr="<booleanExpr>">...</When>` — **must NOT be self-closing**; requires matching `</When>` (with no attributes) and accepts only `expr`. Adjacent contingent blocks verified as mutually exclusive by SAT automatically collapse into a 1-line `1 of k` / `0–1 of k` switcher in **`Preview`** and simplify during partial materialization.
-  - `<Permutation id="<decisionId>">...</Permutation>` & `<Item id="<itemId>">...</Item>` — paired block tags (**must NOT be self-closing**; accept only `id`) for Mode B reorderable Markdown body sections. Every `<Permutation id="d">` must contain exact 1-to-1 `<Item>` children matching `decisions.d.items` (stationary Markdown prose between `<Item>` slots and nested MDO tags inside `<Item>` are preserved).
+  - `<Permutation id="<decisionId>">...</Permutation>` & `<Item id="<itemId>">...</Item>` — paired block tags (**must NOT be self-closing**; accept only `id`) for Mode B swappable Markdown paragraphs/sections, stationary interleaved prose (e.g., fixed host segments between swappable songs), or sortable inline `<Decision />` / boolean chips. Every `<Permutation id="d">` must contain exact 1-to-1 `<Item>` children matching `decisions.d.items` (stationary Markdown prose between `<Item>` slots and nested MDO tags inside `<Item>` are preserved). Always prefer `<Permutation>`/`<Item>` over duplicated `<When expr="d.item.pos == N">` slots.
 - **Skip zones:** Tags inside fenced code blocks (```` ``` ````, `~~~`) and inline backtick spans (`` `...` ``) are ignored as literal code. Never wrap live `<Decision />` or `<Choice />` tags in backticks.
 - **Boolean & Pseudo-Boolean formula grammar** (`constraints:`, `<Constraint expr="..." />`, `<When expr="...">`):
   - Atoms: `<decisionId> == <optionId>` and `<decisionId> != <optionId>` using **bare unquoted identifiers** (write `auth_mode == jwt_oidc`, never `auth_mode == 'jwt_oidc'`).
@@ -133,6 +135,44 @@ Incoming requests authenticate with <Decision id="auth_mode" /> using the <When 
 <When expr="cache_tier == local_lru">
 - **Local Cache:** Cap in-memory LRU entries at 10,000 keys per instance.
 </When>
+```
+
+### Mode B: Swappable Sections, Interleaved Prose, or Sortable Chips
+
+Use `<Permutation>` + `<Item>` whenever paragraphs, sections, or inline `<Decision />` chips should be dragged/reordered directly in the document body (stationary prose between `<Item>` blocks stays fixed in place):
+
+```mdo
+---
+title: "Swappable Brief Sections"
+version: "0.1.0"
+decisions:
+  section_order:
+    label: "Section Order"
+    type: permutation
+    status: open
+    selected: [summary, architecture, rollout]
+    items: [summary, architecture, rollout]
+constraints:
+  - "section_order.architecture before section_order.rollout"
+---
+
+<Permutation id="section_order">
+  <Item id="summary">
+  ## Executive Summary
+  Key outcomes and budget impact.
+  </Item>
+
+Fixed editorial note that stays between slot 1 and slot 2.
+
+  <Item id="architecture">
+  ## Architecture
+  Core services and data flow.
+  </Item>
+  <Item id="rollout">
+  ## Rollout Plan
+  Canary stages and rollback criteria.
+  </Item>
+</Permutation>
 ```
 
 ## Standalone Bundled Validator & CLI Workflow

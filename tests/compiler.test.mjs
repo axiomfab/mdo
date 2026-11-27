@@ -747,9 +747,13 @@ test("runCli — happy path validates .mdo, .opt.md, directory discovery, and re
   const dirLogs = [];
   const dirRes = runCli(["validate", path.resolve("examples")], { stdout: (m) => dirLogs.push(m) });
   assert.equal(dirRes.command, "validate");
-  assert.equal(dirRes.summary, "VALIDATED 4 documents");
+  assert.equal(dirRes.summary, "VALIDATED 8 documents");
+  assert.ok(dirLogs.some((l) => l.includes("architecture-brief.mdo")));
+  assert.ok(dirLogs.some((l) => l.includes("morning-routine.mdo")));
   assert.ok(dirLogs.some((l) => l.includes("omelette-recipe.mdo")));
   assert.ok(dirLogs.some((l) => l.includes("pcb-sensor-node.mdo")));
+  assert.ok(dirLogs.some((l) => l.includes("radio-show.mdo")));
+  assert.ok(dirLogs.some((l) => l.includes("release-pipeline.mdo")));
   assert.ok(dirLogs.some((l) => l.includes("telemetry-engine.mdo")));
   assert.ok(dirLogs.some((l) => l.includes("starter-template.opt.md")));
 

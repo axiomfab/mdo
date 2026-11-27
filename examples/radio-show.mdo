@@ -1,0 +1,85 @@
+---
+title: "Late-Night Radio Show Rundown"
+version: "0.1.0"
+decisions:
+  show_vibe:
+    label: "Broadcast Vibe"
+    type: select
+    status: open
+    selected: upbeat
+    confidence:
+      chill: 60
+      upbeat: 40
+    rationale: "Set the opening mood for tonight's 30-minute broadcast."
+    options:
+      chill:
+        label: "Late-Night Chill"
+        summary: "Opens softly with Velvet Echo and builds gradually."
+      upbeat:
+        label: "Midnight Drive Energy"
+        summary: "Leads with Midnight Drive in the first two music slots."
+  song_order:
+    label: "Playlist Song Order"
+    type: permutation
+    status: open
+    selected: [velvet_echo, midnight_drive, neon_rain, solar_drift]
+    confidence:
+      - order: [velvet_echo, midnight_drive, neon_rain, solar_drift]
+        weight: 60
+      - order: [midnight_drive, neon_rain, velvet_echo, solar_drift]
+        weight: 40
+    rationale: "Reorder the four tracks across the fixed host segments while keeping Solar Drift after Neon Rain."
+    items: [velvet_echo, midnight_drive, neon_rain, solar_drift]
+constraints:
+  - "show_vibe == chill => song_order.velvet_echo.pos == 1"
+  - "show_vibe == upbeat => song_order.midnight_drive.pos <= 2"
+  - "song_order.neon_rain before song_order.solar_drift"
+---
+
+# Late-Night Radio Show Rundown
+
+Tonight's broadcast is tuned for <Decision id="show_vibe" />. The four host segments stay anchored in place while you drag and swap the four songs between them.
+
+<Permutation id="song_order">
+
+### Host Segment 1 — Opening & Weather (00:00)
+
+Welcome back to Nightwave FM. Clear skies across the bay, 14 °C on the waterfront, and we have four tracks lined up for the next half hour. Let's ease into our first song.
+
+  <Item id="velvet_echo">
+  #### Track: Velvet Echo — *Harbor Lights* (4:12)
+
+  Warm analog Rhodes chords over a slow brushed-snare groove, mixed straight into the studio reverb bus.
+  </Item>
+
+### Host Segment 2 — Listener Shoutouts (08:30)
+
+Shoutout to everyone tuning in from the night shift downtown and the late-night coders keeping the servers humming. Text the studio line if you want a dedication before the top of the hour.
+
+  <Item id="midnight_drive">
+  #### Track: Midnight Drive — *Overpass 94* (3:48)
+
+  Crisp synth bassline and driving arpeggios built for empty highway stretches after midnight.
+  </Item>
+
+### Host Segment 3 — Local Events & Vinyl Pick (16:15)
+
+Quick look at tomorrow's calendar: the indie record swap opens at 10 AM on 4th Street, and the rooftop cinema is screening classic sci-fi at dusk. Here's our vinyl pick of the night.
+
+  <Item id="neon_rain">
+  #### Track: Neon Rain — *Glass Canopy* (4:35)
+
+  Downtempo guitars layered with distant rain samples and a soaring chorus hook.
+  </Item>
+
+### Host Segment 4 — Sign-Off & Overnight Preview (24:00)
+
+That wraps our live half hour on Nightwave FM. Coming up next is two hours of uninterrupted ambient sets—leaving you with our closing track of the night.
+
+  <Item id="solar_drift">
+  #### Track: Solar Drift — *First Horizon* (5:04)
+
+  Slow-building ambient pads that fade out cleanly into the top-of-the-hour station ID.
+  </Item>
+
+</Permutation>

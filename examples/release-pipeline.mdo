@@ -1,0 +1,90 @@
+---
+title: "CI/CD Release Pipeline Order"
+version: "0.1.0"
+decisions:
+  deploy_target:
+    label: "Target Environment"
+    type: select
+    status: open
+    selected: null
+    confidence:
+      staging: 60
+      production: 40
+    rationale: "Staging runs faster checks; production enforces full security scanning before canary rollout."
+    options:
+      staging:
+        label: "Staging Cluster"
+        summary: "Pre-production verification environment with relaxed canary gating."
+      production:
+        label: "Production Cluster"
+        summary: "Customer-facing rollout requiring strict security and test gates."
+  strict_gate:
+    label: "Strict Security Gate"
+    type: boolean
+    status: open
+    selected: null
+    rationale: "Require container/SBOM vulnerability scanning to pass before any canary deployment."
+    options:
+      true:
+        summary: "Enforce security_scan before canary_deploy."
+      false:
+        summary: "Allow security_scan to run in parallel or after canary_deploy."
+  stages:
+    label: "Pipeline Execution Order"
+    type: permutation
+    status: open
+    selected: [unit_tests, lint, security_scan, build_image, canary_deploy]
+    rationale: "Order the 5 CI/CD stages while respecting build, test, and security dependencies."
+    items:
+      lint:
+        label: "Lint & Typecheck"
+        summary: "Static analysis, formatting, and TypeScript checks (~1 min)."
+        attributes:
+          duration_min: 1
+      unit_tests:
+        label: "Unit & Integration Tests"
+        summary: "Run full automated test suite (~4 min)."
+        attributes:
+          duration_min: 4
+      security_scan:
+        label: "SBOM & Vulnerability Scan"
+        summary: "Scan dependencies and container layers for CVEs (~2 min)."
+        attributes:
+          duration_min: 2
+      build_image:
+        label: "Build & Sign OCI Image"
+        summary: "Compile release artifact and sign provenance attestation (~3 min)."
+        attributes:
+          duration_min: 3
+      canary_deploy:
+        label: "Canary Rollout (5%)"
+        summary: "Deploy signed image to canary ring and monitor SLOs (~5 min)."
+        attributes:
+          duration_min: 5
+constraints:
+  - "stages.lint before stages.build_image"
+  - "stages.unit_tests before stages.canary_deploy"
+  - "stages.build_image before stages.canary_deploy"
+  - "stages.canary_deploy.pos == 5"
+  - "deploy_target == production => strict_gate == true"
+  - "strict_gate == true => stages.security_scan before stages.canary_deploy"
+---
+
+# CI/CD Release Pipeline Order
+
+Configure deployment target, security gating, and the exact execution order of the 5 pipeline stages.
+
+## 1. Release Policy
+
+Deploying to <Decision id="deploy_target" /> with <Decision id="strict_gate" /> (total stage runtime: <Value>sum(duration_min)</Value> min).
+
+<When expr="strict_gate == true">
+- **Gate Rule:** `SBOM & Vulnerability Scan` must complete before `Canary Rollout (5%)`.
+</When>
+
+## 2. Stage Execution Sequence
+
+<Decision id="stages" />
+
+- **Build Step Position:** Step <Value>stages.build_image.pos</Value> of 5
+- **Security Scan Position:** Step <Value>stages.security_scan.pos</Value> of 5

@@ -1,0 +1,131 @@
+---
+title: "Morning Routine & Coffee Schedule"
+version: "0.1.0"
+decisions:
+  work_mode:
+    label: "Work Mode"
+    type: select
+    status: open
+    selected: remote
+    confidence:
+      remote: 60
+      office: 40
+    rationale: "Office days require showering before checking work email; remote days are flexible."
+    options:
+      remote:
+        label: "Work from Home"
+        summary: "Flexible morning order with no commute."
+      office:
+        label: "In-Office Day"
+        summary: "Requires getting ready before starting email triage."
+  include_coffee:
+    label: "Fresh Pour-Over Coffee"
+    type: boolean
+    status: open
+    selected: false
+    rationale: "Toggle morning coffee prep on or off."
+    options:
+      true:
+        summary: "Grind beans and brew pour-over coffee (+6 min)."
+        attributes:
+          extra_minutes: 6
+      false:
+        summary: "Skip coffee this morning."
+        attributes:
+          extra_minutes: 0
+  include_shower:
+    label: "Morning Shower & Dress"
+    type: boolean
+    status: open
+    selected: true
+    rationale: "Required for in-office days; optional when working from home."
+    options:
+      true:
+        summary: "Take a quick shower and get dressed (+12 min)."
+        attributes:
+          extra_minutes: 12
+      false:
+        summary: "Skip morning shower."
+        attributes:
+          extra_minutes: 0
+  include_breakfast:
+    label: "Make Breakfast"
+    type: boolean
+    status: open
+    selected: true
+    rationale: "Toggle making breakfast vs. intermittent fasting."
+    options:
+      true:
+        summary: "Prepare oats or eggs (+10 min)."
+        attributes:
+          extra_minutes: 10
+      false:
+        summary: "Skip breakfast."
+        attributes:
+          extra_minutes: 0
+  include_email:
+    label: "Triage Inbox & Calendar"
+    type: boolean
+    status: open
+    selected: true
+    rationale: "Review overnight messages and daily schedule."
+    options:
+      true:
+        summary: "Check inbox and calendar (+8 min)."
+        attributes:
+          extra_minutes: 8
+      false:
+        summary: "Defer inbox triage until later."
+        attributes:
+          extra_minutes: 0
+  caffeine_first:
+    label: "Coffee Within First 2 Steps"
+    type: boolean
+    status: open
+    selected: null
+    rationale: "Prioritize brewing coffee in slot 1 or 2 when coffee is enabled."
+    options:
+      true:
+        summary: "Brew coffee no later than step 2."
+      false:
+        summary: "Coffee can be brewed at any point in the routine."
+  tasks:
+    label: "Morning Task Order"
+    type: permutation
+    status: open
+    selected: [shower, check_email, coffee, breakfast]
+    rationale: "Drag the boolean chips to order your routine and click any chip to toggle it on or off."
+    items:
+      coffee:
+        label: "Fresh Pour-Over Coffee"
+      shower:
+        label: "Morning Shower & Dress"
+      breakfast:
+        label: "Make Breakfast"
+      check_email:
+        label: "Triage Inbox & Calendar"
+constraints:
+  - "work_mode == office => include_shower == true"
+  - "caffeine_first == true => include_coffee == true"
+  - "caffeine_first == true => tasks.coffee.pos <= 2"
+  - "work_mode == office => tasks.shower before tasks.check_email"
+---
+
+# Morning Routine & Coffee Schedule
+
+Plan your morning sequence (<Value>sum(extra_minutes)</Value> min active time) for <Decision id="work_mode" /> (<Decision id="caffeine_first" />).
+
+<Permutation id="tasks">
+  <Item id="coffee">
+  <Decision id="include_coffee" />
+  </Item>
+  <Item id="shower">
+  <Decision id="include_shower" />
+  </Item>
+  <Item id="breakfast">
+  <Decision id="include_breakfast" />
+  </Item>
+  <Item id="check_email">
+  <Decision id="include_email" />
+  </Item>
+</Permutation>

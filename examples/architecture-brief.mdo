@@ -1,0 +1,64 @@
+---
+title: "System Architecture Brief (Swappable Sections)"
+version: "0.1.0"
+decisions:
+  audience:
+    label: "Primary Audience"
+    type: select
+    status: open
+    selected: engineers
+    confidence:
+      executives: 50
+      engineers: 50
+    rationale: "Executive briefs lead with business impact and rollout; engineering briefs lead with problem statement and technical design."
+    options:
+      executives:
+        label: "Executive Leadership"
+        summary: "Prioritizes ROI, risk posture, and delivery timeline upfront."
+      engineers:
+        label: "Platform Engineering"
+        summary: "Prioritizes root cause, system boundaries, and failure modes upfront."
+  section_order:
+    label: "Document Section Order"
+    type: permutation
+    status: open
+    selected: [technical_design, risk_mitigation, executive_summary, rollout_plan]
+    confidence:
+      - order: [executive_summary, technical_design, risk_mitigation, rollout_plan]
+        weight: 65
+      - order: [technical_design, executive_summary, risk_mitigation, rollout_plan]
+        weight: 35
+    rationale: "Reorder the four full-paragraph sections of the brief to match the target reader."
+    items: [executive_summary, technical_design, risk_mitigation, rollout_plan]
+constraints:
+  - "audience == executives => section_order.executive_summary.pos == 1"
+  - "audience == engineers => section_order.technical_design.pos <= 2"
+  - "section_order.technical_design before section_order.rollout_plan"
+---
+
+# System Architecture Brief
+
+Tailor the narrative flow for <Decision id="audience" /> by dragging the sections below into your preferred order:
+
+<Permutation id="section_order">
+  <Item id="executive_summary">
+  ### Executive Summary
+
+  Migrating the telemetry ingestion tier to a partitioned streaming pipeline cuts p99 write latency from 420 ms to under 35 ms while reducing peak compute spend by 28% per million events. The migration requires zero client-side protocol changes and pays back engineering effort within two quarters of fleet rollout.
+  </Item>
+  <Item id="technical_design">
+  ### Proposed Architecture
+
+  Edge collectors stream Protobuf frames over persistent HTTP/2 connections into stateless regional ingress workers. Each worker validates schema versions in memory, appends batches to a 3-node Raft-replicated log, and triggers asynchronous compaction into columnar Parquet partitions for downstream analytics.
+  </Item>
+  <Item id="risk_mitigation">
+  ### Risks & Mitigations
+
+  The primary operational risk is downstream storage saturation during regional reconnect storms. To prevent cascading memory exhaustion, ingress workers enforce token-bucket backpressure at 80% ring-buffer capacity and shed non-critical diagnostic spans while preserving alerting frames.
+  </Item>
+  <Item id="rollout_plan">
+  ### Phased Rollout Plan
+
+  Week 1 enables dual-write shadow traffic on 5% of staging gateways to verify checksum parity. Week 2 promotes canary production clusters behind an automated SLO gate (p99 < 50 ms, 0% frame loss), followed by progressive 25% daily traffic shifts with instant DNS/BGP fallback.
+  </Item>
+</Permutation>
