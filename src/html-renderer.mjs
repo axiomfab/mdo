@@ -1708,13 +1708,81 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
       return pulsedCount;
     }
 
+    function prefersReducedMotion() {
+      return Boolean(
+        typeof window !== "undefined" &&
+        typeof window.matchMedia === "function" &&
+        window.matchMedia("(prefers-reduced-motion: reduce)").matches
+      );
+    }
+
+    function capturePermRowRects(decId, rootEl) {
+      const scope = rootEl || document.getElementById("pane-interactive");
+      if (!scope || typeof scope.querySelectorAll !== "function") return null;
+      const tops = new Map();
+      scope.querySelectorAll('[data-perm-row="' + decId + '"]').forEach((el) => {
+        const itemId = typeof el.getAttribute === "function" ? el.getAttribute("data-perm-item") : null;
+        if (itemId && typeof el.getBoundingClientRect === "function") {
+          const rect = el.getBoundingClientRect();
+          if (rect && typeof rect.top === "number") {
+            tops.set(itemId, rect.top);
+          }
+        }
+      });
+      return tops.size > 0 ? tops : null;
+    }
+
+    function animatePermRowFlip(decId, prevTops, rootEl, excludeEl) {
+      if (!prevTops || prevTops.size === 0 || prefersReducedMotion()) return;
+      const scope = rootEl || document.getElementById("pane-interactive");
+      if (!scope || typeof scope.querySelectorAll !== "function") return;
+      const moved = [];
+      scope.querySelectorAll('[data-perm-row="' + decId + '"]').forEach((el) => {
+        if (excludeEl && el === excludeEl) return;
+        if (!el.style || typeof el.getBoundingClientRect !== "function") return;
+        const itemId = typeof el.getAttribute === "function" ? el.getAttribute("data-perm-item") : null;
+        if (!itemId || !prevTops.has(itemId)) return;
+        const nextRect = el.getBoundingClientRect();
+        if (!nextRect || typeof nextRect.top !== "number") return;
+        const dy = prevTops.get(itemId) - nextRect.top;
+        if (Math.abs(dy) < 0.5) return;
+        el.style.transition = "none";
+        el.style.transform = "translateY(" + dy.toFixed(1) + "px)";
+        moved.push(el);
+      });
+      if (moved.length === 0) return;
+      void moved[0].offsetHeight;
+      for (let i = 0; i < moved.length; i += 1) {
+        const el = moved[i];
+        el.style.transition = "transform 180ms cubic-bezier(0.2, 0.8, 0.2, 1)";
+        el.style.transform = "translateY(0)";
+        const clearInline = () => {
+          if (el.style) {
+            el.style.transition = "";
+            el.style.transform = "";
+          }
+        };
+        if (typeof el.addEventListener === "function") {
+          el.addEventListener("transitionend", clearInline, { once: true });
+        }
+        const t = setTimeout(clearInline, 220);
+        if (t && typeof t.unref === "function") t.unref();
+      }
+    }
+
     function applyDecisionSelectionChange(decId, nextValue, reopenMenu) {
       const prevSnapshot = captureDownstreamSnapshot();
+      const prevPermTops = isPermutationDecision(parsedAst.metadata.decisions[decId])
+        ? capturePermRowRects(decId)
+        : null;
       const { baseSource, edits } = applySourceMutation(
         spliceDecisionSelection(liveSource, decId, nextValue, parsedAst)
       );
       closeDecisionMenu();
       renderAll();
+      if (prevPermTops) {
+        animatePermRowFlip(decId, prevPermTops);
+      }
       applyDownstreamHaloPulse(prevSnapshot, decId);
       notifyHostSync(baseSource, edits);
       if (reopenMenu) {
@@ -2155,8 +2223,10 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
         const insertAfter = rect ? (e.clientY > rect.top + rect.height / 2) : false;
         const refNode = insertAfter ? targetRow.nextSibling : targetRow;
         if (refNode !== draggedEl) {
+          const prevTops = capturePermRowRects(dragPermState.decisionId, targetList);
           targetList.insertBefore(draggedEl, refNode);
           updateLivePermIndices(targetList);
+          animatePermRowFlip(dragPermState.decisionId, prevTops, targetList, draggedEl);
         }
       }
     });
