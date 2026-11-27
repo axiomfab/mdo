@@ -858,3 +858,109 @@ test("validateMdoMetadata, computePermutationConfidence & resolveDecisionState â
   );
 });
 
+test("validateMdoMetadata & resolveDecisionState â€” supports Mode B array-shorthand items on permutation decisions and rejects invalid item arrays", () => {
+  const meta = validateMdoMetadata({
+    title: "Mode B Permutation Array Items",
+    decisions: {
+      section_order: {
+        label: "Document Section Order",
+        type: "permutation",
+        status: "open",
+        selected: null,
+        confidence: [
+          { order: ["context", "threat_model", "architecture", "rollout"], weight: 70 },
+          { order: ["context", "rollout", "threat_model", "architecture"], weight: 30 },
+        ],
+        items: ["context", "threat_model", "architecture", "rollout"],
+      },
+    },
+    constraints: [
+      "section_order.context.pos == 1",
+      "section_order.threat_model before section_order.architecture",
+    ],
+  });
+
+  assert.equal(meta.decisions.section_order.type, "permutation");
+  assert.deepEqual(Object.keys(meta.decisions.section_order.items), [
+    "context",
+    "threat_model",
+    "architecture",
+    "rollout",
+  ]);
+  assert.equal(meta.decisions.section_order.items.context.label, "context");
+
+  const resolved = resolveDecisionState(meta);
+  assert.equal(resolved.isSatisfiable, true);
+  assert.deepEqual(resolved.permutationBounds.section_order.viablePositions.context, [1]);
+  assert.deepEqual(resolved.permutationBounds.section_order.viablePositions.threat_model, [2, 3]);
+  assert.deepEqual(resolved.permutationBounds.section_order.viablePositions.architecture, [3, 4]);
+
+  // Failure paths: < 2 items, > 10 items, duplicate ID, invalid ID, non-string entry, bad items type
+  assert.throws(
+    () =>
+      validateMdoMetadata({
+        title: "Too Few Array Items",
+        decisions: {
+          p: { label: "P", type: "permutation", status: "open", selected: null, items: ["only_one"] },
+        },
+      }),
+    /must define between 2 and 10 items/
+  );
+  assert.throws(
+    () =>
+      validateMdoMetadata({
+        title: "Too Many Array Items",
+        decisions: {
+          p: {
+            label: "P",
+            type: "permutation",
+            status: "open",
+            selected: null,
+            items: Array.from({ length: 11 }, (_, i) => `s${i}`),
+          },
+        },
+      }),
+    /must define between 2 and 10 items/
+  );
+  assert.throws(
+    () =>
+      validateMdoMetadata({
+        title: "Duplicate Array Item",
+        decisions: {
+          p: { label: "P", type: "permutation", status: "open", selected: null, items: ["a", "a"] },
+        },
+      }),
+    /Duplicate item ID 'a'/
+  );
+  assert.throws(
+    () =>
+      validateMdoMetadata({
+        title: "Invalid Array Item ID",
+        decisions: {
+          p: { label: "P", type: "permutation", status: "open", selected: null, items: ["ok", "Bad-Id"] },
+        },
+      }),
+    /Invalid item ID/
+  );
+  assert.throws(
+    () =>
+      validateMdoMetadata({
+        title: "Non-string Array Item",
+        decisions: {
+          p: { label: "P", type: "permutation", status: "open", selected: null, items: ["ok", 42] },
+        },
+      }),
+    /Invalid item ID/
+  );
+  assert.throws(
+    () =>
+      validateMdoMetadata({
+        title: "Invalid Items Type",
+        decisions: {
+          p: { label: "P", type: "permutation", status: "open", selected: null, items: "bad" },
+        },
+      }),
+    { name: "TypeError", message: /plain object.*or an array/ }
+  );
+});
+

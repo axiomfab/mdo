@@ -719,3 +719,119 @@ test("persistence round-trips permutation selections (inline & multiline), locks
   );
 });
 
+test("persistence & materialization for Mode B <Permutation>/<Item> preserves stationary prose, nested tags, and exact inner formatting", () => {
+  const modeBDoc = [
+    "---",
+    'title: "Mode B Architecture Spec"',
+    'version: "1.0.0"',
+    "decisions:",
+    "  slo:",
+    '    label: "Latency SLO"',
+    "    status: open",
+    "    selected: p99_50ms",
+    "    options:",
+    "      p99_50ms:",
+    '        label: "p99 < 50ms"',
+    "      best_effort:",
+    '        label: "Best-effort"',
+    "  section_order:",
+    '    label: "Document Section Order"',
+    "    type: permutation",
+    "    status: open",
+    "    selected: null",
+    "    confidence:",
+    "      - order: [context, threat_model, architecture, rollout]",
+    "        weight: 70",
+    "      - order: [context, rollout, threat_model, architecture]",
+    "        weight: 30",
+    "    items: [context, threat_model, architecture, rollout]",
+    "constraints:",
+    '  - "section_order.context.pos == 1"',
+    '  - "section_order.threat_model before section_order.architecture"',
+    "---",
+    "",
+    "<Permutation id=\"section_order\">",
+    "  <Item id=\"context\">",
+    "  ## Context & Goals",
+    "  Define latency SLOs targeting <Decision id=\"slo\" /> across regions.",
+    "  </Item>",
+    "",
+    "Transition note anchored between slot 1 and slot 2.",
+    "",
+    "  <Item id=\"threat_model\">",
+    "  ## Threat Model",
+    "  Identify token replay boundaries.",
+    "  </Item>",
+    "  <Item id=\"architecture\">",
+    "  ## Architecture",
+    "  <When expr=\"slo == p99_50ms\">",
+    "  Use edge cache replication.",
+    "  </When>",
+    "  </Item>",
+    "  <Item id=\"rollout\">",
+    "  ## Rollout Plan",
+    "  Canary 5% traffic.",
+    "  </Item>",
+    "</Permutation>",
+    "",
+  ].join("\n");
+
+  // 1. Reordering in frontmatter leaves raw body <Item> order untouched
+  const ast1 = parseMdoAst(modeBDoc);
+  const reordered = spliceDecisionSelection(
+    modeBDoc,
+    "section_order",
+    ["context", "rollout", "threat_model", "architecture"],
+    ast1
+  );
+  assert.match(
+    reordered.output,
+    /selected: \[context, rollout, threat_model, architecture\]/
+  );
+  const bodySlice = reordered.output.slice(reordered.output.indexOf("<Permutation"));
+  assert.ok(
+    bodySlice.indexOf('<Item id="threat_model">') < bodySlice.indexOf('<Item id="rollout">')
+  );
+
+  // 2. Partial materialization: materialize only `slo` while keeping <Permutation>/<Item> interactive
+  const partialSlo = spliceMaterializeDecisions(reordered.output, {
+    parsedAst: parseMdoAst(reordered.output),
+    decisionIds: ["slo"],
+  });
+  assert.equal(partialSlo.isFullyMaterialized, false);
+  assert.match(partialSlo.output, /<Permutation id="section_order">/);
+  assert.match(partialSlo.output, /targeting \*\*p99 < 50ms\*\* across regions/);
+  assert.match(partialSlo.output, /Use edge cache replication\./);
+  assert.doesNotMatch(partialSlo.output, /<When expr=/);
+
+  // 3. Partial materialization: materialize only `section_order` while keeping nested <Decision id="slo" /> open
+  const partialPerm = spliceMaterializeDecisions(reordered.output, {
+    parsedAst: parseMdoAst(reordered.output),
+    decisionIds: ["section_order"],
+  });
+  assert.equal(partialPerm.isFullyMaterialized, false);
+  assert.doesNotMatch(partialPerm.output, /<Permutation/);
+  assert.doesNotMatch(partialPerm.output, /<\/?Item/);
+  assert.match(partialPerm.output, /<Decision id="slo" \/>/);
+  const outPerm = partialPerm.output;
+  assert.ok(outPerm.indexOf("## Context & Goals") < outPerm.indexOf("Transition note anchored between slot 1 and slot 2."));
+  assert.ok(outPerm.indexOf("Transition note anchored between slot 1 and slot 2.") < outPerm.indexOf("## Rollout Plan"));
+  assert.ok(outPerm.indexOf("## Rollout Plan") < outPerm.indexOf("## Threat Model"));
+  assert.ok(outPerm.indexOf("## Threat Model") < outPerm.indexOf("## Architecture"));
+
+  // 4. Full materialization unwraps everything cleanly and generates Decision Records with heading-derived labels
+  const fullMat = spliceMaterializeDecisions(reordered.output, {
+    parsedAst: parseMdoAst(reordered.output),
+    onlyLocked: false,
+  });
+  assert.equal(fullMat.isFullyMaterialized, true);
+  assert.doesNotMatch(fullMat.output, /<Permutation|<Item|<Decision|<When/);
+  assert.match(fullMat.output, /targeting \*\*p99 < 50ms\*\* across regions/);
+  assert.match(fullMat.output, /Use edge cache replication\./);
+  assert.match(
+    fullMat.output,
+    /### Decision — Document Section Order: Context & Goals → Rollout Plan → Threat Model → Architecture/
+  );
+  assert.match(fullMat.output, /- \*\*Confidence:\*\* 30%/);
+});
+

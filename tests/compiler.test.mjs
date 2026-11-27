@@ -5082,6 +5082,320 @@ Sequence: <Choice id="pipeline" />
   }
 });
 
+test("renderInteractiveHtml VM — Mode B <Permutation>/<Item> handle-only drag across stationary prose, nested dropdown, Outline toggle, and per-element popover anchoring", () => {
+  const modeBMdo = `---
+title: "Mode B Interactive Spec"
+version: "0.1.0"
+decisions:
+  slo:
+    label: "Latency SLO"
+    status: open
+    selected: p99_50ms
+    options:
+      p99_50ms:
+        label: "p99 < 50ms"
+      best_effort:
+        label: "Best-effort"
+  section_order:
+    label: "Document Section Order"
+    type: permutation
+    status: open
+    selected: null
+    confidence:
+      - order: [context, threat_model, architecture, rollout]
+        weight: 70
+      - order: [context, rollout, threat_model, architecture]
+        weight: 30
+    items: [context, threat_model, architecture, rollout]
+constraints:
+  - "section_order.context.pos == 1"
+  - "section_order.threat_model before section_order.architecture"
+---
+
+<Permutation id="section_order">
+  <Item id="context">
+  ## Context & Goals
+  Target <Decision id="slo" /> latency.
+  </Item>
+
+Stationary prose paragraph between slot 1 and slot 2.
+
+  <Item id="threat_model">
+  ## Threat Model
+  Trust boundaries.
+  </Item>
+  <Item id="architecture">
+  ## Architecture
+  Core services.
+  </Item>
+  <Item id="rollout">
+  ## Rollout Plan
+  Canary rollout.
+  </Item>
+</Permutation>
+`;
+
+  const html = renderInteractiveHtml(modeBMdo);
+  const scriptMatch = html.match(/<script>([\s\S]*?)<\/script>/);
+  assert.ok(scriptMatch);
+
+  /** @type {Record<string, Array<(event: any) => void>>} */
+  const docListeners = {};
+  const elements = new Map();
+  const makeClassList = (initial = []) => {
+    const set = new Set(initial);
+    return {
+      add: (...names) => names.forEach((n) => set.add(n)),
+      remove: (...names) => names.forEach((n) => set.delete(n)),
+      toggle: (name, force) => {
+        if (force === undefined) {
+          if (set.has(name)) {
+            set.delete(name);
+            return false;
+          }
+          set.add(name);
+          return true;
+        }
+        if (force) set.add(name);
+        else set.delete(name);
+        return Boolean(force);
+      },
+      contains: (name) => set.has(name),
+    };
+  };
+
+  let lastMenuAnchorRect = null;
+  const mockTriggerArch = {
+    classList: makeClassList(["mdo-boolean-menu-btn", "mdo-perm-menu-btn"]),
+    getAttribute(k) {
+      if (k === "data-decision-menu-trigger") return "section_order";
+      if (k === "data-perm-menu-item") return "architecture";
+      return null;
+    },
+    setAttribute() {},
+    getBoundingClientRect: () => ({ left: 40, right: 200, top: 320, bottom: 340 }),
+  };
+
+  const getEl = (id) => {
+    if (!elements.has(id)) {
+      elements.set(id, {
+        id,
+        textContent: "",
+        innerHTML: "",
+        value: "",
+        checked: false,
+        disabled: false,
+        style: {},
+        listeners: {},
+        classList: makeClassList(["hidden"]),
+        addEventListener(type, fn) {
+          this.listeners[type] = this.listeners[type] || [];
+          this.listeners[type].push(fn);
+        },
+        focus() {},
+        setAttribute() {},
+        getAttribute: () => null,
+        querySelectorAll: () => [],
+        getBoundingClientRect() {
+          if (id === "decision-menu") {
+            return { width: 260, height: 180 };
+          }
+          return { left: 20, right: 260, top: 40, bottom: 160 };
+        },
+      });
+    }
+    return elements.get(id);
+  };
+
+  const ctx = vm.createContext({
+    URLSearchParams,
+    navigator: { clipboard: { writeText: async () => {} } },
+    setTimeout,
+    clearTimeout,
+    console,
+    document: {
+      title: "",
+      getElementById: getEl,
+      querySelector(sel) {
+        if (sel === '[data-decision-menu-trigger="section_order"][data-perm-menu-item="architecture"]') {
+          return mockTriggerArch;
+        }
+        return null;
+      },
+      querySelectorAll: () => [],
+      addEventListener(type, fn) {
+        docListeners[type] = docListeners[type] || [];
+        docListeners[type].push(fn);
+      },
+    },
+    window: { innerWidth: 1024, innerHeight: 768, location: { search: "" }, addEventListener() {} },
+  });
+  vm.runInContext(scriptMatch[1], ctx);
+
+  const makeTarget = (attrs, selMatch) => {
+    const node = {
+      disabled: false,
+      classList: makeClassList(),
+      getAttribute: (k) => (Object.prototype.hasOwnProperty.call(attrs, k) ? attrs[k] : null),
+      setAttribute() {},
+      getBoundingClientRect: () => ({ left: 20, right: 180, top: 40, bottom: 70 }),
+      closest: (sel) => (sel === selMatch ? node : null),
+    };
+    return node;
+  };
+  const clickTarget = (target) => {
+    for (const fn of docListeners.click || []) {
+      fn({ target, preventDefault() {}, stopPropagation() {} });
+    }
+  };
+
+  // 1. Nested <Decision id="slo" /> pick works without altering permutation selection
+  clickTarget(makeTarget({ "data-pick-decision": "slo", "data-pick-option": "best_effort" }, "[data-pick-option]"));
+  assert.match(vm.runInContext("liveSource", ctx), /selected: best_effort/);
+  assert.match(vm.runInContext("liveSource", ctx), /selected: null/);
+
+  // 2. Outline toggle collapses section bodies to 1-line headings and toggles back
+  clickTarget(makeTarget({ "data-perm-outline-toggle": "section_order" }, "[data-perm-outline-toggle]"));
+  assert.match(elements.get("pane-interactive").innerHTML, /data-collapsed="true"/);
+  assert.match(elements.get("pane-interactive").innerHTML, /mdo-perm-block-outline-title/);
+  clickTarget(makeTarget({ "data-perm-outline-toggle": "section_order" }, "[data-perm-outline-toggle]"));
+  assert.match(elements.get("pane-interactive").innerHTML, /data-collapsed="false"/);
+  assert.match(elements.get("pane-interactive").innerHTML, /Trust boundaries\./);
+
+  // 3. Per-element ⋯ button anchors #decision-menu to the clicked item's trigger
+  const archMenuBtn = {
+    classList: makeClassList(["mdo-boolean-menu-btn", "mdo-perm-menu-btn"]),
+    getAttribute(k) {
+      if (k === "data-decision-menu-trigger") return "section_order";
+      if (k === "data-perm-menu-item") return "architecture";
+      return null;
+    },
+    closest: (sel) => (sel === "[data-decision-menu-trigger]" ? archMenuBtn : null),
+  };
+  clickTarget(archMenuBtn);
+  const menuEl = elements.get("decision-menu");
+  assert.equal(menuEl.classList.contains("hidden"), false);
+  assert.match(menuEl.innerHTML, /Context &amp; Goals → Threat Model → Architecture → Rollout Plan/);
+  lastMenuAnchorRect = menuEl.style.top;
+  assert.ok(lastMenuAnchorRect, "expected #decision-menu to be positioned relative to clicked item");
+
+  // Close menu via backdrop before drag test
+  clickTarget(makeTarget({}, "#menu-backdrop"));
+
+  // 4. Handle-only drag & interleaved reordering across stationary prose separator
+  const rowEls = ["context", "threat_model", "architecture", "rollout"].map((itemId, idx) => {
+    const posNode = { textContent: `#${idx + 1}` };
+    const r = {
+      classList: makeClassList(["mdo-perm-block-item"]),
+      parentNode: null,
+      nextSibling: null,
+      attrs: {
+        "data-perm-row": "section_order",
+        "data-perm-block-row": "section_order",
+        "data-perm-item": itemId,
+        "data-perm-index": String(idx),
+      },
+      hasAttribute(k) { return Object.prototype.hasOwnProperty.call(this.attrs, k); },
+      getAttribute(k) { return Object.prototype.hasOwnProperty.call(this.attrs, k) ? this.attrs[k] : null; },
+      setAttribute(k, v) { this.attrs[k] = String(v); },
+      removeAttribute(k) { delete this.attrs[k]; },
+      querySelector: (sel) => (sel === ".mdo-perm-block-pos" ? posNode : null),
+      querySelectorAll: () => [],
+      getBoundingClientRect: () => ({ top: idx * 50, height: 40, bottom: idx * 50 + 40 }),
+      closest: (sel) => {
+        if (sel === "[data-perm-row]" || sel === '[data-perm-row="section_order"]' || sel === "[data-perm-block-row]") {
+          return r;
+        }
+        if (sel === '[data-perm-list="section_order"]') return listEl;
+        return null;
+      },
+      _posNode: posNode,
+    };
+    return r;
+  });
+  const sepEl = {
+    classList: makeClassList(["mdo-perm-block-sep"]),
+    parentNode: null,
+    nextSibling: null,
+    attrs: { "data-perm-sep": "0" },
+    hasAttribute(k) { return Object.prototype.hasOwnProperty.call(this.attrs, k); },
+    getAttribute(k) { return Object.prototype.hasOwnProperty.call(this.attrs, k) ? this.attrs[k] : null; },
+    closest: () => null,
+  };
+  const listEl = {
+    classList: makeClassList(["mdo-permutation"]),
+    // Interleaved stationary separator between slot 0 and slot 1!
+    children: [rowEls[0], sepEl, rowEls[1], rowEls[2], rowEls[3]],
+    syncSiblings() {
+      for (let i = 0; i < this.children.length; i += 1) {
+        this.children[i].parentNode = this;
+        this.children[i].nextSibling = this.children[i + 1] || null;
+      }
+    },
+    insertBefore(node, ref) {
+      const oldIdx = this.children.indexOf(node);
+      if (oldIdx >= 0) this.children.splice(oldIdx, 1);
+      const refIdx = ref ? this.children.indexOf(ref) : -1;
+      if (refIdx >= 0) this.children.splice(refIdx, 0, node);
+      else this.children.push(node);
+      this.syncSiblings();
+    },
+    querySelectorAll: (sel) => {
+      if (sel.includes("data-perm-row")) return listEl.children.filter((c) => c.hasAttribute("data-perm-row"));
+      return [];
+    },
+    closest: (sel) => (sel === '[data-perm-list="section_order"]' ? listEl : null),
+  };
+  listEl.syncSiblings();
+
+  // Dragstart WITHOUT grabbing handle (no draggable="true") is ignored
+  for (const fn of docListeners.dragstart || []) {
+    fn({ target: rowEls[3], dataTransfer: { effectAllowed: "", setData() {} } });
+  }
+  assert.equal(listEl.classList.contains("mdo-perm-list-dragging"), false);
+
+  // Mousedown on handle enables draggable="true"
+  const handleTarget = {
+    closest(sel) {
+      if (sel === ".mdo-perm-block-handle") return handleTarget;
+      if (sel === "[data-perm-block-row]") return rowEls[3];
+      return null;
+    },
+  };
+  for (const fn of docListeners.mousedown || []) {
+    fn({ target: handleTarget });
+  }
+  assert.equal(rowEls[3].getAttribute("draggable"), "true");
+
+  for (const fn of docListeners.dragstart || []) {
+    fn({ target: rowEls[3], dataTransfer: { effectAllowed: "", setData() {} } });
+  }
+  assert.equal(listEl.classList.contains("mdo-perm-list-dragging"), true);
+
+  // Drag `rollout` (index 3) above `threat_model` (index 1, across stationary sepEl!)
+  for (const fn of docListeners.dragover || []) {
+    fn({ target: rowEls[1], clientY: 55, preventDefault() {}, dataTransfer: {} });
+  }
+  // sepEl stays anchored at index 1 while item slots become [context, rollout, threat_model, architecture]!
+  assert.equal(listEl.children[1], sepEl);
+  assert.deepEqual(
+    listEl.children.filter((c) => c.hasAttribute("data-perm-row")).map((r) => r.getAttribute("data-perm-item")),
+    ["context", "rollout", "threat_model", "architecture"]
+  );
+  assert.deepEqual(
+    listEl.children.filter((c) => c.hasAttribute("data-perm-row")).map((r) => r._posNode.textContent),
+    ["#1", "#2", "#3", "#4"]
+  );
+
+  for (const fn of docListeners.drop || []) {
+    fn({ target: rowEls[1], preventDefault() {}, stopPropagation() {} });
+  }
+  assert.match(vm.runInContext("liveSource", ctx), /selected: \[context, rollout, threat_model, architecture\]/);
+  // Raw body <Item> order remains untouched until Materialize
+  const liveBody = vm.runInContext("liveSource", ctx);
+  assert.ok(liveBody.indexOf('<Item id="threat_model">') < liveBody.indexOf('<Item id="rollout">'));
+});
+
 
 
 

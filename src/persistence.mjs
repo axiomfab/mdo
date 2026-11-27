@@ -14,6 +14,7 @@ import {
   isNumericDecision,
   isPermutationDecision,
   isValidPermutationSelection,
+  getDefaultSuggestedPermutation,
   isNumericDecisionValueValid,
 } from "./sat-solver.mjs";
 import { resolveChoiceValue } from "./rehype-mdo.mjs";
@@ -31,6 +32,8 @@ import {
  * @typedef {import("./ast-types.d.ts").WhenNode} WhenNode
  * @typedef {import("./ast-types.d.ts").ConstraintNode} ConstraintNode
  * @typedef {import("./ast-types.d.ts").ValueNode} ValueNode
+ * @typedef {import("./ast-types.d.ts").PermutationNode} PermutationNode
+ * @typedef {import("./ast-types.d.ts").PermutationItemNode} PermutationItemNode
  * @typedef {import("./ast-types.d.ts").OffsetEdit} OffsetEdit
  * @typedef {import("./ast-types.d.ts").ParsedMdoAstResult} ParsedMdoAstResult
  * @typedef {import("./ast-types.d.ts").ValidatedMdoMetadata} ValidatedMdoMetadata
@@ -610,6 +613,108 @@ function computeLineAwareRemovalSpan(rawSource, tagStart, tagEnd, minFloor, maxC
 }
 
 /**
+ * Computes outer (wrapper-tag-inclusive) and inner (content-only) byte/char spans for a paired MDO block node.
+ * @param {string} rawSource
+ * @param {WhenNode | PermutationNode | PermutationItemNode} node
+ * @param {number} minFloor
+ * @param {number} maxCeiling
+ * @returns {{ outerStart: number, outerEnd: number, contentStart: number, contentEnd: number }}
+ */
+function computeInnerBlockSpan(rawSource, node, minFloor, maxCeiling) {
+  const startOffset = node.position?.start?.offset;
+  const endOffset = node.position?.end?.offset;
+  if (typeof startOffset !== "number" || typeof endOffset !== "number") {
+    throw new Error(`CRITICAL: Block node '${node.type}' is missing exact source offsets.`);
+  }
+  const openStart = startOffset;
+  const openEnd = openStart + node.openRaw.length;
+  const closeEnd = endOffset;
+  const closeStart = closeEnd - node.closeRaw.length;
+
+  const firstChildStart =
+    node.children.length > 0 && typeof node.children[0].position?.start?.offset === "number"
+      ? Math.min(closeStart, /** @type {number} */ (node.children[0].position.start.offset))
+      : closeStart;
+
+  const openSpan = computeLineAwareRemovalSpan(rawSource, openStart, openEnd, minFloor, firstChildStart);
+
+  const lastChildEnd =
+    node.children.length > 0 &&
+    typeof node.children[node.children.length - 1].position?.end?.offset === "number"
+      ? Math.max(
+          openSpan.endOffset,
+          /** @type {number} */ (node.children[node.children.length - 1].position?.end?.offset)
+        )
+      : openSpan.endOffset;
+
+  const closeSpan = computeLineAwareRemovalSpan(rawSource, closeStart, closeEnd, lastChildEnd, maxCeiling);
+
+  return {
+    outerStart: openSpan.startOffset,
+    outerEnd: closeSpan.endOffset,
+    contentStart: openSpan.endOffset,
+    contentEnd: closeSpan.startOffset,
+  };
+}
+
+/**
+ * Applies materialization edits collected inside a bounded `[sliceStart, sliceEnd)` substring.
+ * @param {string} rawSource
+ * @param {MdastRootContent[]} nodes
+ * @param {Set<string>} targetSet
+ * @param {ValidatedMdoMetadata} metadata
+ * @param {ResolvedDecisionState} resolved
+ * @param {number} sliceStart
+ * @param {number} sliceEnd
+ * @param {boolean} allowUndecided
+ * @param {boolean} isFullyMaterialized
+ * @param {Record<string, string | number | string[] | null>} fixedForMaterialization
+ * @returns {string}
+ */
+function materializeBoundedSlice(
+  rawSource,
+  nodes,
+  targetSet,
+  metadata,
+  resolved,
+  sliceStart,
+  sliceEnd,
+  allowUndecided,
+  isFullyMaterialized,
+  fixedForMaterialization
+) {
+  const safeEnd = Math.max(sliceStart, sliceEnd);
+  const baseSlice = rawSource.slice(sliceStart, safeEnd);
+  if (nodes.length === 0) {
+    return baseSlice;
+  }
+  /** @type {OffsetEdit[]} */
+  const subEdits = [];
+  collectBodyMaterializationEdits(
+    rawSource,
+    nodes,
+    targetSet,
+    metadata,
+    resolved,
+    sliceStart,
+    safeEnd,
+    subEdits,
+    allowUndecided,
+    isFullyMaterialized,
+    fixedForMaterialization
+  );
+  if (subEdits.length === 0) {
+    return baseSlice;
+  }
+  const shiftedEdits = subEdits.map((edit) => ({
+    startOffset: edit.startOffset - sliceStart,
+    endOffset: edit.endOffset - sliceStart,
+    newText: edit.newText,
+  }));
+  return applyOffsetEdits(baseSlice, shiftedEdits);
+}
+
+/**
  * Finds the nearest valid `start.offset` among subsequent sibling mdast nodes, bounded by `maxCeiling`.
  * @param {Array<MdastRootContent>} children
  * @param {number} startIndex
@@ -904,6 +1009,178 @@ function collectBodyMaterializationEdits(
       continue;
     }
 
+    if (child.type === "permutation") {
+      const startOffset = child.position?.start?.offset;
+      const endOffset = child.position?.end?.offset;
+      if (typeof startOffset !== "number" || typeof endOffset !== "number") {
+        throw new Error(`CRITICAL: PermutationNode '${child.id}' is missing exact source offsets.`);
+      }
+
+      if (!targetSet.has(child.id)) {
+        const innerFloor = startOffset + child.openRaw.length;
+        const innerCeiling = endOffset - child.closeRaw.length;
+        collectBodyMaterializationEdits(
+          rawSource,
+          /** @type {MdastRootContent[]} */ (child.children),
+          targetSet,
+          metadata,
+          resolved,
+          innerFloor,
+          innerCeiling,
+          bodyEdits,
+          allowUndecided,
+          isFullyMaterialized,
+          fixedForMaterialization
+        );
+        cursorFloor = Math.max(cursorFloor, endOffset);
+        continue;
+      }
+
+      const optId = resolved.effectiveSelections[child.id];
+      if (!Array.isArray(optId) && !allowUndecided) {
+        throw new Error(
+          `CRITICAL: Cannot materialize permutation '${child.id}' because no order is selected or implied.`
+        );
+      }
+      const decDef = metadata.decisions[child.id];
+      const permBounds = resolved.permutationBounds?.[child.id];
+      const emitOrder = Array.isArray(optId)
+        ? optId
+        : (permBounds?.suggestedOrder ?? getDefaultSuggestedPermutation(decDef));
+
+      const permSpan = computeInnerBlockSpan(rawSource, child, cursorFloor, nextCeiling);
+      const permChildren = /** @type {MdastRootContent[]} */ (child.children);
+      /** @type {Array<{ node: PermutationItemNode, outerStart: number, outerEnd: number, content: string, childIndex: number }>} */
+      const slots = [];
+      let slotCursor = permSpan.contentStart;
+
+      for (let cIdx = 0; cIdx < permChildren.length; cIdx += 1) {
+        const permChild = permChildren[cIdx];
+        if (permChild.type !== "permutationItem") {
+          continue;
+        }
+        const itemCeiling = findNextStartOffset(permChildren, cIdx + 1, permSpan.contentEnd);
+        const itemSpan = computeInnerBlockSpan(rawSource, permChild, slotCursor, itemCeiling);
+        const itemContent = materializeBoundedSlice(
+          rawSource,
+          /** @type {MdastRootContent[]} */ (permChild.children),
+          targetSet,
+          metadata,
+          resolved,
+          itemSpan.contentStart,
+          itemSpan.contentEnd,
+          allowUndecided,
+          isFullyMaterialized,
+          fixedForMaterialization
+        );
+        slots.push({
+          node: permChild,
+          outerStart: itemSpan.outerStart,
+          outerEnd: itemSpan.outerEnd,
+          content: itemContent,
+          childIndex: cIdx,
+        });
+        slotCursor = Math.max(slotCursor, itemSpan.outerEnd);
+      }
+
+      /** @type {Map<string, string>} */
+      const itemContentById = new Map();
+      for (const slot of slots) {
+        itemContentById.set(slot.node.id, slot.content);
+      }
+
+      /** @type {string[]} */
+      const gaps = [];
+      for (let sIdx = 0; sIdx <= slots.length; sIdx += 1) {
+        const gapStart = sIdx === 0 ? permSpan.contentStart : slots[sIdx - 1].outerEnd;
+        const gapEnd = sIdx < slots.length ? slots[sIdx].outerStart : permSpan.contentEnd;
+        const startChildIdx = sIdx === 0 ? 0 : slots[sIdx - 1].childIndex + 1;
+        const endChildIdx = sIdx < slots.length ? slots[sIdx].childIndex : permChildren.length;
+        const gapNodes = permChildren.slice(startChildIdx, endChildIdx);
+        gaps.push(
+          materializeBoundedSlice(
+            rawSource,
+            gapNodes,
+            targetSet,
+            metadata,
+            resolved,
+            gapStart,
+            gapEnd,
+            allowUndecided,
+            isFullyMaterialized,
+            fixedForMaterialization
+          )
+        );
+      }
+
+      const eol = rawSource.includes("\r\n") ? "\r\n" : "\n";
+      /** @type {string[]} */
+      const orderedPieces = [];
+      for (let sIdx = 0; sIdx < gaps.length; sIdx += 1) {
+        if (gaps[sIdx]) {
+          orderedPieces.push(gaps[sIdx]);
+        }
+        if (sIdx < emitOrder.length) {
+          const itemId = emitOrder[sIdx];
+          const itemText = itemContentById.get(itemId);
+          if (itemText === undefined) {
+            throw new Error(
+              `CRITICAL: <Permutation id="${child.id}"> is missing <Item id="${itemId}"> during materialization.`
+            );
+          }
+          if (itemText) {
+            orderedPieces.push(itemText);
+          }
+        }
+      }
+
+      let assembled = "";
+      for (const piece of orderedPieces) {
+        if (
+          assembled.length > 0 &&
+          !assembled.endsWith("\n") &&
+          !piece.startsWith("\n") &&
+          !piece.startsWith("\r")
+        ) {
+          assembled += eol;
+        }
+        assembled += piece;
+      }
+
+      bodyEdits.push({
+        startOffset: permSpan.outerStart,
+        endOffset: permSpan.outerEnd,
+        newText: assembled,
+      });
+      cursorFloor = Math.max(cursorFloor, permSpan.outerEnd);
+      continue;
+    }
+
+    if (child.type === "permutationItem") {
+      const startOffset = child.position?.start?.offset;
+      const endOffset = child.position?.end?.offset;
+      if (typeof startOffset !== "number" || typeof endOffset !== "number") {
+        throw new Error(`CRITICAL: PermutationItemNode '${child.id}' is missing exact source offsets.`);
+      }
+      const innerFloor = startOffset + child.openRaw.length;
+      const innerCeiling = endOffset - child.closeRaw.length;
+      collectBodyMaterializationEdits(
+        rawSource,
+        /** @type {MdastRootContent[]} */ (child.children),
+        targetSet,
+        metadata,
+        resolved,
+        innerFloor,
+        innerCeiling,
+        bodyEdits,
+        allowUndecided,
+        isFullyMaterialized,
+        fixedForMaterialization
+      );
+      cursorFloor = Math.max(cursorFloor, endOffset);
+      continue;
+    }
+
     if ("children" in child && Array.isArray(child.children)) {
       const cStart = child.position?.start?.offset ?? cursorFloor;
       const cEnd = child.position?.end?.offset ?? nextCeiling;
@@ -1164,7 +1441,13 @@ export function spliceMaterializeDecisions(rawSource, options = {}) {
   }
 
   visit(tree, (node) => {
-    if (node.type === "decision" || node.type === "choice" || node.type === "value") {
+    if (
+      node.type === "decision" ||
+      node.type === "choice" ||
+      node.type === "value" ||
+      node.type === "permutation" ||
+      node.type === "permutationItem"
+    ) {
       if (typeof node.position?.start?.offset !== "number") {
         throw new Error(`CRITICAL: AST node '${node.type}' is missing source position offsets.`);
       }

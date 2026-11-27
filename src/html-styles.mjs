@@ -1652,6 +1652,183 @@ export function renderViewerStylesheet(options) {
       border-color: color-mix(in srgb, var(--success) 42%, transparent);
       font-weight: 600;
     }
+
+    /* Mode B: Reorderable Markdown Body Blocks (<Permutation> / <Item>, Option A) */
+    mdo-permutation.mdo-permutation {
+      display: block;
+      margin: 12px 0;
+    }
+    .mdo-perm-block-item {
+      position: relative;
+      display: block;
+      margin: 6px 0;
+      padding: 6px 10px 6px 12px;
+      border-top: 1px solid transparent;
+      border-right: 1px solid transparent;
+      border-bottom: 1px solid transparent;
+      border-left: 2px solid var(--mdo-border-strong);
+      border-radius: 0 var(--mdo-radius-sm) var(--mdo-radius-sm) 0;
+      background: transparent;
+      transition: border-color 120ms ease, background-color 120ms ease;
+    }
+    .mdo-perm-block-item-undecided {
+      border-left-color: var(--warning);
+    }
+    .mdo-perm-block-item-selected,
+    .mdo-perm-block-item-implied {
+      border-left-color: var(--success);
+    }
+    .mdo-perm-block-item-locked {
+      border-left-color: var(--mdo-border-strong);
+    }
+    .mdo-perm-block-item-conflict {
+      border-left-color: var(--error);
+    }
+    .mdo-perm-block-item-row-conflict {
+      background: color-mix(in srgb, var(--error) 8%, transparent);
+    }
+    .mdo-perm-block-item:hover,
+    .mdo-perm-block-item:focus-within {
+      background: color-mix(in srgb, var(--foreground) 3.5%, transparent);
+    }
+    .mdo-perm-block-item-row-conflict:hover,
+    .mdo-perm-block-item-row-conflict:focus-within {
+      background: color-mix(in srgb, var(--error) 12%, transparent);
+    }
+    .mdo-perm-list-dragging .mdo-perm-block-item {
+      border-top-color: var(--mdo-border-strong);
+      border-right-color: var(--mdo-border-strong);
+      border-bottom-color: var(--mdo-border-strong);
+      background: var(--mdo-card);
+    }
+    .mdo-perm-list-dragging .mdo-perm-block-item.mdo-perm-row-dragging {
+      border-top: 1px dashed var(--mdo-primary);
+      border-right: 1px dashed var(--mdo-primary);
+      border-bottom: 1px dashed var(--mdo-primary);
+      border-left: 2px dashed var(--mdo-primary);
+      background: color-mix(in srgb, var(--primary) 12%, var(--mdo-card));
+    }
+    .mdo-perm-block-sep {
+      transition: opacity 140ms ease;
+    }
+    .mdo-perm-block-sep > :first-child {
+      margin-top: 0;
+    }
+    .mdo-perm-block-sep > :last-child {
+      margin-bottom: 0;
+    }
+    .mdo-perm-list-dragging .mdo-perm-block-sep {
+      opacity: 0.5;
+    }
+    .mdo-perm-block-controls {
+      position: absolute;
+      top: 4px;
+      right: 6px;
+      z-index: 4;
+      display: inline-flex;
+      align-items: center;
+      gap: 3px;
+      padding: 2px 5px;
+      border-radius: var(--mdo-radius-sm);
+      border: 1px solid var(--mdo-border-strong);
+      background: var(--mdo-popover);
+      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.14);
+      font-family: var(--mdo-font-sans);
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 120ms ease;
+    }
+    .mdo-perm-block-item:hover .mdo-perm-block-controls,
+    .mdo-perm-block-item:focus-within .mdo-perm-block-controls,
+    .mdo-perm-list-dragging .mdo-perm-block-item .mdo-perm-block-controls,
+    .mdo-perm-block-item-persistent .mdo-perm-block-controls {
+      opacity: 1;
+      pointer-events: auto;
+    }
+    .mdo-perm-block-item-persistent:not(:hover):not(:focus-within) .mdo-perm-block-hover-only {
+      display: none;
+    }
+    .mdo-perm-block-item:hover .mdo-perm-move-group,
+    .mdo-perm-block-item:focus-within .mdo-perm-move-group {
+      opacity: 1;
+    }
+    .mdo-perm-block-handle {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      padding: 2px;
+      border-radius: var(--mdo-radius-xs);
+      color: var(--mdo-muted-fg);
+      cursor: grab;
+      user-select: none;
+    }
+    .mdo-perm-block-handle:hover {
+      color: var(--mdo-fg);
+      background: var(--mdo-hover);
+    }
+    .mdo-perm-block-handle:active {
+      cursor: grabbing;
+    }
+    .mdo-perm-block-pos {
+      font-family: var(--mdo-font-mono);
+      font-variant-numeric: tabular-nums;
+      font-size: 11px;
+      color: var(--mdo-muted-fg);
+      padding: 0 2px;
+    }
+    .mdo-perm-block-lock {
+      display: inline-flex;
+      align-items: center;
+      color: var(--mdo-muted-fg);
+    }
+    .mdo-perm-block-badge-conflict {
+      display: inline-flex;
+      align-items: center;
+      gap: 3px;
+      padding: 1px 5px;
+      border-radius: var(--mdo-radius-xs);
+      background: color-mix(in srgb, var(--error) 16%, transparent);
+      color: var(--error);
+    }
+    .mdo-perm-block-badge-conflict .mdo-perm-block-pos {
+      color: var(--error);
+      font-weight: 600;
+      padding: 0;
+    }
+    .mdo-perm-block-outline-btn {
+      padding: 3px 4px;
+      border-radius: var(--mdo-radius-xs);
+      color: var(--mdo-muted-fg);
+    }
+    .mdo-perm-block-outline-btn[aria-pressed="true"] {
+      color: var(--mdo-fg);
+      background: var(--mdo-hover);
+    }
+    .mdo-perm-block-confirm-btn {
+      height: 20px;
+      padding: 0 7px;
+      font-size: var(--mdo-text-xs);
+      background: var(--mdo-primary);
+      color: var(--mdo-primary-fg);
+      border-color: transparent;
+    }
+    .mdo-perm-block-body > :first-child {
+      margin-top: 0;
+    }
+    .mdo-perm-block-body > :last-child {
+      margin-bottom: 0;
+    }
+    .mdo-perm-block-outline-title {
+      display: block;
+      font-weight: 600;
+      color: var(--mdo-fg);
+      padding-right: 120px;
+    }
+    .mdo-perm-block-unmaterialize {
+      display: inline-block;
+      margin-top: 4px;
+      font-size: var(--mdo-text-xs);
+    }
     .mdo-materialized-value {
       font: inherit;
       font-weight: 600;

@@ -171,3 +171,81 @@ test("remarkConstraintGraph — failure path 2: rejects unknown decisions, optio
     { message: /CRITICAL:/ }
   );
 });
+
+test("remarkConstraintGraph — validates 1-to-1 <Permutation>/<Item> mapping and extracts leading heading labels", () => {
+  const modeBDoc = `---
+title: "Mode B Validation"
+version: "0.1.0"
+decisions:
+  section_order:
+    label: "Document Section Order"
+    type: permutation
+    status: open
+    selected: null
+    items: [context, threat_model, architecture]
+constraints:
+  - "section_order.context.pos == 1"
+  - "section_order.threat_model before section_order.architecture"
+---
+
+<Permutation id="section_order">
+  <Item id="context">
+  ## Context & Goals
+  Baseline goals.
+  </Item>
+  <Item id="threat_model">
+  ## Threat Model
+  Trust boundaries.
+  </Item>
+  <Item id="architecture">
+  ## Architecture
+  Core topology.
+  </Item>
+</Permutation>
+`;
+
+  const { file } = runGraphPipeline(modeBDoc);
+  const items = file.data.mdoMetadata.decisions.section_order.items;
+  assert.equal(items.context.label, "Context & Goals");
+  assert.equal(items.threat_model.label, "Threat Model");
+  assert.equal(items.architecture.label, "Architecture");
+  assert.ok(file.data.mdoConstraintGraph.referencedDecisions.includes("section_order"));
+
+  // Explicit Mode A labels take precedence over heading text
+  const explicitLabelDoc = modeBDoc.replace(
+    "    items: [context, threat_model, architecture]",
+    '    items:\n      context:\n        label: "Explicit Context"\n      threat_model:\n        label: "Threat Model"\n      architecture:\n        label: "Architecture"'
+  );
+  assert.equal(
+    runGraphPipeline(explicitLabelDoc).file.data.mdoMetadata.decisions.section_order.items.context.label,
+    "Explicit Context"
+  );
+
+  // Failure paths: unknown decision, non-permutation decision, unknown item, duplicate item, missing item
+  assert.throws(
+    () => runGraphPipeline(modeBDoc.replace('<Permutation id="section_order">', '<Permutation id="ghost">')),
+    { message: /references unknown decision 'ghost'/ }
+  );
+  assert.throws(
+    () =>
+      runGraphPipeline(
+        modeBDoc.replace(
+          '  section_order:',
+          '  other:\n    label: "Other"\n    status: open\n    selected: null\n    options:\n      a: { label: "A" }\n      b: { label: "B" }\n  section_order:'
+        ).replace('<Permutation id="section_order">', '<Permutation id="other">')
+      ),
+    { message: /requires decision 'other' to have type 'permutation'/ }
+  );
+  assert.throws(
+    () => runGraphPipeline(modeBDoc.replace('<Item id="rollout">', '<Item id="unknown">').replace('<Item id="architecture">', '<Item id="unknown_item">')),
+    { message: /references unknown item 'unknown_item'/ }
+  );
+  assert.throws(
+    () => runGraphPipeline(modeBDoc.replace('<Item id="architecture">', '<Item id="context">')),
+    { message: /Duplicate <Item id="context">/ }
+  );
+  assert.throws(
+    () => runGraphPipeline(modeBDoc.replace(/  <Item id="architecture">[\s\S]*?<\/Item>\n/, "")),
+    { message: /is missing <Item> block\(s\) for \[architecture\]/ }
+  );
+});

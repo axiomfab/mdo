@@ -224,10 +224,12 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
       sidecarFiles: Array.isArray(INITIAL.sidecarFiles) ? INITIAL.sidecarFiles : [],
       fileMenuOpen: false,
       materializedSet: new Set(),
+      collapsedPermutations: new Set(),
       highlightReactive: INITIAL.highlightReactiveDefault,
       activeTab: "interactive",
       showComments: Array.isArray(parsedAst.metadata.comments) && parsedAst.metadata.comments.length > 0,
       openMenuDecisionId: null,
+      openMenuItemId: null,
       openTriggerEl: null,
       hoveredOptionId: null,
       hoveredWhenBranch: null,
@@ -296,6 +298,7 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
         parsedAst = nextAst;
         state.activeFile = fileName;
         state.materializedSet = new Set();
+        state.collapsedPermutations = new Set();
         state.hoveredWhenBranch = null;
         state.openInlineWhens = new Set();
         state.findMatches = [];
@@ -577,6 +580,7 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
         prevTrigger.classList.remove("mdo-pill-active-trigger");
       }
       state.openMenuDecisionId = null;
+      state.openMenuItemId = null;
       state.openTriggerEl = null;
       hideHoverCard();
       clearInlineWhenPreviews();
@@ -1207,6 +1211,7 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
           metadata: parsedAst.metadata,
           resolved: parsedAst.constraintGraph.resolved,
           materializedSet: state.materializedSet,
+          collapsedPermutations: state.collapsedPermutations,
           highlightReactive: state.highlightReactive
         });
         state.hoveredWhenBranch = null;
@@ -1656,7 +1661,7 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
         pane.querySelectorAll('.mdo-decision-pill[data-decision-id="' + id + '"]').forEach((pillEl) => {
           if (attachHaloClass(pillEl, haloClass)) pulsedCount += 1;
         });
-        pane.querySelectorAll('.mdo-perm-card[data-decision-id="' + id + '"]').forEach((cardEl) => {
+        pane.querySelectorAll('.mdo-perm-card[data-decision-id="' + id + '"], .mdo-perm-block-item[data-perm-row="' + id + '"]').forEach((cardEl) => {
           if (attachHaloClass(cardEl, haloClass)) pulsedCount += 1;
         });
       }
@@ -2138,10 +2143,21 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
         ? e.target.closest("[data-perm-row]")
         : null;
       if (!rowEl) return;
-      const relatedRow = e.relatedTarget && typeof e.relatedTarget.closest === "function"
-        ? e.relatedTarget.closest("[data-perm-row]")
-        : null;
-      if (relatedRow === rowEl) return;
+      const isBlockRow = typeof rowEl.hasAttribute === "function" && rowEl.hasAttribute("data-perm-block-row");
+      if (isBlockRow) {
+        const inControls = e.target && typeof e.target.closest === "function"
+          ? e.target.closest(".mdo-perm-block-controls")
+          : null;
+        if (!inControls) {
+          hideHoverCard();
+          return;
+        }
+      } else {
+        const relatedRow = e.relatedTarget && typeof e.relatedTarget.closest === "function"
+          ? e.relatedTarget.closest("[data-perm-row]")
+          : null;
+        if (relatedRow === rowEl) return;
+      }
       const decId = rowEl.getAttribute("data-perm-row");
       const itemId = rowEl.getAttribute("data-perm-item");
       if (decId && itemId) {
@@ -2155,6 +2171,15 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
         ? e.target.closest("[data-perm-row]")
         : null;
       if (!rowEl) return;
+      if (typeof rowEl.hasAttribute === "function" && rowEl.hasAttribute("data-perm-block-row")) {
+        const relatedControls = e.relatedTarget && typeof e.relatedTarget.closest === "function"
+          ? e.relatedTarget.closest(".mdo-perm-block-controls")
+          : null;
+        if (!relatedControls) {
+          hideHoverCard();
+        }
+        return;
+      }
       const relatedRow = e.relatedTarget && typeof e.relatedTarget.closest === "function"
         ? e.relatedTarget.closest("[data-perm-row]")
         : null;
@@ -2172,6 +2197,13 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
         }
         const idxEl = typeof r.querySelector === "function" ? r.querySelector(".mdo-perm-index") : null;
         if (idxEl) idxEl.textContent = (idx + 1) + ".";
+        const posEl = typeof r.querySelector === "function" ? r.querySelector(".mdo-perm-block-pos") : null;
+        if (posEl) posEl.textContent = "#" + (idx + 1);
+        if (typeof r.querySelectorAll === "function") {
+          r.querySelectorAll("[data-perm-index]").forEach((btn) => {
+            if (typeof btn.setAttribute === "function") btn.setAttribute("data-perm-index", String(idx));
+          });
+        }
       });
     }
 
@@ -2182,13 +2214,46 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
       document.querySelectorAll(".mdo-perm-row-dragging").forEach((el) => {
         if (el.classList) el.classList.remove("mdo-perm-row-dragging");
       });
+      document.querySelectorAll('[data-perm-block-row][draggable="true"]').forEach((el) => {
+        if (typeof el.removeAttribute === "function") el.removeAttribute("draggable");
+      });
     }
+
+    document.addEventListener("mousedown", (e) => {
+      const handle = e.target && typeof e.target.closest === "function"
+        ? e.target.closest(".mdo-perm-block-handle")
+        : null;
+      if (!handle) return;
+      const rowEl = typeof handle.closest === "function" ? handle.closest("[data-perm-block-row]") : null;
+      if (!rowEl) return;
+      const decId = rowEl.getAttribute("data-perm-block-row");
+      const d = decId ? parsedAst.metadata.decisions[decId] : null;
+      if (!d || d.status === "locked") return;
+      if (typeof rowEl.setAttribute === "function") {
+        rowEl.setAttribute("draggable", "true");
+      }
+    });
+
+    document.addEventListener("mouseup", () => {
+      if (!dragPermState) {
+        document.querySelectorAll('[data-perm-block-row][draggable="true"]').forEach((el) => {
+          if (typeof el.removeAttribute === "function") el.removeAttribute("draggable");
+        });
+      }
+    });
 
     document.addEventListener("dragstart", (e) => {
       const rowEl = e.target && typeof e.target.closest === "function"
         ? e.target.closest("[data-perm-row]")
         : null;
       if (!rowEl) return;
+      if (
+        typeof rowEl.hasAttribute === "function" &&
+        rowEl.hasAttribute("data-perm-block-row") &&
+        rowEl.getAttribute("draggable") !== "true"
+      ) {
+        return;
+      }
       const decId = rowEl.getAttribute("data-perm-row");
       const itemId = rowEl.getAttribute("data-perm-item");
       const d = decId ? parsedAst.metadata.decisions[decId] : null;
@@ -2221,10 +2286,31 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
       if (targetRow && draggedEl && targetRow !== draggedEl && targetRow.parentNode === targetList) {
         const rect = typeof targetRow.getBoundingClientRect === "function" ? targetRow.getBoundingClientRect() : null;
         const insertAfter = rect ? (e.clientY > rect.top + rect.height / 2) : false;
-        const refNode = insertAfter ? targetRow.nextSibling : targetRow;
-        if (refNode !== draggedEl) {
+        const targetChildren = Array.from(targetList.children || []);
+        const slotMask = targetChildren.map((ch) =>
+          typeof ch.getAttribute === "function" && ch.getAttribute("data-perm-row") === dragPermState.decisionId
+        );
+        const currentRows = targetChildren.filter((_, idx) => slotMask[idx]);
+        const withoutDragged = currentRows.filter((el) => el !== draggedEl);
+        let insertIdx = withoutDragged.indexOf(targetRow);
+        if (insertIdx === -1) return;
+        if (insertAfter) insertIdx += 1;
+        const nextRows = withoutDragged.slice();
+        nextRows.splice(insertIdx, 0, draggedEl);
+        const isSameOrder = nextRows.length === currentRows.length && nextRows.every((el, idx) => el === currentRows[idx]);
+        if (!isSameOrder) {
+          let rowCursor = 0;
+          const desiredChildren = targetChildren.map((origChild, idx) =>
+            slotMask[idx] ? nextRows[rowCursor++] : origChild
+          );
           const prevTops = capturePermRowRects(dragPermState.decisionId, targetList);
-          targetList.insertBefore(draggedEl, refNode);
+          for (let i = 0; i < desiredChildren.length; i += 1) {
+            const desired = desiredChildren[i];
+            const currentAtIdx = targetList.children[i] || null;
+            if (currentAtIdx !== desired) {
+              targetList.insertBefore(desired, currentAtIdx);
+            }
+          }
           updateLivePermIndices(targetList);
           animatePermRowFlip(dragPermState.decisionId, prevTops, targetList, draggedEl);
         }
@@ -2304,6 +2390,21 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
         return;
       }
 
+      const permOutlineBtn = e.target.closest("[data-perm-outline-toggle]");
+      if (permOutlineBtn) {
+        const decId = permOutlineBtn.getAttribute("data-perm-outline-toggle");
+        if (decId) {
+          if (state.collapsedPermutations.has(decId)) {
+            state.collapsedPermutations.delete(decId);
+          } else {
+            state.collapsedPermutations.add(decId);
+          }
+          closeDecisionMenu();
+          renderAll();
+        }
+        return;
+      }
+
       const permPresetBtn = e.target.closest("[data-perm-preset]");
       if (permPresetBtn) {
         const decId = permPresetBtn.getAttribute("data-decision-id");
@@ -2364,14 +2465,18 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
       const boolMenuBtn = e.target.closest("[data-decision-menu-trigger]");
       if (boolMenuBtn) {
         const id = boolMenuBtn.getAttribute("data-decision-menu-trigger");
+        const menuItemId = boolMenuBtn.getAttribute("data-perm-menu-item");
         if (id) {
           if (state.openMenuDecisionId === id && state.openTriggerEl === boolMenuBtn) {
             closeDecisionMenu();
             renderAll();
           } else {
             renderAll();
-            const freshTarget = document.querySelector('[data-decision-menu-trigger="' + id + '"]') || boolMenuBtn;
-            openDecisionMenu(id, freshTarget);
+            state.openMenuItemId = menuItemId || null;
+            const freshTarget = menuItemId
+              ? document.querySelector('[data-decision-menu-trigger="' + id + '"][data-perm-menu-item="' + menuItemId + '"]')
+              : document.querySelector('[data-decision-menu-trigger="' + id + '"]');
+            openDecisionMenu(id, freshTarget || boolMenuBtn);
           }
         }
         return;
@@ -2465,6 +2570,7 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
           liveSource = INITIAL.rawSource;
           parsedAst = parseMdoAst(liveSource);
           state.materializedSet = new Set();
+          state.collapsedPermutations = new Set();
           state.hoveredWhenBranch = null;
           state.openInlineWhens = new Set();
           state.sourceError = null;
@@ -2511,9 +2617,13 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
               ...(nextStatus === "locked" && d.selected === null && eff !== null && eff !== undefined ? { selected: eff } : {})
             })
           );
+          const savedMenuItemId = state.openMenuItemId;
           renderAll();
           notifyHostSync(baseSource, edits);
-          const freshTrigger = document.querySelector('[data-decision-trigger="' + lockId + '"]');
+          state.openMenuItemId = savedMenuItemId;
+          const freshTrigger = savedMenuItemId
+            ? document.querySelector('[data-decision-menu-trigger="' + lockId + '"][data-perm-menu-item="' + savedMenuItemId + '"]')
+            : document.querySelector('[data-decision-trigger="' + lockId + '"]');
           if (freshTrigger) openDecisionMenu(lockId, freshTrigger);
           return;
         }

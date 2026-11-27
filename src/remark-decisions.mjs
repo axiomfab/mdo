@@ -23,11 +23,13 @@ import { parseValueFormat } from "./when-evaluator.mjs";
  * @typedef {import("./ast-types.d.ts").WhenNode} WhenNode
  * @typedef {import("./ast-types.d.ts").ConstraintNode} ConstraintNode
  * @typedef {import("./ast-types.d.ts").ValueNode} ValueNode
+ * @typedef {import("./ast-types.d.ts").PermutationNode} PermutationNode
+ * @typedef {import("./ast-types.d.ts").PermutationItemNode} PermutationItemNode
  * @typedef {import("./ast-types.d.ts").OffsetSpan} OffsetSpan
  */
 
 /**
- * @typedef {{ kind: "tag", tagName: "Decision" | "Choice" | "When" | "Constraint" | "Value", isClosing: boolean, isSelfClosing: boolean, attrText: string, raw: string, position: UnistPosition }} TagSegment
+ * @typedef {{ kind: "tag", tagName: "Decision" | "Choice" | "When" | "Constraint" | "Value" | "Permutation" | "Item", isClosing: boolean, isSelfClosing: boolean, attrText: string, raw: string, position: UnistPosition }} TagSegment
  * @typedef {{ kind: "slice", value: string, startPoint: UnistPoint, position: UnistPosition }} SliceSegment
  * @typedef {TagSegment | SliceSegment} NodeSegment
  * @typedef {MdastRootContent | TagSegment} ExpandedChild
@@ -45,7 +47,7 @@ const PHRASING_CONTAINERS = new Set([
   "tableCell",
 ]);
 const SKIP_NODE_TYPES = new Set(["code", "inlineCode", "yaml"]);
-const MDO_TAG_HINT_RE = /<\/?(?:Decision|Choice|When|Constraint|Value)\b/;
+const MDO_TAG_HINT_RE = /<\/?(?:Decision|Choice|When|Constraint|Value|Permutation|Item)\b/;
 
 const subMarkdownProcessor = unified().use(remarkParse).use(remarkGfm);
 
@@ -250,10 +252,10 @@ function scanSegments(value, basePoint, mode) {
 
     if (value[cursor] === "<") {
       const candidate = value.slice(cursor);
-      const tagStartMatch = /^<(\/?)(Decision|Choice|When|Constraint|Value)\b/.exec(candidate);
+      const tagStartMatch = /^<(\/?)(Decision|Choice|When|Constraint|Value|Permutation|Item)\b/.exec(candidate);
       if (tagStartMatch) {
         const isClosing = tagStartMatch[1] === "/";
-        const tagName = /** @type {"Decision" | "Choice" | "When" | "Constraint" | "Value"} */ (
+        const tagName = /** @type {"Decision" | "Choice" | "When" | "Constraint" | "Value" | "Permutation" | "Item"} */ (
           tagStartMatch[2]
         );
         const startPoint = pointAtRelativeIndex(value, cursor, basePoint);
@@ -288,10 +290,15 @@ function scanSegments(value, basePoint, mode) {
           inner = inner.slice(0, -1).trim();
         }
 
-        // In block HTML mode, only split out When tags OR standalone tags occupying their own line
+        // In block HTML mode, always split out paired block tags (When/Permutation/Item) or standalone tags occupying their own line
         // (and keep paired <Value>...</Value> splitting consistent across opening and closing tags).
         let shouldSplitHere = true;
-        if (mode.blockHtmlMode && tagName !== "When") {
+        if (
+          mode.blockHtmlMode &&
+          tagName !== "When" &&
+          tagName !== "Permutation" &&
+          tagName !== "Item"
+        ) {
           const prevChar = cursor > 0 ? value[cursor - 1] : "\n";
           const lineStartOk =
             prevChar === "\n" ||
@@ -503,6 +510,68 @@ function buildOpeningWhenNode(tag) {
 }
 
 /**
+ * Validates and constructs an open `PermutationNode` from an opening `<Permutation id="...">` tag segment.
+ * @param {TagSegment} tag
+ * @returns {PermutationNode}
+ */
+function buildOpeningPermutationNode(tag) {
+  const lineNumber = tag.position.start.line;
+  const attrs = parseTagAttributes(tag.attrText, lineNumber, "Permutation");
+  for (const key of Object.keys(attrs)) {
+    if (key !== "id") {
+      throw new Error(
+        `CRITICAL: Body line ${lineNumber}: Unsupported attribute '${key}' on <Permutation> (expected id="<decisionId>").`
+      );
+    }
+  }
+  if (typeof attrs.id !== "string" || !attrs.id.trim()) {
+    throw new Error(
+      `CRITICAL: Body line ${lineNumber}: <Permutation> requires a non-empty id="<decisionId>" attribute.`
+    );
+  }
+
+  return {
+    type: "permutation",
+    id: attrs.id.trim(),
+    openRaw: tag.raw,
+    closeRaw: "</Permutation>",
+    children: [],
+    position: tag.position,
+  };
+}
+
+/**
+ * Validates and constructs an open `PermutationItemNode` from an opening `<Item id="...">` tag segment.
+ * @param {TagSegment} tag
+ * @returns {PermutationItemNode}
+ */
+function buildOpeningPermutationItemNode(tag) {
+  const lineNumber = tag.position.start.line;
+  const attrs = parseTagAttributes(tag.attrText, lineNumber, "Item");
+  for (const key of Object.keys(attrs)) {
+    if (key !== "id") {
+      throw new Error(
+        `CRITICAL: Body line ${lineNumber}: Unsupported attribute '${key}' on <Item> (expected id="<itemId>").`
+      );
+    }
+  }
+  if (typeof attrs.id !== "string" || !attrs.id.trim()) {
+    throw new Error(
+      `CRITICAL: Body line ${lineNumber}: <Item> requires a non-empty id="<itemId>" attribute.`
+    );
+  }
+
+  return {
+    type: "permutationItem",
+    id: attrs.id.trim(),
+    openRaw: tag.raw,
+    closeRaw: "</Item>",
+    children: [],
+    position: tag.position,
+  };
+}
+
+/**
  * Expands a single `html` or `text` child node into typed segments and sub-parsed Markdown nodes.
  * @param {MdastRootContent} child
  * @param {boolean} isBlockContainer
@@ -695,7 +764,9 @@ function buildParagraphSlice(originalParagraph, slice, trimLeading, trimTrailing
     return null;
   }
 
-  const resolvedChildren = toParagraphPhrasingChildren(resolveExpandedItems(trimmed, rawSource));
+  const resolvedChildren = toParagraphPhrasingChildren(
+    resolveExpandedItems(trimmed, rawSource, { isBlockContainer: false })
+  );
   if (resolvedChildren.length === 0) {
     return null;
   }
@@ -713,7 +784,7 @@ function buildParagraphSlice(originalParagraph, slice, trimLeading, trimTrailing
 
 /**
  * Expands a `paragraph` inside a block container, lifting any unbalanced `<When>` / `</When>`
- * tags (CommonMark absorbs `</When>` into a preceding paragraph when no blank line precedes it).
+ * tags as well as all `<Permutation>` / `</Permutation>` / `<Item>` / `</Item>` block tags.
  * @param {MdastRootContent} paragraph
  * @param {string} rawSource
  * @returns {ExpandedChild[]}
@@ -740,7 +811,14 @@ function expandParagraphForBlockContainer(paragraph, rawSource) {
 
   for (let idx = 0; idx < items.length; idx += 1) {
     const item = items[idx];
-    if (!("kind" in item) || item.kind !== "tag" || item.tagName !== "When" || item.isSelfClosing) {
+    if (!("kind" in item) || item.kind !== "tag") {
+      continue;
+    }
+    if (item.tagName === "Permutation" || item.tagName === "Item") {
+      liftIndices.add(idx);
+      continue;
+    }
+    if (item.tagName !== "When" || item.isSelfClosing) {
       continue;
     }
     if (item.isClosing) {
@@ -758,7 +836,9 @@ function expandParagraphForBlockContainer(paragraph, rawSource) {
   }
 
   if (liftIndices.size === 0) {
-    paragraph.children = toParagraphPhrasingChildren(resolveExpandedItems(items, rawSource));
+    paragraph.children = toParagraphPhrasingChildren(
+      resolveExpandedItems(items, rawSource, { isBlockContainer: false })
+    );
     return [paragraph];
   }
 
@@ -806,21 +886,23 @@ function extractFallbackValueText(node) {
 }
 
 /**
- * Resolves balanced `<When>...</When>`, `<Value>...</Value>`, and self-closing tags from an expanded item sequence.
+ * Resolves balanced `<When>...</When>`, `<Permutation>...</Permutation>`, `<Item>...</Item>`, `<Value>...</Value>`, and self-closing tags from an expanded item sequence.
  * @param {ExpandedChild[]} flat
  * @param {string} rawSource
+ * @param {{ isBlockContainer?: boolean }} [context={}]
  * @returns {MdastRootContent[]}
  */
-function resolveExpandedItems(flat, rawSource) {
+function resolveExpandedItems(flat, rawSource, context = {}) {
+  const isBlockContainer = context.isBlockContainer === true;
   /** @type {MdastRootContent[]} */
   const output = [];
-  /** @type {Array<{ node: WhenNode, lineNumber: number }>} */
-  const whenStack = [];
+  /** @type {Array<{ kind: "when", node: WhenNode, lineNumber: number } | { kind: "permutation", node: PermutationNode, lineNumber: number } | { kind: "item", node: PermutationItemNode, lineNumber: number }>} */
+  const blockStack = [];
   /** @type {{ tag: TagSegment, lineNumber: number, format: string | undefined, contentParts: string[] } | null} */
   let valueOpen = null;
 
   const targetList = () =>
-    whenStack.length > 0 ? whenStack[whenStack.length - 1].node.children : output;
+    blockStack.length > 0 ? blockStack[blockStack.length - 1].node.children : output;
 
   for (const item of flat) {
     if (valueOpen !== null) {
@@ -905,6 +987,97 @@ function resolveExpandedItems(flat, rawSource) {
         continue;
       }
 
+      if (item.tagName === "Permutation") {
+        if (!isBlockContainer) {
+          throw new Error(
+            `CRITICAL: Body line ${lineNumber}: <Permutation> must be used as a block-level tag.`
+          );
+        }
+        if (item.isSelfClosing) {
+          throw new Error(
+            `CRITICAL: Body line ${lineNumber}: <Permutation> cannot be self-closing; wrap <Item> blocks with <Permutation id="...">...</Permutation>.`
+          );
+        }
+        if (item.isClosing) {
+          if (item.attrText.length > 0) {
+            throw new Error(
+              `CRITICAL: Body line ${lineNumber}: Closing </Permutation> tag must not contain attributes.`
+            );
+          }
+          const top = blockStack[blockStack.length - 1];
+          if (!top || top.kind !== "permutation") {
+            throw new Error(
+              `CRITICAL: Body line ${lineNumber}: Unexpected closing </Permutation> with no matching opening <Permutation>.`
+            );
+          }
+          blockStack.pop();
+          top.node.closeRaw = item.raw;
+          if (top.node.position) {
+            top.node.position = {
+              start: top.node.position.start,
+              end: item.position.end,
+            };
+          }
+          targetList().push(top.node);
+          continue;
+        }
+
+        if (blockStack.some((entry) => entry.kind === "permutation" || entry.kind === "item")) {
+          throw new Error(
+            `CRITICAL: Body line ${lineNumber}: <Permutation> cannot be nested inside another <Permutation> or <Item>.`
+          );
+        }
+        const permNode = buildOpeningPermutationNode(item);
+        blockStack.push({ kind: "permutation", node: permNode, lineNumber });
+        continue;
+      }
+
+      if (item.tagName === "Item") {
+        if (!isBlockContainer) {
+          throw new Error(
+            `CRITICAL: Body line ${lineNumber}: <Item> must be used as a block-level tag.`
+          );
+        }
+        if (item.isSelfClosing) {
+          throw new Error(
+            `CRITICAL: Body line ${lineNumber}: <Item> cannot be self-closing; wrap item content with <Item id="...">...</Item>.`
+          );
+        }
+        if (item.isClosing) {
+          if (item.attrText.length > 0) {
+            throw new Error(
+              `CRITICAL: Body line ${lineNumber}: Closing </Item> tag must not contain attributes.`
+            );
+          }
+          const top = blockStack[blockStack.length - 1];
+          if (!top || top.kind !== "item") {
+            throw new Error(
+              `CRITICAL: Body line ${lineNumber}: Unexpected closing </Item> with no matching opening <Item>.`
+            );
+          }
+          blockStack.pop();
+          top.node.closeRaw = item.raw;
+          if (top.node.position) {
+            top.node.position = {
+              start: top.node.position.start,
+              end: item.position.end,
+            };
+          }
+          targetList().push(top.node);
+          continue;
+        }
+
+        const top = blockStack[blockStack.length - 1];
+        if (!top || top.kind !== "permutation") {
+          throw new Error(
+            `CRITICAL: Body line ${lineNumber}: <Item> must be a direct child of <Permutation>.`
+          );
+        }
+        const itemNode = buildOpeningPermutationItemNode(item);
+        blockStack.push({ kind: "item", node: itemNode, lineNumber });
+        continue;
+      }
+
       if (item.tagName !== "When") {
         targetList().push(buildSelfClosingTagNode(item));
         continue;
@@ -921,27 +1094,26 @@ function resolveExpandedItems(flat, rawSource) {
             `CRITICAL: Body line ${lineNumber}: Closing </When> tag must not contain attributes.`
           );
         }
-        if (whenStack.length === 0) {
+        const top = blockStack[blockStack.length - 1];
+        if (!top || top.kind !== "when") {
           throw new Error(
             `CRITICAL: Body line ${lineNumber}: Unexpected closing </When> with no matching opening <When>.`
           );
         }
-        const completed = whenStack.pop();
-        if (completed) {
-          completed.node.closeRaw = item.raw;
-          if (completed.node.position) {
-            completed.node.position = {
-              start: completed.node.position.start,
-              end: item.position.end,
-            };
-          }
-          targetList().push(completed.node);
+        blockStack.pop();
+        top.node.closeRaw = item.raw;
+        if (top.node.position) {
+          top.node.position = {
+            start: top.node.position.start,
+            end: item.position.end,
+          };
         }
+        targetList().push(top.node);
         continue;
       }
 
       const whenNode = buildOpeningWhenNode(item);
-      whenStack.push({ node: whenNode, lineNumber });
+      blockStack.push({ kind: "when", node: whenNode, lineNumber });
       continue;
     }
 
@@ -954,8 +1126,18 @@ function resolveExpandedItems(flat, rawSource) {
     );
   }
 
-  if (whenStack.length > 0) {
-    const unclosed = whenStack[whenStack.length - 1];
+  if (blockStack.length > 0) {
+    const unclosed = blockStack[blockStack.length - 1];
+    if (unclosed.kind === "permutation") {
+      throw new Error(
+        `CRITICAL: Body line ${unclosed.lineNumber}: Unclosed <Permutation id="${unclosed.node.id}"> block (missing </Permutation>).`
+      );
+    }
+    if (unclosed.kind === "item") {
+      throw new Error(
+        `CRITICAL: Body line ${unclosed.lineNumber}: Unclosed <Item id="${unclosed.node.id}"> block (missing </Item>).`
+      );
+    }
     throw new Error(
       `CRITICAL: Body line ${unclosed.lineNumber}: Unclosed <When expr="${unclosed.node.expression}"> block (missing </When>).`
     );
@@ -994,7 +1176,9 @@ function transformContainer(container, isBlockContainer, rawSource) {
     flat.push(...expanded);
   }
 
-  container.children = /** @type {never} */ (resolveExpandedItems(flat, rawSource));
+  container.children = /** @type {never} */ (
+    resolveExpandedItems(flat, rawSource, { isBlockContainer })
+  );
 }
 
 /**

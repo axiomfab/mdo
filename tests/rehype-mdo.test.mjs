@@ -1158,3 +1158,128 @@ Inline paragraph <Decision id="pipeline" /> and summary <Choice id="pipeline" />
   assert.match(fPos, /TLS Termination \(pos\)/);
 });
 
+test("renderMdastToHtml — renders Mode B <Permutation>/<Item> Option A blocks without top header, with per-element controls, stationary prose, Outline fold, and Materialized unwrap", () => {
+  const modeBDoc = `---
+title: "Mode B HAST Spec"
+decisions:
+  slo:
+    label: "Latency SLO"
+    status: open
+    selected: p99_50ms
+    options:
+      p99_50ms:
+        label: "p99 < 50ms"
+      best_effort:
+        label: "Best-effort"
+  section_order:
+    label: "Document Section Order"
+    type: permutation
+    status: open
+    selected: null
+    items: [context, threat_model, architecture, rollout]
+constraints:
+  - "section_order.context.pos == 1"
+  - "section_order.threat_model before section_order.architecture"
+---
+
+<Permutation id="section_order">
+  <Item id="context">
+  ## Context & Goals
+  Target <Decision id="slo" /> latency.
+  </Item>
+
+Transition paragraph stays stationary here.
+
+  <Item id="threat_model">
+  ## Threat Model
+  Trust boundaries.
+  </Item>
+  <Item id="architecture">
+  ## Architecture
+  Core services.
+  </Item>
+  <Item id="rollout">
+  ## Rollout Plan
+  Canary traffic.
+  </Item>
+</Permutation>
+`;
+
+  const parsed = parseMdoAst(modeBDoc);
+  const calmHtml = renderMdastToHtml(parsed.tree, {
+    metadata: parsed.metadata,
+    resolved: parsed.constraintGraph.resolved,
+    highlightReactive: false,
+  });
+
+  // No top container header ("Section Order · Suggested" removed per Option A design)
+  assert.doesNotMatch(calmHtml, /mdo-perm-header/);
+  assert.match(calmHtml, /<mdo-permutation[^>]*data-decision-id="section_order"[^>]*data-perm-mode="block"/);
+
+  // Per-element controls on every <mdo-perm-item> (handle without static draggable="true", move, outline, confirm, ⋯ menu)
+  const items = Array.from(calmHtml.matchAll(/<mdo-perm-item\b[^>]*>/g)).map((m) => m[0]);
+  assert.equal(items.length, 4);
+  for (const tag of items) {
+    assert.doesNotMatch(tag, /draggable="true"/);
+  }
+  assert.match(calmHtml, /class="mdo-perm-block-handle"/);
+  assert.match(calmHtml, /data-perm-outline-toggle="section_order"/);
+  assert.match(calmHtml, /data-perm-confirm="section_order"/);
+  assert.match(calmHtml, /data-decision-menu-trigger="section_order"[^>]*data-perm-menu-item="context"/);
+  assert.match(calmHtml, /data-decision-menu-trigger="section_order"[^>]*data-perm-menu-item="threat_model"/);
+  assert.match(calmHtml, /data-decision-menu-trigger="section_order"[^>]*data-perm-menu-item="architecture"/);
+  assert.match(calmHtml, /data-decision-menu-trigger="section_order"[^>]*data-perm-menu-item="rollout"/);
+
+  // Stationary intervening prose rendered inside .mdo-perm-block-sep
+  assert.match(calmHtml, /<div class="mdo-perm-block-sep" data-perm-sep="0"><p class="mdo-prose-p">Transition paragraph stays stationary here\.<\/p><\/div>/);
+  // Nested <Decision id="slo" /> remains interactive inside Item #1
+  assert.match(calmHtml, /data-decision-id="slo"/);
+
+  // Reactive highlight surfaces pinned #1 for context and #2–3 / #3–4 bounds badges
+  const reactiveHtml = renderMdastToHtml(parsed.tree, {
+    metadata: parsed.metadata,
+    resolved: parsed.constraintGraph.resolved,
+    highlightReactive: true,
+  });
+  assert.match(reactiveHtml, /class="mdo-perm-pin-badge"[^>]*>[\s\S]*?#1<\/span>/);
+  assert.match(reactiveHtml, /class="mdo-perm-bounds-badge"[^>]*>#2–3<\/span>/);
+  assert.match(reactiveHtml, /class="mdo-perm-bounds-badge"[^>]*>#3–4<\/span>/);
+
+  // Outline collapsed view renders heading-derived 1-line labels
+  const collapsedHtml = renderMdastToHtml(parsed.tree, {
+    metadata: parsed.metadata,
+    resolved: parsed.constraintGraph.resolved,
+    collapsedPermutations: new Set(["section_order"]),
+  });
+  assert.match(collapsedHtml, /data-collapsed="true"/);
+  assert.match(collapsedHtml, /<span class="mdo-perm-block-outline-title">Context (?:&amp;|&#x26;) Goals<\/span>/);
+  assert.match(collapsedHtml, /<span class="mdo-perm-block-outline-title">Threat Model<\/span>/);
+  assert.doesNotMatch(collapsedHtml, /Trust boundaries\./);
+
+  // Conflict state highlights offending block item with persistent conflict badge
+  const parsedConflict = parseMdoAst(modeBDoc, {
+    overrides: { section_order: ["context", "architecture", "threat_model", "rollout"] },
+  });
+  const conflictHtml = renderMdastToHtml(parsedConflict.tree, {
+    metadata: parsedConflict.metadata,
+    resolved: parsedConflict.constraintGraph.resolved,
+  });
+  assert.match(conflictHtml, /mdo-perm-block-item-conflict/);
+  assert.match(conflictHtml, /mdo-perm-block-item-row-conflict/);
+  assert.match(conflictHtml, /mdo-perm-block-badge-conflict/);
+
+  // Materialized state unwraps blocks in resolved order and includes Re-open button
+  const parsedOrdered = parseMdoAst(modeBDoc, {
+    overrides: { section_order: ["context", "rollout", "threat_model", "architecture"] },
+  });
+  const matHtml = renderMdastToHtml(parsedOrdered.tree, {
+    metadata: parsedOrdered.metadata,
+    resolved: parsedOrdered.constraintGraph.resolved,
+    materializedSet: new Set(["section_order"]),
+  });
+  assert.match(matHtml, /data-materialized="true"/);
+  assert.doesNotMatch(matHtml, /mdo-perm-block-controls/);
+  assert.ok(matHtml.indexOf("Rollout Plan") < matHtml.indexOf("Threat Model"));
+  assert.match(matHtml, /data-unmaterialize="section_order"/);
+});
+

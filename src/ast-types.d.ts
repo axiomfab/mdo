@@ -84,6 +84,26 @@ export interface ValueNode extends UnistNode {
   data?: MdoHastData;
 }
 
+export interface PermutationItemNode extends UnistParent {
+  type: "permutationItem";
+  id: string;
+  openRaw: string;
+  closeRaw: string;
+  children: Array<RootContent | PhrasingContent>;
+  position?: Position;
+  data?: MdoHastData;
+}
+
+export interface PermutationNode extends UnistParent {
+  type: "permutation";
+  id: string;
+  openRaw: string;
+  closeRaw: string;
+  children: Array<RootContent | PhrasingContent>;
+  position?: Position;
+  data?: MdoHastData;
+}
+
 export interface ValueEvaluationResult {
   status: "resolved" | "range";
   value: number | null;
@@ -94,7 +114,14 @@ export interface ValueEvaluationResult {
   pendingDecisions: string[];
 }
 
-export type MdoMdastNode = DecisionNode | ChoiceNode | WhenNode | ConstraintNode | ValueNode;
+export type MdoMdastNode =
+  | DecisionNode
+  | ChoiceNode
+  | WhenNode
+  | ConstraintNode
+  | ValueNode
+  | PermutationItemNode
+  | PermutationNode;
 
 export interface OffsetSpan {
   startOffset: number;
@@ -284,6 +311,7 @@ export interface HastRenderOptions {
   metadata?: ValidatedMdoMetadata;
   resolved?: ResolvedDecisionState;
   materializedSet?: Set<string>;
+  collapsedPermutations?: Set<string>;
   highlightReactive?: boolean;
   includeInactiveWhen?: boolean;
   applyTheme?: boolean;
@@ -300,6 +328,8 @@ declare module "mdast" {
     when: WhenNode;
     constraint: ConstraintNode;
     value: ValueNode;
+    permutationItem: PermutationItemNode;
+    permutation: PermutationNode;
   }
 
   interface PhrasingContentMap {
@@ -313,6 +343,8 @@ declare module "mdast" {
   interface BlockContentMap {
     when: WhenNode;
     constraint: ConstraintNode;
+    permutationItem: PermutationItemNode;
+    permutation: PermutationNode;
   }
 }
 
