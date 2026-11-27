@@ -385,3 +385,103 @@ test("remarkDecisions — keeps inline <Value> inside block-level <When> list it
   assert.equal(standaloneWhen.children[0].type, "value");
   assert.equal(standaloneWhen.children[0].expression, "sum(cost_usd)");
 });
+
+test("remarkDecisions — parses <Permutation> / <Item> body blocks with intervening prose, nested MDO tags, and skip zones", () => {
+  const doc = [
+    "# Section Reordering",
+    "",
+    "<Permutation id=\"section_order\">",
+    "  <Item id=\"context\">",
+    "  ## Context & Goals",
+    "  Latency target: <Decision id=\"slo\" />.",
+    "  </Item>",
+    "",
+    "Transition prose anchored between slots.",
+    "",
+    "  <Item id=\"architecture\">",
+    "  ## Architecture",
+    "  <When expr=\"slo == tight\">",
+    "  Strict p99 budget enabled.",
+    "  </When>",
+    "  </Item>",
+    "</Permutation>",
+    "",
+    "```mdo",
+    "<Permutation id=\"ignored_in_fence\">",
+    "  <Item id=\"a\">Ignored</Item>",
+    "</Permutation>",
+    "```",
+    "",
+    "Inline code `<Permutation id=\"ignored_inline\">` stays literal.",
+  ].join("\n");
+
+  const { tree } = parseWithRemarkDecisions(doc);
+  const permNodes = tree.children.filter((n) => n.type === "permutation");
+  assert.equal(permNodes.length, 1);
+  const perm = permNodes[0];
+  assert.equal(perm.id, "section_order");
+  assert.equal(perm.children.length, 3);
+  assert.equal(perm.children[0].type, "permutationItem");
+  assert.equal(perm.children[0].id, "context");
+  assert.equal(perm.children[1].type, "paragraph");
+  assert.equal(perm.children[2].type, "permutationItem");
+  assert.equal(perm.children[2].id, "architecture");
+
+  // Nested <Decision /> inside <Item id="context"> and <When> inside <Item id="architecture">
+  /** @type {string[]} */
+  const nestedDecisions = [];
+  visit(perm.children[0], "decision", (d) => {
+    nestedDecisions.push(d.id);
+  });
+  assert.deepEqual(nestedDecisions, ["slo"]);
+  assert.equal(perm.children[2].children[1].type, "when");
+
+  // Exact offsets cover opening <Permutation> through closing </Permutation>
+  const sliced = doc.slice(perm.position.start.offset, perm.position.end.offset);
+  assert.match(sliced, /^<Permutation id="section_order">/);
+  assert.match(sliced, /<\/Permutation>$/);
+});
+
+test("remarkDecisions — rejects malformed, nested, unclosed, and non-block <Permutation> / <Item> tags", () => {
+  const wrapBody = (body) => `---\ntitle: "T"\nversion: "1.0"\ndecisions: {}\n---\n${body}\n`;
+
+  assert.throws(() => parseWithRemarkDecisions(wrapBody('<Permutation id="p" />')), {
+    message: /<Permutation> cannot be self-closing/,
+  });
+  assert.throws(() => parseWithRemarkDecisions(wrapBody('<Permutation id="p"><Item id="a" /></Permutation>')), {
+    message: /<Item> cannot be self-closing/,
+  });
+  assert.throws(() => parseWithRemarkDecisions(wrapBody('<Permutation><Item id="a">A</Item></Permutation>')), {
+    message: /<Permutation> requires a non-empty id=/,
+  });
+  assert.throws(() => parseWithRemarkDecisions(wrapBody('<Permutation id="p" extra="1"><Item id="a">A</Item></Permutation>')), {
+    message: /Unsupported attribute 'extra' on <Permutation>/,
+  });
+  assert.throws(() => parseWithRemarkDecisions(wrapBody('<Permutation id="p"><Item id="a" extra="1">A</Item></Permutation>')), {
+    message: /Unsupported attribute 'extra' on <Item>/,
+  });
+  assert.throws(() => parseWithRemarkDecisions(wrapBody('<Item id="a">\nA\n</Item>')), {
+    message: /<Item> must be a direct child of <Permutation>/,
+  });
+  assert.throws(
+    () => parseWithRemarkDecisions(wrapBody('<Permutation id="p">\n<When expr="a == b">\n<Item id="a">A</Item>\n</When>\n</Permutation>')),
+    { message: /<Item> must be a direct child of <Permutation>/ }
+  );
+  assert.throws(
+    () => parseWithRemarkDecisions(wrapBody('<Permutation id="p">\n<Item id="a">\n<Item id="b">B</Item>\n</Item>\n</Permutation>')),
+    { message: /<Item> must be a direct child of <Permutation>/ }
+  );
+  assert.throws(
+    () => parseWithRemarkDecisions(wrapBody('<Permutation id="p1">\n<Permutation id="p2"></Permutation>\n</Permutation>')),
+    { message: /<Permutation> cannot be nested/ }
+  );
+  assert.throws(() => parseWithRemarkDecisions(wrapBody('<Permutation id="p">\n<Item id="a">\nA\n</Item>')), {
+    message: /Unclosed <Permutation id="p">/,
+  });
+  assert.throws(() => parseWithRemarkDecisions(wrapBody('<Permutation id="p">\n<Item id="a">\nA\n</Permutation>')), {
+    message: /Unexpected closing <\/Permutation>/,
+  });
+  assert.throws(() => parseWithRemarkDecisions(wrapBody('# Heading <Permutation id="p">')), {
+    message: /<Permutation> must be used as a block-level tag/,
+  });
+});

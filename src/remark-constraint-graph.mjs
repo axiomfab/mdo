@@ -13,6 +13,7 @@ import {
   parseValueExpr,
   compileMdoClauses,
   collectConstraintDecisionIds,
+  isPermutationDecision,
 } from "./sat-solver.mjs";
 
 /**
@@ -23,10 +24,46 @@ import {
  * @typedef {import("./ast-types.d.ts").WhenNode} WhenNode
  * @typedef {import("./ast-types.d.ts").ConstraintNode} ConstraintNode
  * @typedef {import("./ast-types.d.ts").ValueNode} ValueNode
+ * @typedef {import("./ast-types.d.ts").PermutationNode} PermutationNode
+ * @typedef {import("./ast-types.d.ts").PermutationItemNode} PermutationItemNode
  * @typedef {import("./ast-types.d.ts").ValidatedMdoMetadata} ValidatedMdoMetadata
  * @typedef {import("./ast-types.d.ts").MdoConstraintGraph} MdoConstraintGraph
  * @typedef {import("./ast-types.d.ts").ConstraintGraphAstNodeEntry} ConstraintGraphAstNodeEntry
  */
+
+/**
+ * Extracts concatenated plain text from an mdast node tree.
+ * @param {unknown} node
+ * @returns {string}
+ */
+function extractPlainText(node) {
+  if (!isPlainObject(node)) {
+    return "";
+  }
+  if (typeof node.value === "string") {
+    return node.value;
+  }
+  if (Array.isArray(node.children)) {
+    return node.children.map(extractPlainText).join("");
+  }
+  return "";
+}
+
+/**
+ * Extracts a heading title when the first child of `<Item>` is a Markdown heading.
+ * @param {PermutationItemNode} itemNode
+ * @returns {string}
+ */
+function extractLeadingHeadingText(itemNode) {
+  if (!Array.isArray(itemNode.children) || itemNode.children.length === 0) {
+    return "";
+  }
+  const first = itemNode.children[0];
+  if (!first || first.type !== "heading") {
+    return "";
+  }
+  return extractPlainText(first).trim();
+}
 
 /**
  * Checks whether a value is a non-null plain object.
@@ -90,6 +127,8 @@ export function remarkConstraintGraph(options = {}) {
     const astNodes = [];
     /** @type {string[]} */
     const bodyConstraintExprs = [];
+    /** @type {Map<string, Record<string, string>>} */
+    const headingLabelOverrides = new Map();
     let sawFrontmatterConstraintNodes = false;
 
     visit(tree, (node) => {
@@ -103,6 +142,72 @@ export function remarkConstraintGraph(options = {}) {
           );
         }
         referencedSet.add(decNode.id);
+        return;
+      }
+
+      if (node.type === "permutation") {
+        const permNode = /** @type {PermutationNode} */ (node);
+        const decDef = validatedMeta.decisions[permNode.id];
+        if (!decDef) {
+          throw new Error(
+            `CRITICAL: Body line ${line}: <Permutation id="${permNode.id}"> references unknown decision '${permNode.id}'.`
+          );
+        }
+        if (!isPermutationDecision(decDef) || !decDef.items) {
+          throw new Error(
+            `CRITICAL: Body line ${line}: <Permutation id="${permNode.id}"> requires decision '${permNode.id}' to have type 'permutation'.`
+          );
+        }
+        const declaredIds = Object.keys(decDef.items);
+        /** @type {Set<string>} */
+        const seenItemIds = new Set();
+        /** @type {Record<string, string>} */
+        const labelMap = {};
+
+        for (const child of permNode.children) {
+          if (child.type !== "permutationItem") {
+            continue;
+          }
+          const itemLine = child.position?.start?.line ?? line;
+          if (!Object.prototype.hasOwnProperty.call(decDef.items, child.id)) {
+            throw new Error(
+              `CRITICAL: Body line ${itemLine}: <Item id="${child.id}"> inside <Permutation id="${permNode.id}"> references unknown item '${child.id}'.`
+            );
+          }
+          if (seenItemIds.has(child.id)) {
+            throw new Error(
+              `CRITICAL: Body line ${itemLine}: Duplicate <Item id="${child.id}"> inside <Permutation id="${permNode.id}">.`
+            );
+          }
+          seenItemIds.add(child.id);
+
+          const itemCfg = decDef.items[child.id];
+          if (
+            itemCfg &&
+            itemCfg.label === child.id &&
+            !itemCfg.summary &&
+            itemCfg.details.length === 0 &&
+            itemCfg.pros.length === 0 &&
+            itemCfg.cons.length === 0
+          ) {
+            const headingText = extractLeadingHeadingText(child);
+            if (headingText) {
+              labelMap[child.id] = headingText;
+            }
+          }
+        }
+
+        const missingIds = declaredIds.filter((id) => !seenItemIds.has(id));
+        if (missingIds.length > 0) {
+          throw new Error(
+            `CRITICAL: Body line ${line}: <Permutation id="${permNode.id}"> is missing <Item> block(s) for [${missingIds.join(", ")}].`
+          );
+        }
+
+        if (Object.keys(labelMap).length > 0) {
+          headingLabelOverrides.set(permNode.id, labelMap);
+        }
+        referencedSet.add(permNode.id);
         return;
       }
 
@@ -190,9 +295,25 @@ export function remarkConstraintGraph(options = {}) {
       }
     }
 
+    const mergedDecisions = { ...validatedMeta.decisions };
+    for (const [permId, labelMap] of headingLabelOverrides.entries()) {
+      const origDec = mergedDecisions[permId];
+      if (!origDec || !origDec.items) {
+        continue;
+      }
+      const nextItems = { ...origDec.items };
+      for (const [itemId, headingLabel] of Object.entries(labelMap)) {
+        if (nextItems[itemId]) {
+          nextItems[itemId] = { ...nextItems[itemId], label: headingLabel };
+        }
+      }
+      mergedDecisions[permId] = { ...origDec, items: nextItems };
+    }
+
     /** @type {ValidatedMdoMetadata} */
     const mergedMeta = {
       ...validatedMeta,
+      decisions: mergedDecisions,
       constraints: expressions,
     };
 

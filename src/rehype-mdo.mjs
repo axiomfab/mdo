@@ -39,6 +39,8 @@ import {
  * @typedef {import("./ast-types.d.ts").WhenNode} WhenNode
  * @typedef {import("./ast-types.d.ts").ConstraintNode} ConstraintNode
  * @typedef {import("./ast-types.d.ts").ValueNode} ValueNode
+ * @typedef {import("./ast-types.d.ts").PermutationNode} PermutationNode
+ * @typedef {import("./ast-types.d.ts").PermutationItemNode} PermutationItemNode
  * @typedef {import("./ast-types.d.ts").ValidatedMdoMetadata} ValidatedMdoMetadata
  * @typedef {import("./ast-types.d.ts").ResolvedDecisionState} ResolvedDecisionState
  * @typedef {import("./ast-types.d.ts").HastRenderOptions} HastRenderOptions
@@ -54,6 +56,8 @@ const BLOCK_MDAST_TYPES = new Set([
   "table",
   "thematicBreak",
   "constraint",
+  "permutation",
+  "permutationItem",
   "footnoteDefinition",
   "html",
 ]);
@@ -705,6 +709,64 @@ function buildStrokeSvg16(pathDefs, size = "11", strokeWidth = "1.7") {
 }
 
 /**
+ * Creates a pure-HAST monochrome 6-dot grip SVG icon on a `16x16` grid.
+ * @returns {HastElement}
+ */
+function buildGripSvg16() {
+  const coords = [
+    ["5.5", "3.5"],
+    ["10.5", "3.5"],
+    ["5.5", "8"],
+    ["10.5", "8"],
+    ["5.5", "12.5"],
+    ["10.5", "12.5"],
+  ];
+  return {
+    type: "element",
+    tagName: "svg",
+    properties: {
+      xmlns: "http://www.w3.org/2000/svg",
+      width: "12",
+      height: "12",
+      viewBox: "0 0 16 16",
+      fill: "currentColor",
+      ariaHidden: "true",
+    },
+    children: coords.map(([cx, cy]) => ({
+      type: "element",
+      tagName: "circle",
+      properties: { cx, cy, r: "1.1" },
+      children: [],
+    })),
+  };
+}
+
+/**
+ * Creates a pure-HAST monochrome three-dots (`⋯`) SVG icon on a `16x16` grid.
+ * @returns {HastElement}
+ */
+function buildMenuDotsSvg16() {
+  return {
+    type: "element",
+    tagName: "svg",
+    properties: {
+      xmlns: "http://www.w3.org/2000/svg",
+      width: "12",
+      height: "12",
+      viewBox: "0 0 16 16",
+      fill: "currentColor",
+      ariaHidden: "true",
+    },
+    children: ["3.5", "8", "12.5"].map((cx) => ({
+      type: "element",
+      tagName: "circle",
+      properties: { cx, cy: "8", r: "1.25" },
+      children: [],
+    })),
+  };
+}
+
+/**
  * Creates a pure-HAST padlock icon `<span class="mdo-lock-icon" aria-label="Locked">` without raw HTML strings.
  * @returns {HastElement}
  */
@@ -822,6 +884,14 @@ export function createMdoToHastHandlers(context) {
   }
   /** @type {Set<string>} */
   const materializedSet = context.materializedSet ?? new Set();
+  if (
+    context.collapsedPermutations !== undefined &&
+    !(context.collapsedPermutations instanceof Set)
+  ) {
+    throw new TypeError("CRITICAL: options.collapsedPermutations must be a Set when provided.");
+  }
+  /** @type {Set<string>} */
+  const collapsedPermutations = context.collapsedPermutations ?? new Set();
   const highlightReactive = context.highlightReactive === true;
   const includeInactiveWhen = context.includeInactiveWhen === true;
   const effectiveSelections = buildEffectiveSelections(metadata, resolved);
@@ -1865,12 +1935,490 @@ export function createMdoToHastHandlers(context) {
     return el;
   }
 
+  /**
+   * Maps a `PermutationNode` (`<Permutation>...</Permutation>`) into reorderable Option A `<mdo-perm-item>` blocks
+   * with per-element floating controls (no top container header) and stationary intervening prose.
+   * @param {MdastToHastState} state
+   * @param {unknown} rawNode
+   * @returns {HastElement}
+   */
+  function handlePermutation(state, rawNode) {
+    const node = /** @type {PermutationNode} */ (rawNode);
+    const decisionDef = metadata.decisions[node.id];
+    if (!decisionDef || !isPermutationDecision(decisionDef)) {
+      throw new Error(`CRITICAL: Unknown or non-permutation decision '${node.id}' during HAST rendering.`);
+    }
+
+    const permItems = decisionDef.items || {};
+    const effectiveId = resolved
+      ? (resolved.effectiveSelections[node.id] ?? null)
+      : (decisionDef.selected ?? null);
+    const effectiveOrder = Array.isArray(effectiveId) ? effectiveId : null;
+    const permBounds = resolved?.permutationBounds?.[node.id];
+    const displayOrder =
+      effectiveOrder ??
+      permBounds?.suggestedOrder ??
+      getDefaultSuggestedPermutation(decisionDef);
+    const isUndecided = effectiveOrder === null;
+    const isLocked = decisionDef.status === "locked";
+    const isMaterialized = materializedSet.has(node.id);
+    const isCollapsed = collapsedPermutations.has(node.id);
+    const hasImplied = Boolean(
+      (resolved?.impliedSelections?.[node.id] !== null &&
+        resolved?.impliedSelections?.[node.id] !== undefined) ||
+        (resolved?.impliedBy?.[node.id]?.length && decisionDef.selected === null) ||
+        (resolved &&
+          !resolved.impliedSelections &&
+          effectiveId !== null &&
+          decisionDef.selected === null)
+    );
+    const conflicts = resolved?.decisionConflicts?.[node.id] ?? [];
+    const hasConflict = conflicts.length > 0;
+    const displayName = decisionDef.label || node.id;
+    const activeSig = effectiveOrder ? effectiveOrder.join(",") : "";
+
+    /** @type {Map<string, PermutationItemNode>} */
+    const itemNodeMap = new Map();
+    for (const child of node.children) {
+      if (child.type === "permutationItem") {
+        itemNodeMap.set(child.id, child);
+      }
+    }
+
+    /**
+     * Converts a single mdast node inside `<Permutation>` into HAST elements.
+     * @param {import("mdast").RootContent | import("mdast").PhrasingContent} mdNode
+     * @returns {HastElementContent[]}
+     */
+    const convertChild = (mdNode) => {
+      const converted = state.one(/** @type {any} */ (mdNode), /** @type {any} */ (node));
+      if (Array.isArray(converted)) {
+        return /** @type {HastElementContent[]} */ (converted);
+      }
+      return converted ? [/** @type {HastElementContent} */ (converted)] : [];
+    };
+
+    if (isMaterialized) {
+      /** @type {HastElementContent[]} */
+      const matChildren = [];
+      let slotIdx = 0;
+      for (const child of node.children) {
+        if (child.type === "permutationItem") {
+          const itemId = displayOrder[slotIdx];
+          slotIdx += 1;
+          const targetItem = itemId ? itemNodeMap.get(itemId) : undefined;
+          if (targetItem) {
+            matChildren.push(.../** @type {HastElementContent[]} */ (state.all(targetItem)));
+          }
+        } else {
+          matChildren.push(...convertChild(child));
+        }
+      }
+      matChildren.push({
+        type: "element",
+        tagName: "button",
+        properties: {
+          type: "button",
+          className: ["mdo-materialized-value", "mdo-perm-block-unmaterialize"],
+          dataDecisionId: node.id,
+          dataUnmaterialize: node.id,
+          title: "Materialized body order (click to re-open)",
+        },
+        children: [{ type: "text", value: `Re-open ${displayName}` }],
+      });
+
+      /** @type {HastElement} */
+      const matEl = {
+        type: "element",
+        tagName: "mdo-permutation",
+        properties: {
+          className: ["mdo-permutation", "mdo-permutation-materialized"],
+          dataDecisionId: node.id,
+          dataDecisionType: "permutation",
+          dataPermMode: "block",
+          dataMaterialized: "true",
+          dataSelected: displayOrder.join(","),
+        },
+        children: matChildren,
+      };
+      state.patch(node, matEl);
+      return matEl;
+    }
+
+    const railStateClass = hasConflict
+      ? "mdo-perm-block-item-conflict"
+      : isLocked
+        ? "mdo-perm-block-item-locked"
+        : hasImplied
+          ? "mdo-perm-block-item-implied"
+          : !isUndecided
+            ? "mdo-perm-block-item-selected"
+            : "mdo-perm-block-item-undecided";
+
+    /** @type {HastElementContent[]} */
+    const outChildren = [];
+    /** @type {HastElementContent[]} */
+    let pendingSepHast = [];
+    let sepSeq = 0;
+    let slotIdx = 0;
+
+    const flushSep = () => {
+      if (pendingSepHast.length === 0) {
+        return;
+      }
+      outChildren.push({
+        type: "element",
+        tagName: "div",
+        properties: {
+          className: ["mdo-perm-block-sep"],
+          dataPermSep: String(sepSeq++),
+        },
+        children: pendingSepHast,
+      });
+      pendingSepHast = [];
+    };
+
+    for (const child of node.children) {
+      if (child.type !== "permutationItem") {
+        pendingSepHast.push(...convertChild(child));
+        continue;
+      }
+
+      flushSep();
+
+      const curIdx = slotIdx;
+      slotIdx += 1;
+      const itemId = displayOrder[curIdx];
+      const itemNode = itemId ? itemNodeMap.get(itemId) : undefined;
+      if (!itemId || !itemNode) {
+        continue;
+      }
+
+      const pos = curIdx + 1;
+      const itemDef = permItems[itemId] || { label: itemId, summary: "" };
+      const pinnedSlot = permBounds?.pinnedPositions?.[itemId];
+      const viableSlots = permBounds?.viablePositions?.[itemId];
+      const isRowInfeasible =
+        !isUndecided && Array.isArray(viableSlots) && !viableSlots.includes(pos);
+      const isRowPinned = typeof pinnedSlot === "number" && pinnedSlot === pos;
+      const hasReactiveBadge =
+        highlightReactive &&
+        permBounds &&
+        Array.isArray(viableSlots) &&
+        (isRowPinned || viableSlots.length < displayOrder.length);
+      const hasPersistentBadge = isRowInfeasible || hasReactiveBadge;
+
+      /** @type {HastElementContent[]} */
+      const controlsChildren = [];
+      if (!isLocked) {
+        controlsChildren.push({
+          type: "element",
+          tagName: "span",
+          properties: {
+            className: [
+              "mdo-perm-block-handle",
+              ...(hasPersistentBadge ? ["mdo-perm-block-hover-only"] : []),
+            ],
+            ariaHidden: "true",
+            title: "Drag handle to reorder",
+          },
+          children: [buildGripSvg16()],
+        });
+      }
+
+      if (isRowInfeasible) {
+        controlsChildren.push({
+          type: "element",
+          tagName: "span",
+          properties: {
+            className: ["mdo-perm-block-badge-conflict"],
+            title: `Position #${pos} violates constraints`,
+          },
+          children: [
+            buildConflictIconElement(),
+            {
+              type: "element",
+              tagName: "span",
+              properties: { className: ["mdo-perm-block-pos"] },
+              children: [{ type: "text", value: `#${pos}` }],
+            },
+          ],
+        });
+      } else if (highlightReactive && isRowPinned) {
+        controlsChildren.push({
+          type: "element",
+          tagName: "span",
+          properties: {
+            className: ["mdo-perm-pin-badge"],
+            title: `Forced to position #${pos} by constraints`,
+          },
+          children: [
+            buildImpliedIconElement(),
+            {
+              type: "element",
+              tagName: "span",
+              properties: { className: ["mdo-perm-block-pos"] },
+              children: [{ type: "text", value: `#${pos}` }],
+            },
+          ],
+        });
+      } else if (
+        highlightReactive &&
+        permBounds &&
+        Array.isArray(viableSlots) &&
+        viableSlots.length < displayOrder.length
+      ) {
+        const lo = permBounds.minPos[itemId];
+        const hi = permBounds.maxPos[itemId];
+        controlsChildren.push({
+          type: "element",
+          tagName: "span",
+          properties: {
+            className: ["mdo-perm-bounds-badge"],
+            title: `Feasible positions: ${viableSlots.join(", ")}`,
+          },
+          children: [{ type: "text", value: lo === hi ? `#${lo}` : `#${lo}–${hi}` }],
+        });
+      } else {
+        controlsChildren.push({
+          type: "element",
+          tagName: "span",
+          properties: { className: ["mdo-perm-block-pos", "mdo-perm-block-hover-only"] },
+          children: [{ type: "text", value: `#${pos}` }],
+        });
+        if (isLocked) {
+          controlsChildren.push({
+            type: "element",
+            tagName: "span",
+            properties: { className: ["mdo-perm-block-hover-only", "mdo-perm-block-lock"] },
+            children: [buildLockIconElement()],
+          });
+        }
+      }
+
+      if (!isLocked) {
+        controlsChildren.push({
+          type: "element",
+          tagName: "span",
+          properties: {
+            className: [
+              "mdo-perm-move-group",
+              ...(hasPersistentBadge ? ["mdo-perm-block-hover-only"] : []),
+            ],
+          },
+          children: [
+            {
+              type: "element",
+              tagName: "button",
+              properties: {
+                type: "button",
+                className: ["mdo-stepper-btn", "mdo-perm-move-btn"],
+                dataDecisionId: node.id,
+                dataPermMove: "up",
+                dataPermIndex: String(curIdx),
+                ariaLabel: `Move ${itemDef.label} up`,
+                title: curIdx === 0 ? "Already first" : `Move ${itemDef.label} up`,
+                ...(curIdx === 0 ? { disabled: true } : {}),
+              },
+              children: [buildStrokeSvg16(["m4.5 9.5 3.5-3.5 3.5 3.5"], "10", "1.8")],
+            },
+            {
+              type: "element",
+              tagName: "button",
+              properties: {
+                type: "button",
+                className: ["mdo-stepper-btn", "mdo-perm-move-btn"],
+                dataDecisionId: node.id,
+                dataPermMove: "down",
+                dataPermIndex: String(curIdx),
+                ariaLabel: `Move ${itemDef.label} down`,
+                title:
+                  curIdx === displayOrder.length - 1
+                    ? "Already last"
+                    : `Move ${itemDef.label} down`,
+                ...(curIdx === displayOrder.length - 1 ? { disabled: true } : {}),
+              },
+              children: [buildStrokeSvg16(["m4.5 6.5 3.5 3.5 3.5-3.5"], "10", "1.8")],
+            },
+          ],
+        });
+      }
+
+      controlsChildren.push({
+        type: "element",
+        tagName: "button",
+        properties: {
+          type: "button",
+          className: [
+            "mdo-stepper-btn",
+            "mdo-perm-block-outline-btn",
+            ...(hasPersistentBadge ? ["mdo-perm-block-hover-only"] : []),
+          ],
+          dataPermOutlineToggle: node.id,
+          ariaPressed: isCollapsed ? "true" : "false",
+          ariaLabel: isCollapsed ? "Expand sections" : "Outline view",
+          title: isCollapsed ? "Expand all sections" : "Outline view (collapse sections)",
+        },
+        children: [
+          buildStrokeSvg16(
+            isCollapsed
+              ? ["M4.5 6 8 2.5 11.5 6", "M4.5 10 8 13.5 11.5 10"]
+              : ["M4.5 11.5 8 8 11.5 11.5", "M4.5 4.5 8 8 11.5 4.5"],
+            "11",
+            "1.7"
+          ),
+        ],
+      });
+
+      if (isUndecided && !isLocked) {
+        controlsChildren.push({
+          type: "element",
+          tagName: "button",
+          properties: {
+            type: "button",
+            className: [
+              "mdo-btn",
+              "mdo-perm-block-confirm-btn",
+              ...(hasPersistentBadge ? ["mdo-perm-block-hover-only"] : []),
+            ],
+            dataDecisionId: node.id,
+            dataPermConfirm: node.id,
+            dataPermOrder: displayOrder.join(","),
+            title: "Commit this item order",
+          },
+          children: [{ type: "text", value: "Confirm" }],
+        });
+      }
+
+      controlsChildren.push({
+        type: "element",
+        tagName: "button",
+        properties: {
+          type: "button",
+          className: [
+            "mdo-boolean-menu-btn",
+            "mdo-perm-menu-btn",
+            ...(hasPersistentBadge ? ["mdo-perm-block-hover-only"] : []),
+          ],
+          dataDecisionId: node.id,
+          dataDecisionTrigger: node.id,
+          dataDecisionMenuTrigger: node.id,
+          dataDecisionType: "permutation",
+          dataPermMenuItem: itemId,
+          ariaHasPopup: "dialog",
+          ariaExpanded: "false",
+          ariaLabel: `Options for ${displayName}`,
+          title: "Presets, Lock, Reset & Comment",
+        },
+        children: [buildMenuDotsSvg16()],
+      });
+
+      /** @type {HastElementContent[]} */
+      const bodyChildren = isCollapsed
+        ? [
+            {
+              type: "element",
+              tagName: "span",
+              properties: { className: ["mdo-perm-block-outline-title"] },
+              children: [{ type: "text", value: itemDef.label }],
+            },
+          ]
+        : /** @type {HastElementContent[]} */ (state.all(itemNode));
+
+      /** @type {string[]} */
+      const itemClasses = ["mdo-perm-block-item", railStateClass];
+      if (isRowInfeasible) {
+        itemClasses.push("mdo-perm-block-item-row-conflict");
+      } else if (isRowPinned && highlightReactive) {
+        itemClasses.push("mdo-perm-row-pinned");
+      }
+      if (hasPersistentBadge) {
+        itemClasses.push("mdo-perm-block-item-persistent");
+      }
+
+      outChildren.push({
+        type: "element",
+        tagName: "mdo-perm-item",
+        properties: {
+          className: itemClasses,
+          role: "listitem",
+          dataPermRow: node.id,
+          dataPermBlockRow: node.id,
+          dataPermItem: itemId,
+          dataPermIndex: String(curIdx),
+        },
+        children: [
+          {
+            type: "element",
+            tagName: "span",
+            properties: { className: ["mdo-perm-block-controls"] },
+            children: controlsChildren,
+          },
+          {
+            type: "element",
+            tagName: "div",
+            properties: { className: ["mdo-perm-block-body"] },
+            children: bodyChildren,
+          },
+        ],
+      });
+    }
+
+    flushSep();
+
+    /** @type {HastElement} */
+    const permEl = {
+      type: "element",
+      tagName: "mdo-permutation",
+      properties: {
+        className: ["mdo-permutation"],
+        role: "list",
+        dataDecisionId: node.id,
+        dataDecisionType: "permutation",
+        dataPermList: node.id,
+        dataPermMode: "block",
+        dataStatus: decisionDef.status,
+        dataSelected: activeSig,
+        dataDisplayedOrder: displayOrder.join(","),
+        dataImplied: hasImplied ? "true" : "false",
+        dataCollapsed: isCollapsed ? "true" : "false",
+      },
+      children: outChildren,
+    };
+    state.patch(node, permEl);
+    return permEl;
+  }
+
+  /**
+   * Pass-through handler for `PermutationItemNode` if visited outside `handlePermutation`.
+   * @param {MdastToHastState} state
+   * @param {unknown} rawNode
+   * @returns {HastElement}
+   */
+  function handlePermutationItem(state, rawNode) {
+    const node = /** @type {PermutationItemNode} */ (rawNode);
+    /** @type {HastElement} */
+    const el = {
+      type: "element",
+      tagName: "mdo-perm-item",
+      properties: {
+        className: ["mdo-perm-block-item"],
+        dataPermItem: node.id,
+      },
+      children: /** @type {HastElementContent[]} */ (state.all(node)),
+    };
+    state.patch(node, el);
+    return el;
+  }
+
   return {
     decision: handleDecision,
     choice: handleChoice,
     when: handleWhen,
     constraint: handleConstraint,
     value: handleValue,
+    permutation: handlePermutation,
+    permutationItem: handlePermutationItem,
   };
 }
 
@@ -1964,6 +2512,12 @@ function validateHastRenderOptions(options) {
   }
   if (options.materializedSet !== undefined && !(options.materializedSet instanceof Set)) {
     throw new TypeError("CRITICAL: options.materializedSet must be a Set<string>.");
+  }
+  if (
+    options.collapsedPermutations !== undefined &&
+    !(options.collapsedPermutations instanceof Set)
+  ) {
+    throw new TypeError("CRITICAL: options.collapsedPermutations must be a Set<string>.");
   }
   if (options.highlightReactive !== undefined && typeof options.highlightReactive !== "boolean") {
     throw new TypeError("CRITICAL: options.highlightReactive must be a boolean.");

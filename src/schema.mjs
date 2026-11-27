@@ -589,26 +589,59 @@ export function validateMdoMetadata(rawMetadata) {
           `CRITICAL: decisions.${decisionId} with type 'permutation' cannot define numeric domain fields ('min', 'max', 'step', or 'values').`
         );
       }
-      if (!isPlainObject(rawDecision.items)) {
-        throw new TypeError(
-          `CRITICAL: decisions.${decisionId}.items must be a plain object mapping item IDs to definitions.`
-        );
-      }
-      const itemEntries = Object.entries(rawDecision.items);
-      if (itemEntries.length < MIN_PERMUTATION_ITEMS || itemEntries.length > MAX_PERMUTATION_ITEMS) {
-        throw new Error(
-          `CRITICAL: decisions.${decisionId}.items must define between ${MIN_PERMUTATION_ITEMS} and ${MAX_PERMUTATION_ITEMS} items (found ${itemEntries.length}).`
-        );
-      }
       /** @type {Record<string, MdoOptionConfig>} */
       const items = {};
-      for (const [itemId, rawItem] of itemEntries) {
-        if (!ID_PATTERN.test(itemId)) {
+      if (Array.isArray(rawDecision.items)) {
+        if (
+          rawDecision.items.length < MIN_PERMUTATION_ITEMS ||
+          rawDecision.items.length > MAX_PERMUTATION_ITEMS
+        ) {
           throw new Error(
-            `CRITICAL: Invalid item ID '${decisionId}.${itemId}'; must match ${ID_PATTERN}.`
+            `CRITICAL: decisions.${decisionId}.items must define between ${MIN_PERMUTATION_ITEMS} and ${MAX_PERMUTATION_ITEMS} items (found ${rawDecision.items.length}).`
           );
         }
-        items[itemId] = parseOptionConfig(rawItem, decisionId, itemId, undefined, "items");
+        /** @type {Set<string>} */
+        const seenItemIds = new Set();
+        for (let idx = 0; idx < rawDecision.items.length; idx += 1) {
+          const itemId = rawDecision.items[idx];
+          if (typeof itemId !== "string" || !ID_PATTERN.test(itemId)) {
+            throw new Error(
+              `CRITICAL: Invalid item ID at decisions.${decisionId}.items[${idx}] ('${String(itemId)}'); must match ${ID_PATTERN}.`
+            );
+          }
+          if (seenItemIds.has(itemId)) {
+            throw new Error(
+              `CRITICAL: Duplicate item ID '${itemId}' in decisions.${decisionId}.items.`
+            );
+          }
+          seenItemIds.add(itemId);
+          items[itemId] = {
+            label: itemId,
+            summary: "",
+            details: [],
+            pros: [],
+            cons: [],
+          };
+        }
+      } else if (isPlainObject(rawDecision.items)) {
+        const itemEntries = Object.entries(rawDecision.items);
+        if (itemEntries.length < MIN_PERMUTATION_ITEMS || itemEntries.length > MAX_PERMUTATION_ITEMS) {
+          throw new Error(
+            `CRITICAL: decisions.${decisionId}.items must define between ${MIN_PERMUTATION_ITEMS} and ${MAX_PERMUTATION_ITEMS} items (found ${itemEntries.length}).`
+          );
+        }
+        for (const [itemId, rawItem] of itemEntries) {
+          if (!ID_PATTERN.test(itemId)) {
+            throw new Error(
+              `CRITICAL: Invalid item ID '${decisionId}.${itemId}'; must match ${ID_PATTERN}.`
+            );
+          }
+          items[itemId] = parseOptionConfig(rawItem, decisionId, itemId, undefined, "items");
+        }
+      } else {
+        throw new TypeError(
+          `CRITICAL: decisions.${decisionId}.items must be a plain object mapping item IDs to definitions or an array of item IDs.`
+        );
       }
       const itemIds = Object.keys(items);
       const confidence = validatePermutationConfidence(rawDecision.confidence, itemIds, decisionId);
