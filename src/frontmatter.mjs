@@ -542,6 +542,17 @@ function parseMappingEntryFromLine(
     offsets.decisionsBlock = blockSpan;
   } else if (childPath.length === 2 && childPath[0] === "decisions") {
     offsets.decisions[childPath[1]].block = blockSpan;
+  } else if (childPath.length === 3 && childPath[0] === "decisions" && rawKey === "selected") {
+    const decOffsets = offsets.decisions[childPath[1]];
+    if (decOffsets) {
+      const colonPos = textBaseOffset + colonIndex;
+      decOffsets.selected = {
+        startOffset: colonPos + 1,
+        endOffset: lastLine.contentEndOffset,
+        startLine: entryLine.lineNumber,
+        endLine: lastLine.lineNumber,
+      };
+    }
   } else if (childPath.length === 1 && rawKey === "constraints") {
     offsets.constraintsBlock = blockSpan;
   } else if (childPath.length === 1 && rawKey === "comments") {
@@ -855,21 +866,23 @@ function serializeYamlMap(obj, indent) {
             typeof item === "boolean"
           ) {
             out.push(`${itemPad}- ${formatScalar(item)}`);
-          } else if (key === "comments" && isPlainObject(item)) {
+          } else if ((key === "comments" || key === "confidence") && isPlainObject(item)) {
             const entries = Object.entries(item).filter(([, v]) => v !== undefined);
             if (entries.length === 0) {
-              throw new TypeError("CRITICAL: Comment item cannot be an empty object.");
+              throw new TypeError(`CRITICAL: '${key}' item cannot be an empty object.`);
             }
+            const formatEntryVal = (/** @type {unknown} */ entryVal) => {
+              if (Array.isArray(entryVal)) {
+                return `[${entryVal.map((el) => formatScalar(/** @type {string | number | boolean | null} */ (el))).join(", ")}]`;
+              }
+              return formatScalar(/** @type {string | number | boolean | null} */ (entryVal));
+            };
             const [firstKey, firstVal] = entries[0];
-            out.push(
-              `${itemPad}- ${firstKey}: ${formatScalar(/** @type {string | number | boolean | null} */ (firstVal))}`
-            );
+            out.push(`${itemPad}- ${firstKey}: ${formatEntryVal(firstVal)}`);
             const subPad = " ".repeat(indent + 4);
             for (let idx = 1; idx < entries.length; idx += 1) {
               const [subKey, subVal] = entries[idx];
-              out.push(
-                `${subPad}${subKey}: ${formatScalar(/** @type {string | number | boolean | null} */ (subVal))}`
-              );
+              out.push(`${subPad}${subKey}: ${formatEntryVal(subVal)}`);
             }
           } else {
             throw new TypeError(

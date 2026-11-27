@@ -743,3 +743,231 @@ test("evaluateOptionCandidate frees previously implied decisions when testing al
 
   assert.throws(() => explicitSelectionsFromResolved(null), /CRITICAL/);
 });
+
+test("permutation SAT & PB constraints — .pos, pos(), before, after, item attributes, sum(attr), bounds, candidate check, and lock guard", () => {
+  const meta = {
+    decisions: {
+      mode: {
+        label: "Security Profile",
+        status: "open",
+        selected: "strict",
+        options: {
+          strict: { label: "Strict", attributes: { cost: 10 } },
+          relaxed: { label: "Relaxed", attributes: { cost: 2 } },
+        },
+      },
+      pipeline: {
+        label: "Request Pipeline",
+        type: "permutation",
+        status: "open",
+        selected: null,
+        confidence: [
+          // Top preset puts cors at #1, which violates strict-mode tls.pos == 1 -> solver should pick 2nd preset!
+          { order: ["cors", "tls", "auth", "handler"], weight: 60 },
+          { order: ["tls", "cors", "auth", "handler"], weight: 40 },
+        ],
+        items: {
+          tls: { label: "TLS", attributes: { risk: 1, cost: 3 } },
+          cors: { label: "CORS", attributes: { risk: 2, cost: 1 } },
+          auth: { label: "Auth", attributes: { risk: 5, cost: 4 } },
+          handler: { label: "Handler", attributes: { risk: 2, cost: 2 } },
+        },
+      },
+    },
+    constraints: [
+      "mode == strict => pipeline.tls.pos == 1",
+      "pipeline.cors before pipeline.auth",
+      "pipeline.handler after pipeline.auth",
+      "pos(pipeline.auth) == pipeline.cors.pos + 1",
+      "pipeline.auth.risk * pipeline.auth.pos <= 15",
+      "sum(cost) <= 25",
+    ],
+  };
+
+  //Readable formatting
+  assert.equal(
+    formatConstraintExpr("pipeline.cors before pipeline.auth", meta.decisions),
+    "Request Pipeline: CORS before Auth"
+  );
+  assert.equal(
+    formatConstraintExpr("pipeline.tls.pos == 1", meta.decisions),
+    "Request Pipeline.TLS.pos = 1"
+  );
+
+  // Under mode=strict: tls=#1, cors before auth, handler after auth => unique order [tls, cors, auth, handler]!
+  // Note auth.pos == 3 => 5 * 3 = 15 <= 15, sum(cost) = 10 + (3+1+4+2) = 20 <= 25
+  const resolvedStrict = resolveMdoSatState(meta);
+  assert.equal(resolvedStrict.isSatisfiable, true);
+  assert.deepEqual(resolvedStrict.effectiveSelections.pipeline, ["tls", "cors", "auth", "handler"]);
+  assert.deepEqual(resolvedStrict.impliedSelections.pipeline, ["tls", "cors", "auth", "handler"]);
+  assert.deepEqual(resolvedStrict.permutationBounds.pipeline.pinnedPositions, {
+    tls: 1,
+    cors: 2,
+    auth: 3,
+    handler: 4,
+  });
+
+  // Under mode=relaxed: tls is NOT pinned to #1; cors before auth (adjacent) & handler after auth
+  // Auth can be at pos 2 (cors=1, auth=2: 5*2=10<=15) or pos 3 (cors=2, auth=3: 5*3=15<=15), NOT pos 4 (handler after auth)
+  // Both confidence presets satisfy relaxed mode, so top-weight preset [cors, tls] wait: in [cors, tls, auth, handler], cors=1, auth=3 -> violates pos(auth) == cors.pos + 1!
+  // Second preset [tls, cors, auth, handler] has cors=2, auth=3 -> satisfies all constraints, so suggestedOrder picks it!
+  const resolvedRelaxed = resolveMdoSatState(meta, { mode: "relaxed" });
+  assert.equal(resolvedRelaxed.isSatisfiable, true);
+  assert.equal(resolvedRelaxed.effectiveSelections.pipeline, null);
+  assert.deepEqual(resolvedRelaxed.permutationBounds.pipeline.suggestedOrder, [
+    "tls",
+    "cors",
+    "auth",
+    "handler",
+  ]);
+  assert.deepEqual(resolvedRelaxed.permutationBounds.pipeline.viablePositions.cors, [1, 2]);
+  assert.deepEqual(resolvedRelaxed.permutationBounds.pipeline.viablePositions.auth, [2, 3]);
+  assert.deepEqual(resolvedRelaxed.permutationBounds.pipeline.viablePositions.handler, [3, 4]);
+
+  // Candidate & lock checks on permutation arrays
+  const goodCand = evaluateOptionCandidate(
+    meta,
+    { mode: "strict", pipeline: null },
+    "pipeline",
+    ["tls", "cors", "auth", "handler"]
+  );
+  assert.equal(goodCand.wouldConflict, false);
+
+  const badCand = evaluateOptionCandidate(
+    meta,
+    { mode: "strict", pipeline: null },
+    "pipeline",
+    ["cors", "tls", "auth", "handler"]
+  );
+  assert.equal(badCand.wouldConflict, true);
+  assert.ok(badCand.reasons.length >= 1);
+
+  assert.equal(
+    canLockDecision(meta, "pipeline", ["tls", "cors", "auth", "handler"]).canLock,
+    true
+  );
+
+  // Grammar error checks: reflexive before, cross-decision before, unknown item
+  assert.throws(
+    () => parseConstraintExpr("pipeline.tls before pipeline.tls", meta.decisions),
+    /cannot be ordered 'before' itself/
+  );
+  assert.throws(
+    () => parseConstraintExpr("pipeline.bogus.pos == 1", meta.decisions),
+    /unknown item 'bogus'/i
+  );
+  assert.throws(
+    () => parseConstraintExpr("pos(pipeline.bogus) == 1", meta.decisions),
+    /unknown item 'bogus'/i
+  );
+  assert.throws(
+    () => parseConstraintExpr("mode.strict before mode.relaxed", meta.decisions),
+    /missing on option|requires/i
+  );
+});
+
+test("permutation SAT/PB performance — N=10 idle, constrained DAG+PB, cycle UNSAT, and pigeonhole UNSAT stay well below 20ms (<100ms ceiling)", () => {
+  const itemIds = Array.from({ length: 10 }, (_, idx) => `stage_${idx}`);
+  const items = Object.fromEntries(
+    itemIds.map((id, idx) => [
+      id,
+      { label: `Stage ${idx + 1}`, attributes: { weight: idx + 1 } },
+    ])
+  );
+
+  // 1. Idle unreferenced N=10 permutation
+  const idleMeta = {
+    decisions: {
+      stages: { label: "Stages", type: "permutation", status: "open", selected: null, items },
+      env: {
+        label: "Env",
+        status: "open",
+        selected: "prod",
+        options: { dev: { label: "Dev" }, prod: { label: "Prod" } },
+      },
+    },
+    constraints: ["env == prod"],
+  };
+
+  // 2. Constrained N=10 DAG + .pos + weighted PB
+  const constrainedMeta = {
+    decisions: {
+      stages: { label: "Stages", type: "permutation", status: "open", selected: null, items },
+    },
+    constraints: [
+      "stages.stage_0.pos == 1",
+      "stages.stage_1 before stages.stage_3",
+      "stages.stage_3 before stages.stage_6",
+      "stages.stage_2 after stages.stage_0",
+      "stages.stage_9.pos >= 8",
+      "stages.stage_4.weight * stages.stage_4.pos + stages.stage_5.weight * stages.stage_5.pos <= 65",
+    ],
+  };
+
+  // 3. Precedence 3-cycle UNSAT at N=10
+  const cycleUnsatMeta = {
+    decisions: {
+      stages: { label: "Stages", type: "permutation", status: "open", selected: null, items },
+    },
+    constraints: [
+      "stages.stage_1 before stages.stage_2",
+      "stages.stage_2 before stages.stage_3",
+      "stages.stage_3 before stages.stage_1",
+    ],
+  };
+
+  // 4. Pigeonhole Hall-subset UNSAT (4 items forced into slots 1..3 at N=10)
+  const phpUnsatMeta = {
+    decisions: {
+      stages: { label: "Stages", type: "permutation", status: "open", selected: null, items },
+    },
+    constraints: [
+      "stages.stage_0.pos <= 3",
+      "stages.stage_1.pos <= 3",
+      "stages.stage_2.pos <= 3",
+      "stages.stage_3.pos <= 3",
+    ],
+  };
+
+  // Warmup JIT
+  resolveMdoSatState(idleMeta);
+  resolveMdoSatState(constrainedMeta);
+  resolveMdoSatState(cycleUnsatMeta);
+  resolveMdoSatState(phpUnsatMeta);
+
+  const measureMedianMs = (fn, runs = 5) => {
+    const samples = [];
+    for (let i = 0; i < runs; i += 1) {
+      const t0 = performance.now();
+      fn();
+      samples.push(performance.now() - t0);
+    }
+    samples.sort((a, b) => a - b);
+    return samples[Math.floor(samples.length / 2)];
+  };
+
+  const idleMs = measureMedianMs(() => {
+    const r = resolveMdoSatState(idleMeta);
+    assert.equal(r.isSatisfiable, true);
+  });
+  const constrainedMs = measureMedianMs(() => {
+    const r = resolveMdoSatState(constrainedMeta);
+    assert.equal(r.isSatisfiable, true);
+    assert.equal(r.permutationBounds.stages.pinnedPositions.stage_0, 1);
+  });
+  const cycleMs = measureMedianMs(() => {
+    const r = resolveMdoSatState(cycleUnsatMeta);
+    assert.equal(r.isSatisfiable, false);
+  });
+  const phpMs = measureMedianMs(() => {
+    const r = resolveMdoSatState(phpUnsatMeta);
+    assert.equal(r.isSatisfiable, false);
+  });
+
+  // Target: <20ms median (and <100ms even on heavily loaded CI runners)
+  assert.ok(idleMs < 20, `Expected idle N=10 solve < 20ms, got ${idleMs.toFixed(2)}ms`);
+  assert.ok(constrainedMs < 20, `Expected constrained N=10 solve < 20ms, got ${constrainedMs.toFixed(2)}ms`);
+  assert.ok(cycleMs < 20, `Expected cycle UNSAT N=10 solve < 20ms, got ${cycleMs.toFixed(2)}ms`);
+  assert.ok(phpMs < 20, `Expected pigeonhole UNSAT N=10 solve < 20ms, got ${phpMs.toFixed(2)}ms`);
+});
+

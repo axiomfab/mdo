@@ -16,6 +16,7 @@ const LINEAR_NODE_TYPES = new Set([
 
 const ONE_HOT_DOMAIN_LIMIT = 32;
 const BIT_AUX_PREFIX = "__bit:";
+const PERM_ROW_PREFIX = "__perm:";
 const POW2 = Array.from({ length: 32 }, (_, k) => 2 ** k);
 
 const COMPARISON_TOKENS = {
@@ -291,6 +292,121 @@ export function isNumericDecision(decisionDef) {
     satIsPlainObject(decisionDef) &&
     (decisionDef.type === "integer" || decisionDef.type === "number")
   );
+}
+
+/**
+ * Checks whether a decision config represents an item permutation decision (`type: "permutation"`).
+ * @param {unknown} decisionDef
+ * @returns {boolean}
+ */
+export function isPermutationDecision(decisionDef) {
+  return satIsPlainObject(decisionDef) && decisionDef.type === "permutation";
+}
+
+/**
+ * Checks whether `rawVal` is a valid permutation (`string[]`) of all defined `items` on `decisionDef`.
+ * @param {unknown} decisionDef
+ * @param {unknown} rawVal
+ * @returns {rawVal is string[]}
+ */
+export function isValidPermutationSelection(decisionDef, rawVal) {
+  if (!isPermutationDecision(decisionDef)) {
+    return false;
+  }
+  const dObj = /** @type {Record<string, unknown>} */ (decisionDef);
+  if (!satIsPlainObject(dObj.items)) {
+    return false;
+  }
+  if (!Array.isArray(rawVal)) {
+    return false;
+  }
+  const itemIds = Object.keys(dObj.items);
+  if (rawVal.length !== itemIds.length) {
+    return false;
+  }
+  const allowed = new Set(itemIds);
+  /** @type {Set<string>} */
+  const seen = new Set();
+  for (const entry of rawVal) {
+    if (typeof entry !== "string" || !allowed.has(entry) || seen.has(entry)) {
+      return false;
+    }
+    seen.add(entry);
+  }
+  return true;
+}
+
+/**
+ * Returns the highest-weight candidate order from `decisionDef.confidence` if defined,
+ * otherwise the declaration order of `Object.keys(decisionDef.items)`.
+ * @param {unknown} decisionDef
+ * @returns {string[]}
+ */
+export function getDefaultSuggestedPermutation(decisionDef) {
+  const dObj = satIsPlainObject(decisionDef) ? decisionDef : {};
+  const items = satIsPlainObject(dObj.items) ? dObj.items : {};
+  const itemIds = Object.keys(items);
+  if (Array.isArray(dObj.confidence) && dObj.confidence.length > 0) {
+    let bestOrder = null;
+    let bestWeight = -1;
+    for (const entry of dObj.confidence) {
+      if (
+        satIsPlainObject(entry) &&
+        typeof entry.weight === "number" &&
+        entry.weight > bestWeight &&
+        isValidPermutationSelection(dObj, entry.order)
+      ) {
+        bestWeight = entry.weight;
+        bestOrder = [...entry.order];
+      }
+    }
+    if (bestOrder) {
+      return bestOrder;
+    }
+  }
+  return itemIds;
+}
+
+/**
+ * Builds the internal one-hot row variable ID `__perm:<decisionId>:<itemId>` for item `itemId`'s 1-based position.
+ * @param {string} decisionId
+ * @param {string} itemId
+ * @returns {string}
+ */
+export function makePermRowId(decisionId, itemId) {
+  return `${PERM_ROW_PREFIX}${decisionId}:${itemId}`;
+}
+
+/**
+ * Parses an internal `__perm:<decisionId>:<itemId>` row variable ID, or returns `null`.
+ * @param {unknown} rawId
+ * @returns {{ decisionId: string, itemId: string } | null}
+ */
+export function parsePermRowId(rawId) {
+  if (typeof rawId !== "string" || !rawId.startsWith(PERM_ROW_PREFIX)) {
+    return null;
+  }
+  const sep = rawId.lastIndexOf(":");
+  if (sep <= PERM_ROW_PREFIX.length) {
+    return null;
+  }
+  const decisionId = rawId.slice(PERM_ROW_PREFIX.length, sep);
+  const itemId = rawId.slice(sep + 1);
+  if (!decisionId || !itemId) {
+    return null;
+  }
+  return { decisionId, itemId };
+}
+
+/**
+ * Counts set bits in a 32-bit unsigned integer (`SWAR` popcount).
+ * @param {number} x
+ * @returns {number}
+ */
+function popcount32(x) {
+  let v = x - ((x >>> 1) & 0x55555555);
+  v = (v & 0x33333333) + ((v >>> 2) & 0x33333333);
+  return (((v + (v >>> 4)) & 0x0f0f0f0f) * 0x01010101) >>> 24;
 }
 
 /**
@@ -595,6 +711,11 @@ function buildDecisionAttributeAst(decisionId, attrName, decisions, expr) {
       `CRITICAL: Constraint '${expr}' references unknown decision '${decisionId}'.`
     );
   }
+  if (isPermutationDecision(decisionDef)) {
+    throw new Error(
+      `CRITICAL: Constraint '${expr}' cannot access '${decisionId}.${attrName}' directly on permutation decision '${decisionId}'; specify an item ('${decisionId}.<item>.pos' or '${decisionId}.<item>.${attrName}') or use 'sum(${attrName})'.`
+    );
+  }
   if (isNumericDecision(decisionDef)) {
     const attrs = satIsPlainObject(decisionDef.attributes) ? decisionDef.attributes : null;
     if (!attrs || !Object.prototype.hasOwnProperty.call(attrs, attrName)) {
@@ -678,6 +799,47 @@ function buildAttributeSumAst(attrName, decisions, expr) {
     if (!satIsPlainObject(decisionDef)) {
       continue;
     }
+    if (isPermutationDecision(decisionDef)) {
+      if (!satIsPlainObject(decisionDef.items)) {
+        continue;
+      }
+      const itemEntries = Object.entries(decisionDef.items);
+      const anyItemDefinesAttr = itemEntries.some(
+        ([, itemDef]) =>
+          satIsPlainObject(itemDef) &&
+          satIsPlainObject(itemDef.attributes) &&
+          Object.prototype.hasOwnProperty.call(itemDef.attributes, attrName)
+      );
+      if (!anyItemDefinesAttr) {
+        continue;
+      }
+      let permAttrSum = 0;
+      for (const [itemId, itemDef] of itemEntries) {
+        const attrs =
+          satIsPlainObject(itemDef) && satIsPlainObject(itemDef.attributes)
+            ? itemDef.attributes
+            : null;
+        if (!attrs || !Object.prototype.hasOwnProperty.call(attrs, attrName)) {
+          throw new Error(
+            `CRITICAL: Constraint '${expr}' references attribute '${attrName}' via 'sum(${attrName})', which is missing on item '${decisionId}.${itemId}'.`
+          );
+        }
+        const val = attrs[attrName];
+        if (typeof val !== "number" || !Number.isFinite(val)) {
+          throw new TypeError(
+            `CRITICAL: Constraint '${expr}' requires numeric attribute '${attrName}' in 'sum(${attrName})', but item '${decisionId}.${itemId}' has ${typeof val} value.`
+          );
+        }
+        permAttrSum += val;
+      }
+      const cleanedSum = cleanNumericScalar(permAttrSum);
+      decisionNodes.push({
+        type: "number",
+        value: cleanedSum,
+        raw: String(cleanedSum),
+      });
+      continue;
+    }
     if (isNumericDecision(decisionDef)) {
       if (
         satIsPlainObject(decisionDef.attributes) &&
@@ -719,6 +881,84 @@ function buildAttributeSumAst(attrName, decisions, expr) {
 }
 
 /**
+ * Expands `<decisionId>.<itemId>.pos` (or `pos(<decisionId>.<itemId>)`) into the 1-based position
+ * linear AST $\sum_{p=1}^{N} p \cdot x_{d, i, p}$ over row variable `__perm:<decisionId>:<itemId>`.
+ * @param {string} decisionId
+ * @param {string} itemId
+ * @param {Record<string, unknown>} decisionDef
+ * @param {string} expr
+ * @returns {Record<string, unknown>}
+ */
+function buildPermutationItemPosAst(decisionId, itemId, decisionDef, expr) {
+  if (!isPermutationDecision(decisionDef) || !satIsPlainObject(decisionDef.items)) {
+    throw new Error(
+      `CRITICAL: Constraint '${expr}' references '.pos' on non-permutation decision '${decisionId}'.`
+    );
+  }
+  if (!Object.prototype.hasOwnProperty.call(decisionDef.items, itemId)) {
+    throw new Error(
+      `CRITICAL: Constraint '${expr}' references unknown item '${itemId}' on permutation decision '${decisionId}'.`
+    );
+  }
+  const itemIds = Object.keys(decisionDef.items);
+  const count = itemIds.length;
+  const rowId = makePermRowId(decisionId, itemId);
+  /** @type {Array<Record<string, unknown>>} */
+  const terms = [];
+  for (let p = 1; p <= count; p += 1) {
+    terms.push({
+      type: "linear_mul",
+      left: { type: "number", value: p, raw: String(p) },
+      right: { type: "atom", decisionId: rowId, optionId: String(p) },
+    });
+  }
+  let acc = terms[0];
+  for (let idx = 1; idx < terms.length; idx += 1) {
+    acc = { type: "linear_add", left: acc, right: terms[idx] };
+  }
+  return {
+    ...acc,
+    orderMeta: { kind: "item_pos", decisionId, itemId, count },
+  };
+}
+
+/**
+ * Resolves a compile-time numeric item attribute `<decisionId>.<itemId>.<attrName>` on a `permutation` decision.
+ * Because `type` is `"number"`, this node satisfies `isPureNumericAst` and can scale linear `.pos` terms directly.
+ * @param {string} decisionId
+ * @param {string} itemId
+ * @param {string} attrName
+ * @param {Record<string, unknown>} decisionDef
+ * @param {string} expr
+ * @returns {Record<string, unknown>}
+ */
+function buildPermutationItemAttrAst(decisionId, itemId, attrName, decisionDef, expr) {
+  const items = satIsPlainObject(decisionDef.items) ? decisionDef.items : {};
+  const itemDef = items[itemId];
+  const attrs =
+    satIsPlainObject(itemDef) && satIsPlainObject(itemDef.attributes)
+      ? itemDef.attributes
+      : null;
+  if (!attrs || !Object.prototype.hasOwnProperty.call(attrs, attrName)) {
+    throw new Error(
+      `CRITICAL: Constraint '${expr}' references attribute '${decisionId}.${itemId}.${attrName}', which is missing on item '${decisionId}.${itemId}'.`
+    );
+  }
+  const val = attrs[attrName];
+  if (typeof val !== "number" || !Number.isFinite(val)) {
+    throw new TypeError(
+      `CRITICAL: Constraint '${expr}' requires numeric attribute '${decisionId}.${itemId}.${attrName}', but item '${decisionId}.${itemId}' has ${typeof val} value.`
+    );
+  }
+  return {
+    type: "number",
+    value: val,
+    raw: String(val),
+    orderMeta: { kind: "item_attr", decisionId, itemId, attribute: attrName },
+  };
+}
+
+/**
  * Internal recursive-descent parser supporting both boolean formulas and linear/PB expressions.
  * @param {string} expr
  * @param {Record<string, any>} decisions
@@ -743,7 +983,20 @@ function parseExprInternal(expr, decisions, mode) {
    * @param {Record<string, unknown>} node
    * @returns {void}
    */
+  function assertNotBarePermItem(node) {
+    if (satIsPlainObject(node) && node.type === "perm_item_ref") {
+      throw new Error(
+        `CRITICAL: Item reference '${String(node.decisionId)}.${String(node.itemId)}' in constraint '${expr}' must be followed by '.pos', '.<attr>', 'before', or 'after'.`
+      );
+    }
+  }
+
+  /**
+   * @param {Record<string, unknown>} node
+   * @returns {void}
+   */
   function assertBooleanNode(node) {
+    assertNotBarePermItem(node);
     if (isLinearOnlyAst(node)) {
       throw new Error(
         `CRITICAL: Linear expression in constraint '${expr}' must be compared with '<=', '<', '>=', '>', '==', or '!='.`
@@ -807,12 +1060,79 @@ function parseExprInternal(expr, decisions, mode) {
   function parseComparison() {
     const left = parseSum();
     const opTok = peek();
+
+    if (left.type === "perm_item_ref") {
+      if (!opTok || opTok.type !== "IDENT" || (opTok.value !== "before" && opTok.value !== "after")) {
+        throw new Error(
+          `CRITICAL: Item reference '${String(left.decisionId)}.${String(left.itemId)}' in constraint '${expr}' must be followed by '.pos', '.<attr>', 'before', or 'after'.`
+        );
+      }
+      const opWord = /** @type {"before" | "after"} */ (consume().value);
+      const right = parseSum();
+      if (right.type !== "perm_item_ref") {
+        throw new Error(
+          `CRITICAL: Operator '${opWord}' in constraint '${expr}' requires a '<decisionId>.<itemId>' item reference on the right-hand side.`
+        );
+      }
+      const trailing = peek();
+      if (
+        trailing &&
+        (Object.prototype.hasOwnProperty.call(COMPARISON_TOKENS, trailing.type) ||
+          (trailing.type === "IDENT" && (trailing.value === "before" || trailing.value === "after")))
+      ) {
+        throw new Error(
+          `CRITICAL: Chained comparisons are not supported in constraint '${expr}'; combine comparisons with '&&'.`
+        );
+      }
+      const leftDecId = String(left.decisionId);
+      const rightDecId = String(right.decisionId);
+      const leftItemId = String(left.itemId);
+      const rightItemId = String(right.itemId);
+      if (leftDecId !== rightDecId) {
+        throw new Error(
+          `CRITICAL: Operator '${opWord}' in constraint '${expr}' requires two items from the same permutation decision (got '${leftDecId}.${leftItemId}' and '${rightDecId}.${rightItemId}'); use '.pos' to compare positions across decisions.`
+        );
+      }
+      if (leftItemId === rightItemId) {
+        throw new Error(
+          `CRITICAL: Item '${leftDecId}.${leftItemId}' cannot be ordered '${opWord}' itself in constraint '${expr}'.`
+        );
+      }
+      const decDef = decisions[leftDecId];
+      const leftPos = buildPermutationItemPosAst(leftDecId, leftItemId, decDef, expr);
+      const rightPos = buildPermutationItemPosAst(rightDecId, rightItemId, decDef, expr);
+      return {
+        type: "pb",
+        operator: opWord === "before" ? "<" : ">",
+        left: leftPos,
+        right: rightPos,
+        orderMeta: {
+          kind: "precedence",
+          operator: opWord,
+          decisionId: leftDecId,
+          leftItemId,
+          rightItemId,
+        },
+      };
+    }
+
+    if (opTok && opTok.type === "IDENT" && (opTok.value === "before" || opTok.value === "after")) {
+      throw new Error(
+        `CRITICAL: Operator '${opTok.value}' in constraint '${expr}' requires '<decisionId>.<itemId>' item references on both sides.`
+      );
+    }
+
     if (opTok && Object.prototype.hasOwnProperty.call(COMPARISON_TOKENS, opTok.type)) {
       consume();
       const operator = COMPARISON_TOKENS[/** @type {keyof typeof COMPARISON_TOKENS} */ (opTok.type)];
       const right = parseSum();
+      assertNotBarePermItem(right);
       const trailingCmp = peek();
-      if (trailingCmp && Object.prototype.hasOwnProperty.call(COMPARISON_TOKENS, trailingCmp.type)) {
+      if (
+        trailingCmp &&
+        (Object.prototype.hasOwnProperty.call(COMPARISON_TOKENS, trailingCmp.type) ||
+          (trailingCmp.type === "IDENT" && (trailingCmp.value === "before" || trailingCmp.value === "after")))
+      ) {
         throw new Error(
           `CRITICAL: Chained comparisons are not supported in constraint '${expr}'; combine comparisons with '&&'.`
         );
@@ -826,6 +1146,25 @@ function parseExprInternal(expr, decisions, mode) {
           `CRITICAL: Boolean formulas cannot be compared with '${operator}' in constraint '${expr}'; use '<=>' for equivalence.`
         );
       }
+      // Catch invalid literal 1-based position bounds (e.g., 0-indexed `pos == 0` or `pos == 99`)
+      const leftIsItemPos = satIsPlainObject(left.orderMeta) && left.orderMeta.kind === "item_pos";
+      const rightIsItemPos = satIsPlainObject(right.orderMeta) && right.orderMeta.kind === "item_pos";
+      const leftIsBareLiteralNum =
+        left.type === "number" && !satIsPlainObject(left.orderMeta) && !satIsPlainObject(left.attrMeta);
+      const rightIsBareLiteralNum =
+        right.type === "number" && !satIsPlainObject(right.orderMeta) && !satIsPlainObject(right.attrMeta);
+      if ((leftIsItemPos && rightIsBareLiteralNum) || (rightIsItemPos && leftIsBareLiteralNum)) {
+        const posNode = leftIsItemPos ? left : right;
+        const litNode = leftIsItemPos ? right : left;
+        const posMeta = /** @type {Record<string, unknown>} */ (posNode.orderMeta);
+        const count = Number(posMeta.count);
+        const k = Number(litNode.value);
+        if (!Number.isInteger(k) || k < 1 || k > count) {
+          throw new Error(
+            `CRITICAL: Position '${k}' in constraint '${expr}' is outside valid 1..${count} range for permutation decision '${String(posMeta.decisionId)}'.`
+          );
+        }
+      }
       return { type: "pb", operator, left, right };
     }
     return left;
@@ -835,8 +1174,10 @@ function parseExprInternal(expr, decisions, mode) {
   function parseSum() {
     let left = parseProduct();
     while (peek() && (peek().type === "PLUS" || peek().type === "MINUS")) {
+      assertNotBarePermItem(left);
       const opTok = consume();
       const right = parseProduct();
+      assertNotBarePermItem(right);
       left = {
         type: opTok.type === "PLUS" ? "linear_add" : "linear_sub",
         left,
@@ -850,8 +1191,10 @@ function parseExprInternal(expr, decisions, mode) {
   function parseProduct() {
     let left = parseUnary();
     while (peek() && (peek().type === "STAR" || peek().type === "SLASH")) {
+      assertNotBarePermItem(left);
       const opTok = consume();
       const right = parseUnary();
+      assertNotBarePermItem(right);
       if (opTok.type === "STAR") {
         if (!isPureNumericAst(left) && !isPureNumericAst(right)) {
           throw new Error(
@@ -888,6 +1231,7 @@ function parseExprInternal(expr, decisions, mode) {
     if (tok && tok.type === "MINUS") {
       consume();
       const child = parseUnary();
+      assertNotBarePermItem(child);
       if (child.type === "number") {
         const val = -Number(child.value);
         const raw = String(child.raw || "").startsWith("-")
@@ -900,6 +1244,7 @@ function parseExprInternal(expr, decisions, mode) {
     if (tok && tok.type === "PLUS") {
       consume();
       const child = parseUnary();
+      assertNotBarePermItem(child);
       return isLinearOnlyAst(child)
         ? child
         : { type: "linear_mul", left: { type: "number", value: 1, raw: "1" }, right: child };
@@ -954,6 +1299,106 @@ function parseExprInternal(expr, decisions, mode) {
         consume();
         return buildAttributeSumAst(attrTok.value, decisions, expr);
       }
+      if (decTok.value === "pos" && opTok && opTok.type === "LPAREN") {
+        consume();
+        const targetDecTok = peek();
+        if (!targetDecTok || targetDecTok.type !== "IDENT") {
+          throw new Error(
+            `CRITICAL: Expected '<decisionId>.<itemId>' inside 'pos(...)' in constraint '${expr}'.`
+          );
+        }
+        consume();
+        const dotTok = peek();
+        if (!dotTok || dotTok.type !== "DOT") {
+          throw new Error(
+            `CRITICAL: Expected '.' and item identifier after 'pos(${targetDecTok.value}' in constraint '${expr}'.`
+          );
+        }
+        consume();
+        const targetItemTok = peek();
+        if (!targetItemTok || targetItemTok.type !== "IDENT") {
+          throw new Error(
+            `CRITICAL: Expected item identifier after 'pos(${targetDecTok.value}.' in constraint '${expr}'.`
+          );
+        }
+        consume();
+        const closingPosTok = peek();
+        if (!closingPosTok || closingPosTok.type !== "RPAREN") {
+          throw new Error(
+            `CRITICAL: Expected closing ')' after 'pos(${targetDecTok.value}.${targetItemTok.value}' in constraint '${expr}'.`
+          );
+        }
+        consume();
+        const targetDecDef = decisions[targetDecTok.value];
+        if (!satIsPlainObject(targetDecDef)) {
+          throw new Error(
+            `CRITICAL: Constraint '${expr}' references unknown decision '${targetDecTok.value}'.`
+          );
+        }
+        return buildPermutationItemPosAst(
+          targetDecTok.value,
+          targetItemTok.value,
+          targetDecDef,
+          expr
+        );
+      }
+      const decisionDef = decisions[decTok.value];
+      if (isPermutationDecision(decisionDef)) {
+        if (!opTok || opTok.type !== "DOT") {
+          const sampleItem = satIsPlainObject(decisionDef.items)
+            ? Object.keys(decisionDef.items)[0] || "item"
+            : "item";
+          throw new Error(
+            `CRITICAL: Permutation decision '${decTok.value}' in constraint '${expr}' must qualify an item (e.g., '${decTok.value}.${sampleItem}.pos' or '${decTok.value}.${sampleItem} before ...').`
+          );
+        }
+        consume();
+        const itemTok = peek();
+        if (!itemTok || itemTok.type !== "IDENT") {
+          throw new Error(
+            `CRITICAL: Expected item identifier after '${decTok.value}.' in constraint '${expr}'.`
+          );
+        }
+        consume();
+        if (
+          !satIsPlainObject(decisionDef.items) ||
+          !Object.prototype.hasOwnProperty.call(decisionDef.items, itemTok.value)
+        ) {
+          throw new Error(
+            `CRITICAL: Constraint '${expr}' references unknown item '${itemTok.value}' on permutation decision '${decTok.value}'.`
+          );
+        }
+        if (peek() && peek().type === "DOT") {
+          consume();
+          const propTok = peek();
+          if (!propTok || propTok.type !== "IDENT") {
+            throw new Error(
+              `CRITICAL: Expected 'pos' or attribute identifier after '${decTok.value}.${itemTok.value}.' in constraint '${expr}'.`
+            );
+          }
+          consume();
+          if (peek() && peek().type === "DOT") {
+            throw new Error(
+              `CRITICAL: Unexpected chained '.' after '${decTok.value}.${itemTok.value}.${propTok.value}' in constraint '${expr}'.`
+            );
+          }
+          if (propTok.value === "pos") {
+            return buildPermutationItemPosAst(decTok.value, itemTok.value, decisionDef, expr);
+          }
+          return buildPermutationItemAttrAst(
+            decTok.value,
+            itemTok.value,
+            propTok.value,
+            decisionDef,
+            expr
+          );
+        }
+        return {
+          type: "perm_item_ref",
+          decisionId: decTok.value,
+          itemId: itemTok.value,
+        };
+      }
       if (opTok && opTok.type === "DOT") {
         consume();
         const attrTok = peek();
@@ -970,7 +1415,6 @@ function parseExprInternal(expr, decisions, mode) {
         }
         return buildDecisionAttributeAst(decTok.value, attrTok.value, decisions, expr);
       }
-      const decisionDef = decisions[decTok.value];
       if (isNumericDecision(decisionDef)) {
         return {
           type: "num_var",
@@ -1025,6 +1469,7 @@ function parseExprInternal(expr, decisions, mode) {
       `CRITICAL: Unexpected trailing token '${tokens[pos].value}' in constraint expression '${expr}'.`
     );
   }
+  assertNotBarePermItem(ast);
   if (mode.requireBoolean) {
     assertBooleanNode(ast);
   } else if (
@@ -1098,8 +1543,12 @@ export function collectConstraintDecisionIds(astNode) {
     if (!satIsPlainObject(node)) {
       return;
     }
+    if (satIsPlainObject(node.orderMeta) && typeof node.orderMeta.decisionId === "string") {
+      ids.add(node.orderMeta.decisionId);
+    }
     if ((node.type === "atom" || node.type === "num_var") && typeof node.decisionId === "string") {
-      ids.add(node.decisionId);
+      const permInfo = parsePermRowId(node.decisionId);
+      ids.add(permInfo ? permInfo.decisionId : node.decisionId);
       return;
     }
     if ((node.type === "not" || node.type === "linear_neg") && satIsPlainObject(node.child)) {
@@ -1142,12 +1591,63 @@ export function formatConstraintAst(ast, decisions) {
     "!=": "≠",
   };
 
+  function isAtomicLinearNode(n) {
+    return (
+      n.type === "number" ||
+      n.type === "num_var" ||
+      satIsPlainObject(n.attrMeta) ||
+      (satIsPlainObject(n.orderMeta) &&
+        (n.orderMeta.kind === "item_pos" || n.orderMeta.kind === "item_attr"))
+    );
+  }
+
   /**
    * @param {Record<string, unknown>} node
    * @param {string | null} parentType
    * @returns {string}
    */
   function fmt(node, parentType) {
+    if (satIsPlainObject(node.orderMeta)) {
+      const decId = String(node.orderMeta.decisionId);
+      const d = decisions[decId];
+      const dLabel = d && typeof d.label === "string" && d.label.trim() ? d.label.trim() : decId;
+      if (node.orderMeta.kind === "precedence") {
+        const lId = String(node.orderMeta.leftItemId);
+        const rId = String(node.orderMeta.rightItemId);
+        const opWord = String(node.orderMeta.operator);
+        const lItem = d && satIsPlainObject(d.items) ? d.items[lId] : null;
+        const rItem = d && satIsPlainObject(d.items) ? d.items[rId] : null;
+        const lLabel =
+          satIsPlainObject(lItem) && typeof lItem.label === "string" && lItem.label.trim()
+            ? lItem.label.trim()
+            : lId;
+        const rLabel =
+          satIsPlainObject(rItem) && typeof rItem.label === "string" && rItem.label.trim()
+            ? rItem.label.trim()
+            : rId;
+        const text = `${dLabel}: ${lLabel} ${opWord} ${rLabel}`;
+        return parentType !== null && parentType !== "pb" ? `(${text})` : text;
+      }
+      if (node.orderMeta.kind === "item_pos") {
+        const itemId = String(node.orderMeta.itemId);
+        const item = d && satIsPlainObject(d.items) ? d.items[itemId] : null;
+        const itemLabel =
+          satIsPlainObject(item) && typeof item.label === "string" && item.label.trim()
+            ? item.label.trim()
+            : itemId;
+        return `${dLabel}.${itemLabel}.pos`;
+      }
+      if (node.orderMeta.kind === "item_attr") {
+        const itemId = String(node.orderMeta.itemId);
+        const attr = String(node.orderMeta.attribute);
+        const item = d && satIsPlainObject(d.items) ? d.items[itemId] : null;
+        const itemLabel =
+          satIsPlainObject(item) && typeof item.label === "string" && item.label.trim()
+            ? item.label.trim()
+            : itemId;
+        return `${dLabel}.${itemLabel}.${attr}`;
+      }
+    }
     if (satIsPlainObject(node.attrMeta)) {
       if (node.attrMeta.kind === "attr_ref") {
         const decId = String(node.attrMeta.decisionId);
@@ -1193,9 +1693,7 @@ export function formatConstraintAst(ast, decisions) {
     if (node.type === "linear_neg") {
       const child = /** @type {Record<string, unknown>} */ (node.child);
       const needsParens =
-        child.type !== "number" &&
-        child.type !== "num_var" &&
-        !satIsPlainObject(child.attrMeta) &&
+        !isAtomicLinearNode(child) &&
         child.type !== "linear_mul" &&
         child.type !== "linear_div";
       const inner = fmt(child, "linear_neg");
@@ -1204,10 +1702,8 @@ export function formatConstraintAst(ast, decisions) {
     if (node.type === "linear_mul") {
       const left = /** @type {Record<string, unknown>} */ (node.left);
       const right = /** @type {Record<string, unknown>} */ (node.right);
-      const lAtomic =
-        left.type === "number" || left.type === "num_var" || satIsPlainObject(left.attrMeta);
-      const rAtomic =
-        right.type === "number" || right.type === "num_var" || satIsPlainObject(right.attrMeta);
+      const lAtomic = isAtomicLinearNode(left);
+      const rAtomic = isAtomicLinearNode(right);
       const lStr = lAtomic ? fmt(left, "linear_mul") : `(${fmt(left, "linear_mul")})`;
       const rStr = rAtomic ? fmt(right, "linear_mul") : `(${fmt(right, "linear_mul")})`;
       return `${lStr} × ${rStr}`;
@@ -1216,13 +1712,10 @@ export function formatConstraintAst(ast, decisions) {
       const left = /** @type {Record<string, unknown>} */ (node.left);
       const right = /** @type {Record<string, unknown>} */ (node.right);
       const lAtomic =
-        left.type === "number" ||
-        left.type === "num_var" ||
-        satIsPlainObject(left.attrMeta) ||
+        isAtomicLinearNode(left) ||
         left.type === "linear_mul" ||
         left.type === "linear_div";
-      const rAtomic =
-        right.type === "number" || right.type === "num_var" || satIsPlainObject(right.attrMeta);
+      const rAtomic = isAtomicLinearNode(right);
       const lStr = lAtomic ? fmt(left, "linear_div") : `(${fmt(left, "linear_div")})`;
       const rStr = rAtomic ? fmt(right, "linear_div") : `(${fmt(right, "linear_div")})`;
       return `${lStr} / ${rStr}`;
@@ -1237,7 +1730,7 @@ export function formatConstraintAst(ast, decisions) {
       const rNode = /** @type {Record<string, unknown>} */ (node.right);
       const rightStr = fmt(rNode, "linear_sub");
       const needRParens =
-        !satIsPlainObject(rNode.attrMeta) &&
+        !isAtomicLinearNode(rNode) &&
         (rNode.type === "linear_add" || rNode.type === "linear_sub");
       return `${left} - ${needRParens ? `(${rightStr})` : rightStr}`;
     }
@@ -1638,7 +2131,7 @@ export function astToCnfClauses(ast) {
  * Groups one-hot decision atoms into `decisionGroups` and binary-encoded numeric bit terms into `binaryGroups`.
  * @param {number} constant
  * @param {Array<{ coeff: number, decisionId?: string, optionId?: string, auxVar?: string, negated: boolean }>} terms
- * @returns {{ kind: "pb_le", constant: number, terms: Array<{ coeff: number, decisionId?: string, optionId?: string, auxVar?: string, negated: boolean }>, decisionGroups: Array<{ decisionId: string, terms: Array<{ coeff: number, optionId: string, negated: boolean }> }>, binaryGroups: Array<{ decisionId: string, baseCoeff: number, bitCount: number }>, auxTerms: Array<{ coeff: number, auxVar: string, negated: boolean }> }}
+ * @returns {{ kind: "pb_le", constant: number, terms: Array<{ coeff: number, decisionId?: string, optionId?: string, auxVar?: string, negated: boolean }>, decisionGroups: Array<{ decisionId: string, terms: Array<{ coeff: number, optionId: string, negated: boolean }>, baseDelta: number, optDeltaObj: Record<string, number> }>, binaryGroups: Array<{ decisionId: string, baseCoeff: number, bitCount: number }>, auxTerms: Array<{ coeff: number, auxVar: string, negated: boolean }> }}
  */
 function buildCompiledPbLe(constant, terms) {
   /** @type {Map<string, Array<{ coeff: number, optionId: string, negated: boolean }>>} */
@@ -1704,10 +2197,30 @@ function buildCompiledPbLe(constant, terms) {
     }
   }
 
-  const decisionGroups = Array.from(groupMap.entries()).map(([decisionId, grpTerms]) => ({
-    decisionId,
-    terms: grpTerms,
-  }));
+  const decisionGroups = Array.from(groupMap.entries()).map(([decisionId, grpTerms]) => {
+    let baseDelta = 0;
+    /** @type {Record<string, number>} */
+    const adjustMap = {};
+    for (const t of grpTerms) {
+      if (t.negated) {
+        baseDelta += t.coeff;
+        adjustMap[t.optionId] = (adjustMap[t.optionId] ?? 0) - t.coeff;
+      } else {
+        adjustMap[t.optionId] = (adjustMap[t.optionId] ?? 0) + t.coeff;
+      }
+    }
+    /** @type {Record<string, number>} */
+    const optDeltaObj = {};
+    for (const [optKey, adj] of Object.entries(adjustMap)) {
+      optDeltaObj[optKey] = baseDelta + adj;
+    }
+    return {
+      decisionId,
+      terms: grpTerms,
+      baseDelta,
+      optDeltaObj,
+    };
+  });
 
   return {
     kind: "pb_le",
@@ -1906,6 +2419,43 @@ export function compileAstConstraints(ast, auxPrefix = "__aux", decisions) {
   }
 
   /**
+   * Recognizes direct single-item permutation slot equality/inequality (`d.item.pos == k` / `!= k`)
+   * so it compiles to a single literal atom without auxiliary PB inequalities or reification variables.
+   * @param {Record<string, unknown>} leftNode
+   * @param {Record<string, unknown>} rightNode
+   * @param {string} op
+   * @returns {Record<string, unknown> | null}
+   */
+  function tryExtractDirectPermPosAtom(leftNode, rightNode, op) {
+    if (op !== "==" && op !== "!=") {
+      return null;
+    }
+    const leftIsPos = satIsPlainObject(leftNode.orderMeta) && leftNode.orderMeta.kind === "item_pos";
+    const rightIsPos = satIsPlainObject(rightNode.orderMeta) && rightNode.orderMeta.kind === "item_pos";
+    const leftIsLit =
+      leftNode.type === "number" && !satIsPlainObject(leftNode.orderMeta) && !satIsPlainObject(leftNode.attrMeta);
+    const rightIsLit =
+      rightNode.type === "number" && !satIsPlainObject(rightNode.orderMeta) && !satIsPlainObject(rightNode.attrMeta);
+    if (!((leftIsPos && rightIsLit) || (rightIsPos && leftIsLit))) {
+      return null;
+    }
+    const posSide = leftIsPos ? leftNode : rightNode;
+    const litSide = leftIsPos ? rightNode : leftNode;
+    const meta = /** @type {Record<string, unknown>} */ (posSide.orderMeta);
+    const k = Number(litSide.value);
+    const count = Number(meta.count);
+    if (!Number.isInteger(k) || k < 1 || k > count) {
+      return null;
+    }
+    const atom = {
+      type: "atom",
+      decisionId: makePermRowId(String(meta.decisionId), String(meta.itemId)),
+      optionId: String(k),
+    };
+    return op === "==" ? atom : { type: "not", child: atom };
+  }
+
+  /**
    * Replaces any `pb` nodes inside an AST with auxiliary boolean variables bound via `pbReified`.
    * @param {Record<string, unknown>} node
    * @returns {Record<string, unknown>}
@@ -1924,6 +2474,10 @@ export function compileAstConstraints(ast, auxPrefix = "__aux", decisions) {
       const op = String(node.operator);
       const l = /** @type {Record<string, unknown>} */ (node.left);
       const r = /** @type {Record<string, unknown>} */ (node.right);
+      const directAtom = tryExtractDirectPermPosAtom(l, r, op);
+      if (directAtom) {
+        return directAtom;
+      }
       if (op === "==") {
         return {
           type: "and",
@@ -2000,6 +2554,11 @@ export function compileAstConstraints(ast, auxPrefix = "__aux", decisions) {
       const op = inverted ? flipped[rawOp] : rawOp;
       const l = /** @type {Record<string, unknown>} */ (node.left);
       const r = /** @type {Record<string, unknown>} */ (node.right);
+      const directAtom = tryExtractDirectPermPosAtom(l, r, op);
+      if (directAtom) {
+        clauses.push(...astToCnfClauses(directAtom));
+        return;
+      }
       if (op === "==") {
         pbConstraints.push(compileSinglePbInequality(l, r, "<="));
         pbConstraints.push(compileSinglePbInequality(l, r, ">="));
@@ -2042,6 +2601,10 @@ export function compileMdoClauses(metadata) {
   const pbRules = [];
 
   for (const [decisionId, decision] of Object.entries(decisions)) {
+    if (isPermutationDecision(decision)) {
+      // Handled lazily with native 32-bit bitmask + Hall-subset AllDifferent propagation in preparePbSolverState
+      continue;
+    }
     if (isNumericDecision(decision)) {
       const dom = getNumericDomainInfo(decision);
       if (dom.encoding === "one_hot" && Array.isArray(dom.values)) {
@@ -2148,6 +2711,19 @@ function evalSolverLiteral(lit, selections, aux = {}, viable) {
     const isTrue = String(assigned) === optId;
     return lit.negated ? !isTrue : isTrue;
   }
+  if (assigned === undefined) {
+    const permInfo = parsePermRowId(decId);
+    if (permInfo) {
+      const permSel = selections[permInfo.decisionId];
+      if (Array.isArray(permSel)) {
+        const idx = permSel.indexOf(permInfo.itemId);
+        if (idx >= 0) {
+          const isTrue = String(idx + 1) === optId;
+          return lit.negated ? !isTrue : isTrue;
+        }
+      }
+    }
+  }
   if (viable && viable[decId] && !viable[decId].includes(optId)) {
     return lit.negated ? true : false;
   }
@@ -2167,7 +2743,7 @@ function evalSolverLiteral(lit, selections, aux = {}, viable) {
 function computePbLeBounds(pbLe, assigned, aux, viable, numBounds = {}) {
   let minSum = pbLe.constant;
   let maxSum = pbLe.constant;
-  /** @type {Array<{ decisionId: string, minOpt: number, optDeltas: Map<string, number> }>} */
+  /** @type {Array<{ decisionId: string, minOpt: number, baseDelta: number, optDeltaObj: Record<string, number> }>} */
   const groupInfo = [];
   /** @type {Array<{ decisionId: string, baseCoeff: number, minContrib: number }>} */
   const binaryInfo = [];
@@ -2176,12 +2752,9 @@ function computePbLeBounds(pbLe, assigned, aux, viable, numBounds = {}) {
     const fixedOpt = assigned[grp.decisionId];
     if (fixedOpt !== null && fixedOpt !== undefined) {
       const fixedKey = String(fixedOpt);
-      let delta = 0;
-      for (const t of grp.terms) {
-        const isTrue = fixedKey === t.optionId;
-        const val = t.negated ? !isTrue : isTrue;
-        if (val) delta += t.coeff;
-      }
+      const delta = Object.prototype.hasOwnProperty.call(grp.optDeltaObj, fixedKey)
+        ? grp.optDeltaObj[fixedKey]
+        : grp.baseDelta;
       minSum += delta;
       maxSum += delta;
       continue;
@@ -2193,22 +2766,21 @@ function computePbLeBounds(pbLe, assigned, aux, viable, numBounds = {}) {
     }
     let minOpt = Infinity;
     let maxOpt = -Infinity;
-    /** @type {Map<string, number>} */
-    const optDeltas = new Map();
     for (const optId of opts) {
-      let delta = 0;
-      for (const t of grp.terms) {
-        const isTrue = optId === t.optionId;
-        const val = t.negated ? !isTrue : isTrue;
-        if (val) delta += t.coeff;
-      }
-      optDeltas.set(optId, delta);
+      const delta = Object.prototype.hasOwnProperty.call(grp.optDeltaObj, optId)
+        ? grp.optDeltaObj[optId]
+        : grp.baseDelta;
       if (delta < minOpt) minOpt = delta;
       if (delta > maxOpt) maxOpt = delta;
     }
     minSum += minOpt;
     maxSum += maxOpt;
-    groupInfo.push({ decisionId: grp.decisionId, minOpt, optDeltas });
+    groupInfo.push({
+      decisionId: grp.decisionId,
+      minOpt,
+      baseDelta: grp.baseDelta,
+      optDeltaObj: grp.optDeltaObj,
+    });
   }
 
   for (const binGrp of pbLe.binaryGroups || []) {
@@ -2412,12 +2984,36 @@ export function evaluateConstraintAstKleene(ast, decisions, selections) {
   /** @type {Record<string, string[]>} */
   const viable = {};
   /** @type {Record<string, string | number | null>} */
-  const normalizedSel = {};
+  const solverAssigned = {};
+  /** @type {Record<string, string | number | string[] | null>} */
+  const realSelections = {};
   /** @type {Record<string, { loIdx: number, hiIdx: number }>} */
   const numBounds = {};
 
   for (const [id, d] of Object.entries(decisions)) {
     const sel = selections[id];
+    if (isPermutationDecision(d)) {
+      const items = satIsPlainObject(d.items) ? d.items : {};
+      const itemIds = Object.keys(items);
+      const allSlots = Array.from({ length: itemIds.length }, (_, idx) => String(idx + 1));
+      if (isValidPermutationSelection(d, sel)) {
+        realSelections[id] = [...sel];
+        for (let idx = 0; idx < sel.length; idx += 1) {
+          const rowId = makePermRowId(id, sel[idx]);
+          const posStr = String(idx + 1);
+          solverAssigned[rowId] = posStr;
+          viable[rowId] = [posStr];
+        }
+      } else {
+        realSelections[id] = null;
+        for (const itemId of itemIds) {
+          const rowId = makePermRowId(id, itemId);
+          solverAssigned[rowId] = null;
+          viable[rowId] = [...allSlots];
+        }
+      }
+      continue;
+    }
     if (isNumericDecision(d)) {
       const dom = getNumericDomainInfo(d);
       const parsedNum =
@@ -2427,18 +3023,21 @@ export function evaluateConstraintAstKleene(ast, decisions, selections) {
             ? cleanNumericScalar(Number(sel))
             : null;
       const idx = parsedNum !== null ? getNumericIndexOfValue(dom, parsedNum) : -1;
-      normalizedSel[id] = idx >= 0 ? getNumericValueAtIndex(dom, idx) : null;
+      const normNum = idx >= 0 ? getNumericValueAtIndex(dom, idx) : null;
+      realSelections[id] = normNum;
+      solverAssigned[id] = normNum;
       if (dom.encoding === "one_hot" && Array.isArray(dom.values)) {
-        viable[id] =
-          normalizedSel[id] !== null ? [String(normalizedSel[id])] : dom.values.map(String);
+        viable[id] = normNum !== null ? [String(normNum)] : dom.values.map(String);
       } else {
         viable[id] = [];
         numBounds[id] =
           idx >= 0 ? { loIdx: idx, hiIdx: idx } : { loIdx: 0, hiIdx: dom.count - 1 };
       }
     } else {
-      normalizedSel[id] = typeof sel === "string" ? sel : null;
-      viable[id] = typeof sel === "string" ? [sel] : Object.keys(/** @type {Record<string, unknown>} */ (d.options));
+      const normStr = typeof sel === "string" ? sel : null;
+      realSelections[id] = normStr;
+      solverAssigned[id] = normStr;
+      viable[id] = normStr !== null ? [normStr] : Object.keys(/** @type {Record<string, unknown>} */ (d.options));
     }
   }
 
@@ -2450,8 +3049,8 @@ export function evaluateConstraintAstKleene(ast, decisions, selections) {
    */
   function evalNode(node) {
     if (node.type === "atom") {
-      const sel = normalizedSel[String(node.decisionId)];
-      return sel === null ? null : String(sel) === String(node.optionId);
+      const sel = solverAssigned[String(node.decisionId)];
+      return sel === null || sel === undefined ? null : String(sel) === String(node.optionId);
     }
     if (node.type === "not") {
       const c = evalNode(/** @type {Record<string, unknown>} */ (node.child));
@@ -2489,8 +3088,13 @@ export function evaluateConstraintAstKleene(ast, decisions, selections) {
       const compiledPos = compileAstConstraints(node, "__eval_pos", decisions);
       const compiledNeg = compileAstConstraints({ type: "not", child: node }, "__eval_neg", decisions);
 
-      // Fast bound check when PB reduces directly to pbConstraints with no Tseitin auxVars
+      const touchesPerm = collectConstraintDecisionIds(node).some((id) =>
+        isPermutationDecision(decisions[id])
+      );
+
+      // Fast bound check when PB reduces directly to pbConstraints with no Tseitin auxVars or coupled permutation rows
       if (
+        !touchesPerm &&
         compiledPos.auxVars.every((v) => parseBitAuxVar(v) !== null) &&
         compiledPos.clauses.length === 0 &&
         compiledPos.pbReified.length === 0 &&
@@ -2498,7 +3102,7 @@ export function evaluateConstraintAstKleene(ast, decisions, selections) {
       ) {
         let allTrue = true;
         for (const pbLe of compiledPos.pbConstraints) {
-          const b = computePbLeBounds(pbLe, normalizedSel, {}, viable, numBounds);
+          const b = computePbLeBounds(pbLe, solverAssigned, {}, viable, numBounds);
           if (b.minSum > 0) return false;
           if (b.maxSum > 0) allTrue = false;
         }
@@ -2508,13 +3112,13 @@ export function evaluateConstraintAstKleene(ast, decisions, selections) {
       const canBeTrue = solveSatAssignment(
         decisions,
         [...domainOnly, compiledPos],
-        normalizedSel
+        realSelections
       ).satisfiable;
       if (!canBeTrue) return false;
       const canBeFalse = solveSatAssignment(
         decisions,
         [...domainOnly, compiledNeg],
-        normalizedSel
+        realSelections
       ).satisfiable;
       if (!canBeFalse) return true;
       return null;
@@ -2627,10 +3231,38 @@ function preparePbSolverState(decisions, allConstraints, fixedSelections) {
   /** @type {Set<string>} */
   const auxVarSet = new Set(rawAuxVars);
 
+  // Discover which permutation decisions are referenced by active clauses or PB terms (lazy 0ms idle skip)
+  /** @type {Set<string>} */
+  const referencedPermIds = new Set();
+  for (const clause of clauses) {
+    for (const lit of clause) {
+      const p = parsePermRowId(lit.decisionId);
+      if (p) referencedPermIds.add(p.decisionId);
+    }
+  }
+  for (const pbLe of pbConstraints) {
+    for (const grp of pbLe.decisionGroups) {
+      const p = parsePermRowId(grp.decisionId);
+      if (p) referencedPermIds.add(p.decisionId);
+    }
+  }
+  for (const r of pbReified) {
+    for (const grp of r.pos.decisionGroups) {
+      const p = parsePermRowId(grp.decisionId);
+      if (p) referencedPermIds.add(p.decisionId);
+    }
+  }
+
   /** @type {Record<string, ReturnType<typeof getNumericDomainInfo>>} */
   const numericDomains = {};
   /** @type {string[]} */
   const binaryDecisionIds = [];
+  /** @type {string[]} */
+  const solverVarIds = [];
+  /** @type {Record<string, string[]>} */
+  const inactivePermutations = {};
+  /** @type {Array<{ decisionId: string, itemIds: string[], rowIds: string[], count: number, fullMask: number }>} */
+  const activePermutations = [];
 
   /** @type {Record<string, string | null>} */
   const initAssigned = {};
@@ -2644,6 +3276,62 @@ function preparePbSolverState(decisions, allConstraints, fixedSelections) {
   for (const id of decisionIds) {
     const dec = decisions[id];
     const fixed = fixedSelections[id];
+
+    if (isPermutationDecision(dec)) {
+      const items = satIsPlainObject(dec.items) ? dec.items : {};
+      const itemIds = Object.keys(items);
+      const count = itemIds.length;
+      if (count < 2 || count > 30) {
+        return null;
+      }
+      if (fixed !== null && fixed !== undefined && !isValidPermutationSelection(dec, fixed)) {
+        return null;
+      }
+      if (!referencedPermIds.has(id)) {
+        inactivePermutations[id] = Array.isArray(fixed)
+          ? [...fixed]
+          : getDefaultSuggestedPermutation(dec);
+        continue;
+      }
+
+      const suggested = getDefaultSuggestedPermutation(dec);
+      /** @type {string[]} */
+      const rowIds = [];
+      for (let i = 0; i < count; i += 1) {
+        const itemId = itemIds[i];
+        const rowId = makePermRowId(id, itemId);
+        rowIds.push(rowId);
+        solverVarIds.push(rowId);
+
+        if (Array.isArray(fixed)) {
+          const posStr = String(fixed.indexOf(itemId) + 1);
+          initAssigned[rowId] = posStr;
+          initViable[rowId] = [posStr];
+        } else {
+          const prefPos = suggested.indexOf(itemId) + 1;
+          /** @type {string[]} */
+          const orderedSlots = [];
+          if (prefPos >= 1 && prefPos <= count) {
+            orderedSlots.push(String(prefPos));
+          }
+          for (let p = 1; p <= count; p += 1) {
+            if (p !== prefPos) orderedSlots.push(String(p));
+          }
+          initAssigned[rowId] = null;
+          initViable[rowId] = orderedSlots;
+        }
+      }
+      activePermutations.push({
+        decisionId: id,
+        itemIds,
+        rowIds,
+        count,
+        fullMask: (1 << count) - 1,
+      });
+      continue;
+    }
+
+    solverVarIds.push(id);
 
     if (isNumericDecision(dec)) {
       const dom = getNumericDomainInfo(dec);
@@ -2765,7 +3453,138 @@ function preparePbSolverState(decisions, allConstraints, fixedSelections) {
   }
 
   /**
-   * Propagates CNF clauses, `pb_le` bounds, `pb_reified` links, and binary `[loIdx, hiIdx]` intervals.
+   * Native 32-bit bitmask + Hall-subset `AllDifferent` propagator for active permutation decisions.
+   * Enforces row exact-one, column exact-one (hidden singles), and Hall pigeonhole capacity in O(N^2) bit ops.
+   * @param {Record<string, string | null>} assigned
+   * @param {Record<string, string[]>} viable
+   * @returns {{ ok: boolean, changed: boolean }}
+   */
+  function propagateActivePermutations(assigned, viable) {
+    let anyChanged = false;
+    for (const perm of activePermutations) {
+      const { count, rowIds, fullMask } = perm;
+      const masks = new Int32Array(count);
+      for (let i = 0; i < count; i += 1) {
+        const rowId = rowIds[i];
+        const fixedSlot = assigned[rowId];
+        if (fixedSlot !== null && fixedSlot !== undefined) {
+          const p = Number(fixedSlot);
+          if (p < 1 || p > count) return { ok: false, changed: anyChanged };
+          const bit = 1 << (p - 1);
+          masks[i] = bit;
+        } else {
+          let m = 0;
+          const opts = viable[rowId];
+          for (let j = 0; j < opts.length; j += 1) {
+            const p = Number(opts[j]);
+            if (p >= 1 && p <= count) {
+              m |= 1 << (p - 1);
+            }
+          }
+          if (m === 0) return { ok: false, changed: anyChanged };
+          masks[i] = m;
+        }
+      }
+
+      let localChanged = true;
+      while (localChanged) {
+        localChanged = false;
+        let assignedMask = 0;
+        let unionAll = 0;
+
+        for (let i = 0; i < count; i += 1) {
+          const m = masks[i];
+          if (m === 0) return { ok: false, changed: anyChanged };
+          unionAll |= m;
+          if ((m & (m - 1)) === 0) {
+            if ((assignedMask & m) !== 0) return { ok: false, changed: anyChanged };
+            assignedMask |= m;
+          }
+        }
+        if (unionAll !== fullMask) return { ok: false, changed: anyChanged };
+
+        if (assignedMask !== 0) {
+          for (let i = 0; i < count; i += 1) {
+            const m = masks[i];
+            if ((m & (m - 1)) !== 0 && (m & assignedMask) !== 0) {
+              const next = m & ~assignedMask;
+              if (next === 0) return { ok: false, changed: anyChanged };
+              masks[i] = next;
+              localChanged = true;
+            }
+          }
+        }
+
+        let seenOnce = 0;
+        let seenTwice = 0;
+        for (let i = 0; i < count; i += 1) {
+          const m = masks[i];
+          seenTwice |= seenOnce & m;
+          seenOnce |= m;
+        }
+        if (seenOnce !== fullMask) return { ok: false, changed: anyChanged };
+        const uniqueSlots = seenOnce & ~seenTwice;
+        if (uniqueSlots !== 0) {
+          for (let i = 0; i < count; i += 1) {
+            const m = masks[i];
+            const hit = m & uniqueSlots;
+            if (hit !== 0) {
+              if ((hit & (hit - 1)) !== 0) return { ok: false, changed: anyChanged };
+              if (m !== hit) {
+                masks[i] = hit;
+                localChanged = true;
+              }
+            }
+          }
+        }
+
+        // Hall-subset pigeonhole detection: |{ j : masks[j] subseteq M }| <= popcount(M)
+        for (let i = 0; i < count; i += 1) {
+          const capMask = masks[i];
+          const cap = popcount32(capMask);
+          if (cap <= 1 || cap >= count) continue;
+          let subsetItems = 0;
+          for (let j = 0; j < count; j += 1) {
+            if ((masks[j] & ~capMask) === 0) {
+              subsetItems += 1;
+            }
+          }
+          if (subsetItems > cap) {
+            return { ok: false, changed: anyChanged };
+          }
+        }
+      }
+
+      for (let i = 0; i < count; i += 1) {
+        const rowId = rowIds[i];
+        const m = masks[i];
+        const curViable = viable[rowId];
+        const nextViable = curViable.filter((s) => (m & (1 << (Number(s) - 1))) !== 0);
+        if (nextViable.length === 0) {
+          return { ok: false, changed: anyChanged };
+        }
+        if (nextViable.length !== curViable.length) {
+          viable[rowId] = nextViable;
+          anyChanged = true;
+        }
+        if (nextViable.length === 1) {
+          const only = nextViable[0];
+          if (assigned[rowId] === null) {
+            assigned[rowId] = only;
+            anyChanged = true;
+          } else if (assigned[rowId] !== only) {
+            return { ok: false, changed: anyChanged };
+          }
+        } else if (assigned[rowId] !== null && !nextViable.includes(/** @type {string} */ (assigned[rowId]))) {
+          return { ok: false, changed: anyChanged };
+        }
+      }
+    }
+    return { ok: true, changed: anyChanged };
+  }
+
+  /**
+   * Propagates CNF clauses, `pb_le` bounds, `pb_reified` links, permutation AllDifferent masks, and binary `[loIdx, hiIdx]` intervals.
    * @param {Record<string, string | null>} assigned
    * @param {Record<string, string[]>} viable
    * @param {Record<string, boolean | null>} aux
@@ -2778,6 +3597,12 @@ function preparePbSolverState(decisions, allConstraints, fixedSelections) {
     let changed = true;
     while (changed) {
       changed = false;
+
+      if (activePermutations.length > 0) {
+        const permSync = propagateActivePermutations(assigned, viable);
+        if (!permSync.ok) return false;
+        if (permSync.changed) changed = true;
+      }
 
       if (binaryDecisionIds.length > 0) {
         const initSync = syncAllBinaryBounds(assigned, aux, numBounds);
@@ -2887,7 +3712,9 @@ function preparePbSolverState(decisions, allConstraints, fixedSelections) {
           /** @type {string[]} */
           const kept = [];
           for (const optId of opts) {
-            const delta = grp.optDeltas.get(optId) ?? 0;
+            const delta = Object.prototype.hasOwnProperty.call(grp.optDeltaObj, optId)
+              ? grp.optDeltaObj[optId]
+              : grp.baseDelta;
             if (minSum - grp.minOpt + delta <= 0) {
               kept.push(optId);
             }
@@ -2943,6 +3770,12 @@ function preparePbSolverState(decisions, allConstraints, fixedSelections) {
         if (!endSync.ok) return false;
         if (endSync.changed) changed = true;
       }
+
+      if (activePermutations.length > 0) {
+        const endPermSync = propagateActivePermutations(assigned, viable);
+        if (!endPermSync.ok) return false;
+        if (endPermSync.changed) changed = true;
+      }
     }
 
     return true;
@@ -2950,8 +3783,11 @@ function preparePbSolverState(decisions, allConstraints, fixedSelections) {
 
   return {
     decisionIds,
+    solverVarIds,
     numericDomains,
     binaryDecisionIds,
+    inactivePermutations,
+    activePermutations,
     auxVars,
     initAssigned,
     initViable,
@@ -2962,41 +3798,44 @@ function preparePbSolverState(decisions, allConstraints, fixedSelections) {
 }
 
 /**
- * Core domain-consistent DPLL + Pseudo-Boolean feasibility solver.
+ * Executes DPLL + PB + AllDifferent search directly on an already-prepared `preparePbSolverState`
+ * instance, optionally prioritizing unconfirmed values via `orderOptionsFn` for witness-diverse probing.
  * @param {Record<string, Record<string, unknown>>} decisions
- * @param {Array<unknown>} allConstraints
- * @param {Record<string, string | number | null>} fixedSelections
- * @returns {{ satisfiable: boolean, assignment: Record<string, string | number> | null }}
+ * @param {NonNullable<ReturnType<typeof preparePbSolverState>>} prepared
+ * @param {Record<string, string | null>} startAssigned
+ * @param {Record<string, string[]>} startViable
+ * @param {Record<string, boolean | null>} startAux
+ * @param {Record<string, { loIdx: number, hiIdx: number }>} startNumBounds
+ * @param {((varId: string, options: string[]) => string[]) | null} [orderOptionsFn=null]
+ * @returns {{ satisfiable: boolean, assignment: Record<string, string | number | string[]> | null }}
  */
-function runPbDpllSolver(decisions, allConstraints, fixedSelections) {
-  if (!satIsPlainObject(decisions)) {
-    throw new TypeError("CRITICAL: decisions must be a plain object.");
-  }
-  if (!Array.isArray(allConstraints)) {
-    throw new TypeError("CRITICAL: allConstraints must be an array.");
-  }
-  if (!satIsPlainObject(fixedSelections)) {
-    throw new TypeError("CRITICAL: fixedSelections must be a plain object.");
-  }
-
-  const prepared = preparePbSolverState(decisions, allConstraints, fixedSelections);
-  if (!prepared) {
-    return { satisfiable: false, assignment: null };
-  }
-
+function runPreparedDpllSearch(
+  decisions,
+  prepared,
+  startAssigned,
+  startViable,
+  startAux,
+  startNumBounds,
+  orderOptionsFn = null
+) {
   const {
     decisionIds,
+    solverVarIds,
     numericDomains,
     binaryDecisionIds,
+    inactivePermutations,
+    activePermutations,
     auxVars,
-    initAssigned,
-    initViable,
-    initNumBounds,
-    initAux,
     propagate,
   } = prepared;
 
-  /** @type {Record<string, string | number> | null} */
+  /** @type {Map<string, { itemIds: string[], rowIds: string[], count: number }>} */
+  const activePermMap = new Map();
+  for (const p of activePermutations) {
+    activePermMap.set(p.decisionId, p);
+  }
+
+  /** @type {Record<string, string | number | string[]> | null} */
   let bestAssignment = null;
 
   /**
@@ -3004,13 +3843,13 @@ function runPbDpllSolver(decisions, allConstraints, fixedSelections) {
    * @param {Record<string, string[]>} viable
    * @param {Record<string, boolean | null>} aux
    * @param {Record<string, { loIdx: number, hiIdx: number }>} numBounds
-   * @returns {boolean} true when search should terminate early (feasibility mode)
+   * @returns {boolean}
    */
   function search(assigned, viable, aux, numBounds) {
     const localAssigned = { ...assigned };
     /** @type {Record<string, string[]>} */
     const localViable = {};
-    for (const id of decisionIds) {
+    for (const id of solverVarIds) {
       localViable[id] = [...viable[id]];
     }
     /** @type {Record<string, { loIdx: number, hiIdx: number }>} */
@@ -3024,10 +3863,10 @@ function runPbDpllSolver(decisions, allConstraints, fixedSelections) {
       return false;
     }
 
-    // Pick next unassigned decision (MRV, preserving declaration order on ties)
+    // Pick next unassigned solver variable (MRV, preserving declaration order on ties)
     let nextId = null;
     let bestDomainSize = Infinity;
-    for (const id of decisionIds) {
+    for (const id of solverVarIds) {
       if (localAssigned[id] === null) {
         const dom = numericDomains[id];
         const len =
@@ -3055,9 +3894,25 @@ function runPbDpllSolver(decisions, allConstraints, fixedSelections) {
         return false;
       }
 
-      /** @type {Record<string, string | number>} */
+      /** @type {Record<string, string | number | string[]>} */
       const complete = {};
       for (const id of decisionIds) {
+        if (isPermutationDecision(decisions[id])) {
+          if (Object.prototype.hasOwnProperty.call(inactivePermutations, id)) {
+            complete[id] = [...inactivePermutations[id]];
+          } else {
+            const permInfo = activePermMap.get(id);
+            if (!permInfo) return false;
+            /** @type {string[]} */
+            const permOrder = new Array(permInfo.count);
+            for (let i = 0; i < permInfo.count; i += 1) {
+              const slotIdx = Number(localAssigned[permInfo.rowIds[i]]) - 1;
+              permOrder[slotIdx] = permInfo.itemIds[i];
+            }
+            complete[id] = permOrder;
+          }
+          continue;
+        }
         const rawVal = /** @type {string} */ (localAssigned[id]);
         complete[id] = numericDomains[id] ? cleanNumericScalar(Number(rawVal)) : rawVal;
       }
@@ -3087,7 +3942,12 @@ function runPbDpllSolver(decisions, allConstraints, fixedSelections) {
       }
     }
 
-    for (const optId of localViable[nextId]) {
+    const rawCandidates = localViable[nextId];
+    const candidates =
+      orderOptionsFn && rawCandidates.length > 1
+        ? orderOptionsFn(nextId, rawCandidates)
+        : rawCandidates;
+    for (const optId of candidates) {
       const nextAssigned = { ...localAssigned, [nextId]: optId };
       const nextViable = { ...localViable, [nextId]: [optId] };
       if (search(nextAssigned, nextViable, localAux, localBounds)) {
@@ -3097,7 +3957,7 @@ function runPbDpllSolver(decisions, allConstraints, fixedSelections) {
     return false;
   }
 
-  search(initAssigned, initViable, initAux, initNumBounds);
+  search(startAssigned, startViable, startAux, startNumBounds);
 
   if (!bestAssignment) {
     return { satisfiable: false, assignment: null };
@@ -3110,15 +3970,318 @@ function runPbDpllSolver(decisions, allConstraints, fixedSelections) {
 }
 
 /**
- * DPLL + PB constraint solver over decision-option and numeric assignments.
+ * Core domain-consistent DPLL + Pseudo-Boolean + Permutation feasibility solver.
+ * @param {Record<string, Record<string, unknown>>} decisions
+ * @param {Array<unknown>} allConstraints
+ * @param {Record<string, string | number | string[] | null>} fixedSelections
+ * @returns {{ satisfiable: boolean, assignment: Record<string, string | number | string[]> | null }}
+ */
+function runPbDpllSolver(decisions, allConstraints, fixedSelections) {
+  if (!satIsPlainObject(decisions)) {
+    throw new TypeError("CRITICAL: decisions must be a plain object.");
+  }
+  if (!Array.isArray(allConstraints)) {
+    throw new TypeError("CRITICAL: allConstraints must be an array.");
+  }
+  if (!satIsPlainObject(fixedSelections)) {
+    throw new TypeError("CRITICAL: fixedSelections must be a plain object.");
+  }
+
+  const prepared = preparePbSolverState(decisions, allConstraints, fixedSelections);
+  if (!prepared) {
+    return { satisfiable: false, assignment: null };
+  }
+
+  return runPreparedDpllSearch(
+    decisions,
+    prepared,
+    prepared.initAssigned,
+    prepared.initViable,
+    prepared.initAux,
+    prepared.initNumBounds
+  );
+}
+
+/**
+ * DPLL + PB constraint solver over decision-option, numeric, and permutation assignments.
  * Accepts CNF clauses (`SatLiteral[]`), `compileAstConstraints()` bundles, `pbRules`, `pb_le`, and `pb_reified`.
  * @param {Record<string, any>} decisions
  * @param {Array<unknown>} allClauses
- * @param {Record<string, string | number | null>} fixedSelections
- * @returns {{ satisfiable: boolean, assignment: Record<string, string | number> | null }}
+ * @param {Record<string, string | number | string[] | null>} fixedSelections
+ * @returns {{ satisfiable: boolean, assignment: Record<string, string | number | string[]> | null }}
  */
 export function solveSatAssignment(decisions, allClauses, fixedSelections) {
   return runPbDpllSolver(decisions, allClauses, fixedSelections);
+}
+
+/**
+ * Computes exact SAT-feasible positions (`viablePositions`), forced slots (`pinnedPositions`),
+ * `[minPos, maxPos]` bounds, and a constraint-valid `suggestedOrder` for a `permutation` decision
+ * using witness-mask caching so each SAT solve confirms $N$ `(item, pos)` pairs simultaneously.
+ * @param {Record<string, Record<string, unknown>>} decisions
+ * @param {Array<unknown>} allConstraints
+ * @param {string} decisionId
+ * @param {Record<string, string | number | string[] | null>} otherSelections
+ * @param {boolean} isReferencedInConstraints
+ * @returns {{ viablePositions: Record<string, number[]>, pinnedPositions: Record<string, number>, minPos: Record<string, number>, maxPos: Record<string, number>, suggestedOrder: string[] } | null}
+ */
+function computeFeasiblePermutationBounds(
+  decisions,
+  allConstraints,
+  decisionId,
+  otherSelections,
+  isReferencedInConstraints
+) {
+  const dec = decisions[decisionId];
+  const items = satIsPlainObject(dec.items) ? dec.items : {};
+  const itemIds = Object.keys(items);
+  const count = itemIds.length;
+  const allPosList = Array.from({ length: count }, (_, idx) => idx + 1);
+  const defaultSuggested = getDefaultSuggestedPermutation(dec);
+
+  const fixedArr = otherSelections[decisionId];
+  if (Array.isArray(fixedArr) && isValidPermutationSelection(dec, fixedArr)) {
+    /** @type {Record<string, number[]>} */
+    const viablePositions = {};
+    /** @type {Record<string, number>} */
+    const pinnedPositions = {};
+    /** @type {Record<string, number>} */
+    const minPos = {};
+    /** @type {Record<string, number>} */
+    const maxPos = {};
+    for (let idx = 0; idx < fixedArr.length; idx += 1) {
+      const itemId = fixedArr[idx];
+      const p = idx + 1;
+      viablePositions[itemId] = [p];
+      pinnedPositions[itemId] = p;
+      minPos[itemId] = p;
+      maxPos[itemId] = p;
+    }
+    return {
+      viablePositions,
+      pinnedPositions,
+      minPos,
+      maxPos,
+      suggestedOrder: [...fixedArr],
+    };
+  }
+
+  if (!isReferencedInConstraints) {
+    /** @type {Record<string, number[]>} */
+    const viablePositions = {};
+    /** @type {Record<string, number>} */
+    const minPos = {};
+    /** @type {Record<string, number>} */
+    const maxPos = {};
+    for (const itemId of itemIds) {
+      viablePositions[itemId] = [...allPosList];
+      minPos[itemId] = 1;
+      maxPos[itemId] = count;
+    }
+    return {
+      viablePositions,
+      pinnedPositions: {},
+      minPos,
+      maxPos,
+      suggestedOrder: defaultSuggested,
+    };
+  }
+
+  const prepared = preparePbSolverState(decisions, allConstraints, otherSelections);
+  if (!prepared) {
+    return null;
+  }
+  const propAssigned = { ...prepared.initAssigned };
+  /** @type {Record<string, string[]>} */
+  const propViable = {};
+  for (const id of prepared.solverVarIds) {
+    propViable[id] = [...prepared.initViable[id]];
+  }
+  /** @type {Record<string, { loIdx: number, hiIdx: number }>} */
+  const propBounds = {};
+  for (const id of prepared.binaryDecisionIds) {
+    propBounds[id] = { loIdx: prepared.initNumBounds[id].loIdx, hiIdx: prepared.initNumBounds[id].hiIdx };
+  }
+  const propAux = { ...prepared.initAux };
+
+  if (!prepared.propagate(propAssigned, propViable, propAux, propBounds)) {
+    return null;
+  }
+
+  const itemIndexMap = new Map(itemIds.map((itemId, idx) => [itemId, idx]));
+  const confirmedMasks = new Int32Array(count);
+  const recordWitness = (/** @type {string[]} */ order) => {
+    for (let posIdx = 0; posIdx < order.length; posIdx += 1) {
+      const iIdx = itemIndexMap.get(order[posIdx]);
+      if (iIdx !== undefined) {
+        confirmedMasks[iIdx] |= 1 << posIdx;
+      }
+    }
+  };
+
+  /** @type {string[] | null} */
+  let suggestedOrder = null;
+  /** @type {string[][]} */
+  const candidatePresets = [];
+  if (Array.isArray(dec.confidence) && dec.confidence.length > 0) {
+    const sortedConf = [...dec.confidence]
+      .filter((c) => satIsPlainObject(c) && Array.isArray(c.order))
+      .sort((a, b) => Number(b.weight) - Number(a.weight));
+    for (const c of sortedConf) {
+      candidatePresets.push(c.order);
+    }
+  }
+  candidatePresets.push(itemIds);
+
+  const rowIndexMap = new Map(
+    itemIds.map((itemId, idx) => [makePermRowId(decisionId, itemId), idx])
+  );
+  /**
+   * Prioritizes unconfirmed `(item, slot)` pairs during DPLL branching so each witness
+   * confirms up to `N` unconfirmed slots simultaneously.
+   * @param {string} varId
+   * @param {string[]} opts
+   * @returns {string[]}
+   */
+  const preferUnconfirmedSlots = (varId, opts) => {
+    const rIdx = rowIndexMap.get(varId);
+    if (rIdx === undefined) return opts;
+    const mask = confirmedMasks[rIdx];
+    /** @type {string[]} */
+    const unconfirmed = [];
+    /** @type {string[]} */
+    const alreadyConfirmed = [];
+    for (const o of opts) {
+      const bit = 1 << (Number(o) - 1);
+      if ((mask & bit) === 0) {
+        unconfirmed.push(o);
+      } else {
+        alreadyConfirmed.push(o);
+      }
+    }
+    return unconfirmed.length > 0 && alreadyConfirmed.length > 0
+      ? [...unconfirmed, ...alreadyConfirmed]
+      : opts;
+  };
+
+  for (const preset of candidatePresets) {
+    if (!isValidPermutationSelection(dec, preset)) continue;
+    const fitsProp = preset.every((itemId, posIdx) => {
+      const rId = makePermRowId(decisionId, itemId);
+      return propViable[rId] && propViable[rId].includes(String(posIdx + 1));
+    });
+    if (!fitsProp) continue;
+    const presetAssigned = { ...propAssigned };
+    const presetViable = { ...propViable };
+    for (let posIdx = 0; posIdx < preset.length; posIdx += 1) {
+      const rId = makePermRowId(decisionId, preset[posIdx]);
+      const slotStr = String(posIdx + 1);
+      presetAssigned[rId] = slotStr;
+      presetViable[rId] = [slotStr];
+    }
+    const probe = runPreparedDpllSearch(
+      decisions,
+      prepared,
+      presetAssigned,
+      presetViable,
+      propAux,
+      propBounds
+    );
+    if (probe.satisfiable) {
+      suggestedOrder = [...preset];
+      recordWitness(preset);
+      break;
+    }
+  }
+
+  if (!suggestedOrder) {
+    const baseProbe = runPreparedDpllSearch(
+      decisions,
+      prepared,
+      propAssigned,
+      propViable,
+      propAux,
+      propBounds,
+      preferUnconfirmedSlots
+    );
+    if (!baseProbe.satisfiable || !baseProbe.assignment) {
+      return null;
+    }
+    const found = baseProbe.assignment[decisionId];
+    if (!Array.isArray(found)) {
+      return null;
+    }
+    suggestedOrder = [...found];
+    recordWitness(found);
+  }
+
+  for (let i = 0; i < count; i += 1) {
+    const itemId = itemIds[i];
+    const rowId = makePermRowId(decisionId, itemId);
+    const candidates = propViable[rowId] || [];
+    for (const posStr of candidates) {
+      const p = Number(posStr);
+      const bit = 1 << (p - 1);
+      if ((confirmedMasks[i] & bit) !== 0) {
+        continue;
+      }
+      const unitProbe = runPreparedDpllSearch(
+        decisions,
+        prepared,
+        { ...propAssigned, [rowId]: posStr },
+        { ...propViable, [rowId]: [posStr] },
+        propAux,
+        propBounds,
+        preferUnconfirmedSlots
+      );
+      if (unitProbe.satisfiable && unitProbe.assignment) {
+        const witness = unitProbe.assignment[decisionId];
+        if (Array.isArray(witness)) {
+          recordWitness(witness);
+        } else {
+          confirmedMasks[i] |= bit;
+        }
+      }
+    }
+  }
+
+  /** @type {Record<string, number[]>} */
+  const viablePositions = {};
+  /** @type {Record<string, number>} */
+  const pinnedPositions = {};
+  /** @type {Record<string, number>} */
+  const minPos = {};
+  /** @type {Record<string, number>} */
+  const maxPos = {};
+
+  for (let i = 0; i < count; i += 1) {
+    const itemId = itemIds[i];
+    const m = confirmedMasks[i];
+    /** @type {number[]} */
+    const positions = [];
+    for (let p = 1; p <= count; p += 1) {
+      if ((m & (1 << (p - 1))) !== 0) {
+        positions.push(p);
+      }
+    }
+    if (positions.length === 0) {
+      return null;
+    }
+    viablePositions[itemId] = positions;
+    minPos[itemId] = positions[0];
+    maxPos[itemId] = positions[positions.length - 1];
+    if (positions.length === 1) {
+      pinnedPositions[itemId] = positions[0];
+    }
+  }
+
+  return {
+    viablePositions,
+    pinnedPositions,
+    minPos,
+    maxPos,
+    suggestedOrder,
+  };
 }
 
 /**
@@ -3139,7 +4302,7 @@ function computeFeasibleNumericBounds(decisions, allConstraints, decisionId, oth
   const propAssigned = { ...prepared.initAssigned };
   /** @type {Record<string, string[]>} */
   const propViable = {};
-  for (const id of prepared.decisionIds) {
+  for (const id of prepared.solverVarIds) {
     propViable[id] = [...prepared.initViable[id]];
   }
   /** @type {Record<string, { loIdx: number, hiIdx: number }>} */
@@ -3246,11 +4409,11 @@ function computeFeasibleNumericBounds(decisions, allConstraints, decisionId, oth
 }
 
 /**
- * Resolves effective selections, unit/PB/interval-propagated implications, feasible numeric bounds,
+ * Resolves effective selections, unit/PB/interval-propagated implications, feasible numeric & permutation bounds,
  * symmetric lock-aware conflicts, and option-level lookahead warnings using the unified PB + SAT model.
  * @param {{ decisions: Record<string, any>, constraints?: string[] }} metadata
- * @param {Record<string, string | number | null>} [overrides={}]
- * @returns {{ effectiveSelections: Record<string, string | number | null>, impliedSelections: Record<string, string | number | null>, impliedBy: Record<string, Array<{ sourceDecisionId: string, sourceOptionId: string, targetOptionId: string }>>, disabledOptions: Record<string, Record<string, Array<{ sourceDecisionId: string, sourceOptionId: string }>>>, numericBounds: Record<string, { min: number, max: number, viableValues?: number[] }>, conflicts: string[], decisionConflicts: Record<string, string[]>, isSatisfiable: boolean, validCompletion: Record<string, string | number> | null }}
+ * @param {Record<string, string | number | string[] | null>} [overrides={}]
+ * @returns {{ effectiveSelections: Record<string, string | number | string[] | null>, impliedSelections: Record<string, string | number | string[] | null>, impliedBy: Record<string, Array<{ sourceDecisionId: string, sourceOptionId: string, targetOptionId: string }>>, disabledOptions: Record<string, Record<string, Array<{ sourceDecisionId: string, sourceOptionId: string }>>>, numericBounds: Record<string, { min: number, max: number, viableValues?: number[] }>, permutationBounds: Record<string, { viablePositions: Record<string, number[]>, pinnedPositions: Record<string, number>, minPos: Record<string, number>, maxPos: Record<string, number>, suggestedOrder: string[] }>, conflicts: string[], decisionConflicts: Record<string, string[]>, isSatisfiable: boolean, validCompletion: Record<string, string | number | string[]> | null }}
  */
 export function resolveMdoSatState(metadata, overrides = {}) {
   const { domainClauses, constraintRules, pbRules } = compileMdoClauses(metadata);
@@ -3262,15 +4425,33 @@ export function resolveMdoSatState(metadata, overrides = {}) {
     ...pbRules,
   ];
 
-  /** @type {Record<string, string | number | null>} */
+  /** @type {Set<string>} */
+  const referencedPermDecisionSet = new Set();
+  for (const r of constraintRules) {
+    for (const lit of r.literals) {
+      const p = parsePermRowId(lit.decisionId);
+      if (p) referencedPermDecisionSet.add(p.decisionId);
+    }
+  }
+  for (const pbRule of pbRules) {
+    for (const id of pbRule.involvedDecisions) {
+      if (isPermutationDecision(decisions[id])) {
+        referencedPermDecisionSet.add(id);
+      }
+    }
+  }
+
+  /** @type {Record<string, string | number | string[] | null>} */
   const effectiveSelections = {};
-  /** @type {Record<string, string | number | null>} */
+  /** @type {Record<string, string | number | string[] | null>} */
   const impliedSelections = {};
   for (const id of decisionIds) {
     const raw = Object.prototype.hasOwnProperty.call(overrides, id)
       ? overrides[id]
       : decisions[id].selected;
-    if (isNumericDecision(decisions[id]) && raw !== null && raw !== undefined) {
+    if (isPermutationDecision(decisions[id])) {
+      effectiveSelections[id] = Array.isArray(raw) ? [...raw] : null;
+    } else if (isNumericDecision(decisions[id]) && raw !== null && raw !== undefined) {
       effectiveSelections[id] = cleanNumericScalar(Number(raw));
     } else {
       effectiveSelections[id] = raw ?? null;
@@ -3283,7 +4464,9 @@ export function resolveMdoSatState(metadata, overrides = {}) {
   const propViable = {};
   for (const id of decisionIds) {
     const sel = effectiveSelections[id];
-    if (isNumericDecision(decisions[id])) {
+    if (isPermutationDecision(decisions[id])) {
+      propViable[id] = [];
+    } else if (isNumericDecision(decisions[id])) {
       const dom = getNumericDomainInfo(decisions[id]);
       propViable[id] =
         dom.encoding === "one_hot" && Array.isArray(dom.values)
@@ -3326,6 +4509,9 @@ export function resolveMdoSatState(metadata, overrides = {}) {
         const targetLit = unassigned[0];
         const targetId = targetLit.decisionId;
         const targetOpt = targetLit.optionId;
+        if (!Object.prototype.hasOwnProperty.call(decisions, targetId)) {
+          continue;
+        }
         const hasOverride = Object.prototype.hasOwnProperty.call(overrides, targetId);
         if (
           decisions[targetId].status === "open" &&
@@ -3368,6 +4554,9 @@ export function resolveMdoSatState(metadata, overrides = {}) {
         if (minSum > 0 || maxSum <= 0) continue;
         for (const grp of groupInfo) {
           const targetId = grp.decisionId;
+          if (!Object.prototype.hasOwnProperty.call(decisions, targetId)) {
+            continue;
+          }
           const hasOverride = Object.prototype.hasOwnProperty.call(overrides, targetId);
           if (
             decisions[targetId].status !== "open" ||
@@ -3376,9 +4565,12 @@ export function resolveMdoSatState(metadata, overrides = {}) {
           ) {
             continue;
           }
-          const kept = propViable[targetId].filter(
-            (optId) => minSum - grp.minOpt + (grp.optDeltas.get(optId) ?? 0) <= 0
-          );
+          const kept = propViable[targetId].filter((optId) => {
+            const delta = Object.prototype.hasOwnProperty.call(grp.optDeltaObj, optId)
+              ? grp.optDeltaObj[optId]
+              : grp.baseDelta;
+            return minSum - grp.minOpt + delta <= 0;
+          });
           if (kept.length > 0 && kept.length < propViable[targetId].length) {
             propViable[targetId] = kept;
             if (kept.length === 1) {
@@ -3395,13 +4587,13 @@ export function resolveMdoSatState(metadata, overrides = {}) {
     }
   }
 
-  // Full unified CNF + Reified PB + Binary Interval propagation when consistent
+  // Full unified CNF + Reified PB + Permutation + Binary Interval propagation when consistent
   const fullPrepared = preparePbSolverState(decisions, allConstraints, effectiveSelections);
   if (fullPrepared) {
     const pAssigned = { ...fullPrepared.initAssigned };
     /** @type {Record<string, string[]>} */
     const pViable = {};
-    for (const id of fullPrepared.decisionIds) {
+    for (const id of fullPrepared.solverVarIds) {
       pViable[id] = [...fullPrepared.initViable[id]];
     }
     /** @type {Record<string, { loIdx: number, hiIdx: number }>} */
@@ -3416,12 +4608,28 @@ export function resolveMdoSatState(metadata, overrides = {}) {
     if (fullPrepared.propagate(pAssigned, pViable, pAux, pBounds)) {
       for (const id of decisionIds) {
         const hasOverride = Object.prototype.hasOwnProperty.call(overrides, id);
-        if (
-          decisions[id].status === "open" &&
-          !hasOverride &&
-          effectiveSelections[id] === null &&
-          pAssigned[id] !== null
-        ) {
+        if (decisions[id].status !== "open" || hasOverride || effectiveSelections[id] !== null) {
+          continue;
+        }
+        if (isPermutationDecision(decisions[id])) {
+          if (!referencedPermDecisionSet.has(id)) continue;
+          const itemIds = Object.keys(decisions[id].items || {});
+          const allRowAssigned = itemIds.every(
+            (itemId) => pAssigned[makePermRowId(id, itemId)] !== null
+          );
+          if (allRowAssigned) {
+            /** @type {string[]} */
+            const impliedOrder = new Array(itemIds.length);
+            for (const itemId of itemIds) {
+              const slotIdx = Number(pAssigned[makePermRowId(id, itemId)]) - 1;
+              impliedOrder[slotIdx] = itemId;
+            }
+            effectiveSelections[id] = impliedOrder;
+            impliedSelections[id] = impliedOrder;
+          }
+          continue;
+        }
+        if (pAssigned[id] !== null) {
           const impliedVal = fullPrepared.numericDomains[id]
             ? cleanNumericScalar(Number(pAssigned[id]))
             : pAssigned[id];
@@ -3452,51 +4660,63 @@ export function resolveMdoSatState(metadata, overrides = {}) {
     conflictSets[id] = new Set();
   }
 
-  // Evaluate every compiled CNF rule symmetrically
-  for (const rule of constraintRules) {
-    const allFalse = rule.literals.every((lit) => evalSolverLiteral(lit, effectiveSelections) === false);
-    if (!allFalse) {
-      continue;
-    }
-    conflicts.push(rule.message);
+  // Check whether current selections have a valid PB+SAT completion first;
+  // when satisfiable, no CNF or PB rule can be violated under `effectiveSelections`.
+  const satCheck = solveSatAssignment(decisions, allConstraints, effectiveSelections);
 
-    const involvedIds = Array.from(
-      new Set(rule.literals.map((l) => l.decisionId).filter((id) => typeof id === "string"))
-    );
-    const openInvolved = involvedIds.filter((id) => decisions[id].status === "open");
-    const blameIds = openInvolved.length > 0 ? openInvolved : involvedIds;
-    for (const id of blameIds) {
-      conflictSets[id].add(rule.message);
-    }
-  }
+  if (!satCheck.satisfiable) {
+    // Evaluate every compiled CNF rule symmetrically
+    for (const rule of constraintRules) {
+      const allFalse = rule.literals.every((lit) => evalSolverLiteral(lit, effectiveSelections) === false);
+      if (!allFalse) {
+        continue;
+      }
+      conflicts.push(rule.message);
 
-  // Evaluate every compiled PB rule symmetrically
-  for (const pbRule of pbRules) {
-    const truth = evaluateConstraintAstKleene(pbRule.ast, decisions, effectiveSelections);
-    if (truth !== false) {
-      continue;
+      const involvedIds = Array.from(
+        new Set(
+          rule.literals
+            .map((l) => {
+              if (typeof l.decisionId !== "string") return null;
+              const perm = parsePermRowId(l.decisionId);
+              return perm ? perm.decisionId : l.decisionId;
+            })
+            .filter((id) => typeof id === "string" && Object.prototype.hasOwnProperty.call(decisions, id))
+        )
+      );
+      const openInvolved = involvedIds.filter((id) => decisions[id].status === "open");
+      const blameIds = openInvolved.length > 0 ? openInvolved : involvedIds;
+      for (const id of blameIds) {
+        conflictSets[id].add(rule.message);
+      }
     }
-    conflicts.push(pbRule.message);
 
-    const selectedInvolved = pbRule.involvedDecisions.filter(
-      (id) => effectiveSelections[id] !== null && effectiveSelections[id] !== undefined
-    );
-    const pool = selectedInvolved.length > 0 ? selectedInvolved : pbRule.involvedDecisions;
-    const openInvolved = pool.filter((id) => decisions[id].status === "open");
-    const blameIds = openInvolved.length > 0 ? openInvolved : pool;
-    for (const id of blameIds) {
-      conflictSets[id].add(pbRule.message);
+    // Evaluate every compiled PB rule symmetrically
+    for (const pbRule of pbRules) {
+      const truth = evaluateConstraintAstKleene(pbRule.ast, decisions, effectiveSelections);
+      if (truth !== false) {
+        continue;
+      }
+      conflicts.push(pbRule.message);
+
+      const selectedInvolved = pbRule.involvedDecisions.filter(
+        (id) => effectiveSelections[id] !== null && effectiveSelections[id] !== undefined
+      );
+      const pool = selectedInvolved.length > 0 ? selectedInvolved : pbRule.involvedDecisions;
+      const openInvolved = pool.filter((id) => decisions[id].status === "open");
+      const blameIds = openInvolved.length > 0 ? openInvolved : pool;
+      for (const id of blameIds) {
+        conflictSets[id].add(pbRule.message);
+      }
     }
-  }
 
-  // Also check if current selections have no valid PB+SAT completion (multi-way deadlock)
-  let satCheck = solveSatAssignment(decisions, allConstraints, effectiveSelections);
-  if (!satCheck.satisfiable && conflicts.length === 0) {
-    const deadlockMsg = "Current combination of selections leaves no valid completion for remaining open decisions.";
-    conflicts.push(deadlockMsg);
-    for (const id of decisionIds) {
-      if (decisions[id].status === "open" && effectiveSelections[id] !== null) {
-        conflictSets[id].add(deadlockMsg);
+    if (conflicts.length === 0) {
+      const deadlockMsg = "Current combination of selections leaves no valid completion for remaining open decisions.";
+      conflicts.push(deadlockMsg);
+      for (const id of decisionIds) {
+        if (decisions[id].status === "open" && effectiveSelections[id] !== null) {
+          conflictSets[id].add(deadlockMsg);
+        }
       }
     }
   }
@@ -3536,6 +4756,66 @@ export function resolveMdoSatState(metadata, overrides = {}) {
     }
   }
 
+  // Compute exact feasible positions & suggested order for every permutation decision
+  /** @type {Record<string, { viablePositions: Record<string, number[]>, pinnedPositions: Record<string, number>, minPos: Record<string, number>, maxPos: Record<string, number>, suggestedOrder: string[] }>} */
+  const permutationBounds = {};
+  for (const id of decisionIds) {
+    if (!isPermutationDecision(decisions[id])) continue;
+    const dec = decisions[id];
+    const items = satIsPlainObject(dec.items) ? dec.items : {};
+    const itemIds = Object.keys(items);
+    const otherSelections = {
+      ...effectiveSelections,
+      [id]: dec.status === "locked" ? effectiveSelections[id] : null,
+    };
+    const feasiblePerm = computeFeasiblePermutationBounds(
+      decisions,
+      allConstraints,
+      id,
+      otherSelections,
+      referencedPermDecisionSet.has(id)
+    );
+    if (feasiblePerm) {
+      permutationBounds[id] = feasiblePerm;
+      const hasOverride = Object.prototype.hasOwnProperty.call(overrides, id);
+      if (
+        satCheck.satisfiable &&
+        dec.status === "open" &&
+        !hasOverride &&
+        effectiveSelections[id] === null &&
+        Object.keys(feasiblePerm.pinnedPositions).length === itemIds.length
+      ) {
+        /** @type {string[]} */
+        const forcedOrder = new Array(itemIds.length);
+        for (const itemId of itemIds) {
+          forcedOrder[feasiblePerm.pinnedPositions[itemId] - 1] = itemId;
+        }
+        effectiveSelections[id] = forcedOrder;
+        impliedSelections[id] = forcedOrder;
+      }
+    } else {
+      const allPos = Array.from({ length: itemIds.length }, (_, idx) => idx + 1);
+      /** @type {Record<string, number[]>} */
+      const fallbackViable = {};
+      /** @type {Record<string, number>} */
+      const fallbackMin = {};
+      /** @type {Record<string, number>} */
+      const fallbackMax = {};
+      for (const itemId of itemIds) {
+        fallbackViable[itemId] = [...allPos];
+        fallbackMin[itemId] = 1;
+        fallbackMax[itemId] = itemIds.length;
+      }
+      permutationBounds[id] = {
+        viablePositions: fallbackViable,
+        pinnedPositions: {},
+        minPos: fallbackMin,
+        maxPos: fallbackMax,
+        suggestedOrder: getDefaultSuggestedPermutation(dec),
+      };
+    }
+  }
+
   for (const id of decisionIds) {
     decisionConflicts[id] = Array.from(conflictSets[id]);
   }
@@ -3546,6 +4826,7 @@ export function resolveMdoSatState(metadata, overrides = {}) {
     impliedBy,
     disabledOptions,
     numericBounds,
+    permutationBounds,
     conflicts,
     decisionConflicts,
     isSatisfiable: satCheck.satisfiable,
@@ -3558,30 +4839,30 @@ export function resolveMdoSatState(metadata, overrides = {}) {
  * selections, overrides, and locked decisions. Values that were only SAT/PB-implied by the current
  * selection are cleared so the solver can re-derive them for each candidate (an implication may
  * depend on the very decision whose alternatives are being evaluated).
- * @param {{ effectiveSelections: Record<string, string | number | null>, impliedSelections?: Record<string, string | number | null> }} resolved
- * @returns {Record<string, string | number | null>}
+ * @param {{ effectiveSelections: Record<string, string | number | string[] | null>, impliedSelections?: Record<string, string | number | string[] | null> }} resolved
+ * @returns {Record<string, string | number | string[] | null>}
  */
 export function explicitSelectionsFromResolved(resolved) {
   if (!resolved || typeof resolved !== "object" || !resolved.effectiveSelections) {
     throw new TypeError("CRITICAL: explicitSelectionsFromResolved requires a resolved SAT state.");
   }
   const implied = resolved.impliedSelections || {};
-  /** @type {Record<string, string | number | null>} */
+  /** @type {Record<string, string | number | string[] | null>} */
   const explicit = {};
   for (const [id, val] of Object.entries(resolved.effectiveSelections)) {
     const isImplied = implied[id] !== null && implied[id] !== undefined;
-    explicit[id] = isImplied ? null : (val ?? null);
+    explicit[id] = isImplied ? null : Array.isArray(val) ? [...val] : (val ?? null);
   }
   return explicit;
 }
 
 /**
- * Checks whether picking `candidateOptionId` (or numeric candidate value) for `decisionId` would conflict
+ * Checks whether picking `candidateOptionId` (or numeric / permutation candidate value) for `decisionId` would conflict
  * with other currently selected decisions or leave the document unsatisfiable under CNF + PB constraints.
  * @param {{ decisions: Record<string, any>, constraints?: string[] }} metadata
- * @param {Record<string, string | number | null>} currentSelections
+ * @param {Record<string, string | number | string[] | null>} currentSelections
  * @param {string} decisionId
- * @param {string | number} candidateOptionId
+ * @param {string | number | string[]} candidateOptionId
  * @returns {{ wouldConflict: boolean, reasons: string[] }}
  */
 export function evaluateOptionCandidate(metadata, currentSelections, decisionId, candidateOptionId) {
@@ -3592,18 +4873,25 @@ export function evaluateOptionCandidate(metadata, currentSelections, decisionId,
     ...pbRules,
   ];
   const decisionDef = metadata.decisions?.[decisionId];
-  const normalizedCandidate =
-    isNumericDecision(decisionDef) && typeof candidateOptionId === "string" && candidateOptionId.trim() !== ""
+  const normalizedCandidate = Array.isArray(candidateOptionId)
+    ? [...candidateOptionId]
+    : isNumericDecision(decisionDef) &&
+        typeof candidateOptionId === "string" &&
+        candidateOptionId.trim() !== ""
       ? cleanNumericScalar(Number(candidateOptionId))
       : candidateOptionId;
 
-  /** @type {Record<string, string | number | null>} */
+  /** @type {Record<string, string | number | string[] | null>} */
   const testSelections = { ...currentSelections, [decisionId]: normalizedCandidate };
   /** @type {string[]} */
   const reasons = [];
 
   for (const rule of constraintRules) {
-    const touchesCandidate = rule.literals.some((l) => l.decisionId === decisionId);
+    const touchesCandidate = rule.literals.some((l) => {
+      if (l.decisionId === decisionId) return true;
+      const perm = parsePermRowId(l.decisionId);
+      return Boolean(perm && perm.decisionId === decisionId);
+    });
     if (!touchesCandidate) continue;
     const allFalse = rule.literals.every((lit) => evalSolverLiteral(lit, testSelections) === false);
     if (allFalse) {
@@ -3637,11 +4925,11 @@ export function evaluateOptionCandidate(metadata, currentSelections, decisionId,
 }
 
 /**
- * Checks whether `decisionId` can be locked to `candidateOptionId` (or numeric value) without making
+ * Checks whether `decisionId` can be locked to `candidateOptionId` (or numeric / permutation value) without making
  * the PB + SAT constraint system unsatisfiable together with all already-locked decisions.
  * @param {{ decisions: Record<string, any>, constraints?: string[] }} metadata
  * @param {string} decisionId
- * @param {string | number} candidateOptionId
+ * @param {string | number | string[]} candidateOptionId
  * @returns {{ canLock: boolean, reason: string | null }}
  */
 export function canLockDecision(metadata, decisionId, candidateOptionId) {
@@ -3651,9 +4939,16 @@ export function canLockDecision(metadata, decisionId, candidateOptionId) {
     throw new Error(`CRITICAL: Unknown decision '${decisionId}' in canLockDecision.`);
   }
 
-  /** @type {string | number} */
+  /** @type {string | number | string[]} */
   let normalizedCandidate = candidateOptionId;
-  if (isNumericDecision(decisionDef)) {
+  if (isPermutationDecision(decisionDef)) {
+    if (!isValidPermutationSelection(decisionDef, candidateOptionId)) {
+      throw new Error(
+        `CRITICAL: Invalid permutation order for decision '${decisionId}' in canLockDecision.`
+      );
+    }
+    normalizedCandidate = [...candidateOptionId];
+  } else if (isNumericDecision(decisionDef)) {
     const parsedNum =
       typeof candidateOptionId === "number"
         ? candidateOptionId
@@ -3681,11 +4976,11 @@ export function canLockDecision(metadata, decisionId, candidateOptionId) {
     ...pbRules,
   ];
 
-  /** @type {Record<string, string | number>} */
+  /** @type {Record<string, string | number | string[]>} */
   const lockedFixed = {};
   for (const [id, d] of Object.entries(metadata.decisions)) {
     if (d.status === "locked" && d.selected !== null && d.selected !== undefined) {
-      lockedFixed[id] = d.selected;
+      lockedFixed[id] = Array.isArray(d.selected) ? [...d.selected] : d.selected;
     }
   }
   lockedFixed[decisionId] = normalizedCandidate;

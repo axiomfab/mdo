@@ -16,6 +16,10 @@ import {
   solveSatAssignment,
   resolveMdoSatState,
   isNumericDecision,
+  isPermutationDecision,
+  isValidPermutationSelection,
+  makePermRowId,
+  parsePermRowId,
   getNumericDomainInfo,
   getNumericValueAtIndex,
   isNumericDecisionValueValid,
@@ -81,9 +85,9 @@ function assertDecisionsMetadata(metadata, caller) {
 /**
  * Normalizes a partial selection map against `metadata.decisions`, failing fast on unknown options.
  * @param {ValidatedMdoMetadata} metadata
- * @param {Record<string, string | number | boolean | null> | undefined} selections
+ * @param {Record<string, string | number | boolean | string[] | null> | undefined} selections
  * @param {string} caller
- * @returns {Record<string, string | number | null>}
+ * @returns {Record<string, string | number | string[] | null>}
  */
 function normalizeSelectionMap(metadata, selections, caller) {
   if (selections !== undefined && !isPlainObject(selections)) {
@@ -98,7 +102,7 @@ function normalizeSelectionMap(metadata, selections, caller) {
     }
   }
 
-  /** @type {Record<string, string | number | null>} */
+  /** @type {Record<string, string | number | string[] | null>} */
   const effective = {};
   for (const [id, decDef] of Object.entries(decisions)) {
     const raw =
@@ -109,6 +113,15 @@ function normalizeSelectionMap(metadata, selections, caller) {
         : decDef.selected ?? null;
     if (raw === null || raw === undefined) {
       effective[id] = null;
+      continue;
+    }
+    if (isPermutationDecision(decDef)) {
+      if (!isValidPermutationSelection(decDef, raw)) {
+        throw new Error(
+          `CRITICAL: ${caller} selections has invalid permutation '${JSON.stringify(raw)}' for decision '${id}'.`
+        );
+      }
+      effective[id] = [...raw];
       continue;
     }
     if (isNumericDecision(decDef)) {
@@ -153,7 +166,7 @@ export function collectExpressionDecisionIds(ast) {
 /**
  * Evaluates a parsed boolean or PB formula AST under strong Kleene 3-valued logic (`true | false | null`).
  * @param {Record<string, unknown>} ast
- * @param {Record<string, string | number | null>} selections
+ * @param {Record<string, string | number | string[] | null>} selections
  * @returns {boolean | null}
  */
 export function evaluateFormulaKleene(ast, selections) {
@@ -174,6 +187,18 @@ export function evaluateFormulaKleene(ast, selections) {
       const optId = node.optionId;
       if (typeof decId !== "string" || typeof optId !== "string") {
         throw new TypeError("CRITICAL: Invalid atom node in evaluateFormulaKleene.");
+      }
+      const permInfo = parsePermRowId(decId);
+      if (permInfo) {
+        const permSel = selections[permInfo.decisionId];
+        if (permSel === null || permSel === undefined) {
+          return null;
+        }
+        if (!Array.isArray(permSel)) {
+          throw new TypeError(`CRITICAL: Selection for permutation '${permInfo.decisionId}' must be an array or null.`);
+        }
+        const idx = permSel.indexOf(permInfo.itemId);
+        return idx >= 0 ? String(idx + 1) === optId : null;
       }
       const sel = selections[decId];
       if (sel === null || sel === undefined) {
@@ -288,7 +313,7 @@ export function evaluateFormulaKleene(ast, selections) {
  * falling back to 3-valued Kleene evaluation if current selections already conflict globally.
  * @param {string} expr
  * @param {ValidatedMdoMetadata} metadata
- * @param {Record<string, string | number | boolean | null>} [selections]
+ * @param {Record<string, string | number | boolean | string[] | null>} [selections]
  * @returns {WhenEvaluationResult}
  */
 export function evaluateWhenExpression(expr, metadata, selections) {
@@ -376,7 +401,7 @@ export function evaluateWhenExpression(expr, metadata, selections) {
  * domain clauses alone when current selections are in an infeasible conflict state).
  * @param {string[]} expressions
  * @param {ValidatedMdoMetadata} metadata
- * @param {Record<string, string | number | boolean | null>} [selections]
+ * @param {Record<string, string | number | boolean | string[] | null>} [selections]
  * @returns {WhenBranchGroupAnalysis}
  */
 export function analyzeWhenBranchGroup(expressions, metadata, selections) {
@@ -504,6 +529,45 @@ function hasAnyResolvedAtom(node, resolveAtom, resolveNum = () => null) {
  * @returns {Record<string, unknown>}
  */
 function simplifyAstWithAtomResolver(node, resolveAtom, resolveNum = () => null) {
+  if (isPlainObject(node.orderMeta)) {
+    if (node.orderMeta.kind === "item_attr") {
+      return node;
+    }
+    if (node.orderMeta.kind === "item_pos") {
+      const decId = String(node.orderMeta.decisionId);
+      const itemId = String(node.orderMeta.itemId);
+      const count = Number(node.orderMeta.count);
+      const rowId = makePermRowId(decId, itemId);
+      for (let p = 1; p <= count; p += 1) {
+        if (resolveAtom(rowId, String(p)) === true) {
+          return { type: "number", value: p, raw: String(p) };
+        }
+      }
+      return node;
+    }
+    if (node.orderMeta.kind === "precedence") {
+      const leftSimp = simplifyAstWithAtomResolver(
+        /** @type {Record<string, unknown>} */ (node.left),
+        resolveAtom,
+        resolveNum
+      );
+      const rightSimp = simplifyAstWithAtomResolver(
+        /** @type {Record<string, unknown>} */ (node.right),
+        resolveAtom,
+        resolveNum
+      );
+      if (leftSimp.type === "number" && rightSimp.type === "number") {
+        const lv = Number(leftSimp.value);
+        const rv = Number(rightSimp.value);
+        const val = String(node.orderMeta.operator) === "before" ? lv < rv : lv > rv;
+        return { type: "const", value: val };
+      }
+      if (isPlainObject(leftSimp.orderMeta) && isPlainObject(rightSimp.orderMeta)) {
+        return node;
+      }
+      return { type: "pb", operator: String(node.operator), left: leftSimp, right: rightSimp };
+    }
+  }
   if (isPlainObject(node.attrMeta) && !hasAnyResolvedAtom(node, resolveAtom, resolveNum)) {
     return node;
   }
@@ -755,7 +819,7 @@ function flattenBinaryChain(node, op) {
  * and SAT-viable options (e.g., collapsing redundant `!=` or multi-exclusion chains).
  * @param {Record<string, unknown>} ast
  * @param {ValidatedMdoMetadata} validMeta
- * @param {Record<string, string | number | null>} effective
+ * @param {Record<string, string | number | string[] | null>} effective
  * @param {Array<unknown>} baseClauses
  * @param {boolean} isBaseSatisfiable
  * @returns {Record<string, unknown>}
@@ -974,7 +1038,7 @@ function simplifyDomainChains(ast, validMeta, effective, baseClauses, isBaseSati
  * and simplifies remaining domain chains.
  * @param {Record<string, unknown>} ast
  * @param {ValidatedMdoMetadata} validMeta
- * @param {Record<string, string | number | null>} effective
+ * @param {Record<string, string | number | string[] | null>} effective
  * @param {Array<unknown>} baseClauses
  * @param {boolean} isBaseSatisfiable
  * @returns {Record<string, unknown>}
@@ -1010,6 +1074,36 @@ function reduceContingentAst(ast, validMeta, effective, baseClauses, isBaseSatis
   /** @type {Map<string, boolean | null>} */
   const atomTruth = new Map();
   for (const [key, { decisionId, optionId }] of atomMap.entries()) {
+    const permInfo = parsePermRowId(decisionId);
+    if (permInfo) {
+      const permFixed = effective[permInfo.decisionId];
+      if (Array.isArray(permFixed)) {
+        const idx = permFixed.indexOf(permInfo.itemId);
+        atomTruth.set(key, idx >= 0 && String(idx + 1) === optionId);
+        continue;
+      }
+      if (!isBaseSatisfiable) {
+        atomTruth.set(key, null);
+        continue;
+      }
+      const canBeTrue = solveSatAssignment(
+        validMeta.decisions,
+        [...baseClauses, [{ decisionId, optionId, negated: false }]],
+        effective
+      ).satisfiable;
+      if (!canBeTrue) {
+        atomTruth.set(key, false);
+        continue;
+      }
+      const canBeFalse = solveSatAssignment(
+        validMeta.decisions,
+        [...baseClauses, [{ decisionId, optionId, negated: true }]],
+        effective
+      ).satisfiable;
+      atomTruth.set(key, !canBeFalse ? true : null);
+      continue;
+    }
+
     const fixed = effective[decisionId];
     if (fixed !== null && fixed !== undefined) {
       atomTruth.set(key, String(fixed) === optionId);
@@ -1047,13 +1141,22 @@ function reduceContingentAst(ast, validMeta, effective, baseClauses, isBaseSatis
 /**
  * Cofactors a boolean AST against fixed materialized selections and applies algebraic boolean reductions.
  * @param {Record<string, unknown>} node
- * @param {Record<string, string | number | null>} fixedSelections
+ * @param {Record<string, string | number | string[] | null>} fixedSelections
  * @returns {Record<string, unknown>}
  */
 function cofactorBooleanAst(node, fixedSelections) {
   return simplifyAstWithAtomResolver(
     node,
     (decId, optId) => {
+      const permInfo = parsePermRowId(decId);
+      if (permInfo) {
+        const permFixed = fixedSelections[permInfo.decisionId];
+        if (!Array.isArray(permFixed)) {
+          return null;
+        }
+        const idx = permFixed.indexOf(permInfo.itemId);
+        return idx >= 0 ? String(idx + 1) === optId : null;
+      }
       const fixed = fixedSelections[decId];
       return fixed !== null && fixed !== undefined ? String(fixed) === optId : null;
     },
@@ -1067,6 +1170,18 @@ function cofactorBooleanAst(node, fixedSelections) {
  * @returns {string}
  */
 function serializeBooleanAst(node) {
+  if (isPlainObject(node.orderMeta)) {
+    const decId = String(node.orderMeta.decisionId);
+    if (node.orderMeta.kind === "precedence") {
+      return `${decId}.${String(node.orderMeta.leftItemId)} ${String(node.orderMeta.operator)} ${decId}.${String(node.orderMeta.rightItemId)}`;
+    }
+    if (node.orderMeta.kind === "item_pos") {
+      return `${decId}.${String(node.orderMeta.itemId)}.pos`;
+    }
+    if (node.orderMeta.kind === "item_attr") {
+      return `${decId}.${String(node.orderMeta.itemId)}.${String(node.orderMeta.attribute)}`;
+    }
+  }
   if (isPlainObject(node.attrMeta)) {
     if (node.attrMeta.kind === "attr_ref") {
       return `${String(node.attrMeta.decisionId)}.${String(node.attrMeta.attribute)}`;
@@ -1096,7 +1211,7 @@ function serializeBooleanAst(node) {
   if (node.type === "linear_neg") {
     const child = /** @type {Record<string, unknown>} */ (node.child);
     const childPrec =
-      isPlainObject(child.attrMeta) || child.type === "num_var"
+      isPlainObject(child.attrMeta) || isPlainObject(child.orderMeta) || child.type === "num_var"
         ? EXPR_PRECEDENCE.number
         : EXPR_PRECEDENCE[String(child.type)] ?? 0;
     const inner = serializeBooleanAst(child);
@@ -1106,9 +1221,15 @@ function serializeBooleanAst(node) {
     const left = /** @type {Record<string, unknown>} */ (node.left);
     const right = /** @type {Record<string, unknown>} */ (node.right);
     const lAtomic =
-      left.type === "number" || left.type === "num_var" || isPlainObject(left.attrMeta);
+      left.type === "number" ||
+      left.type === "num_var" ||
+      isPlainObject(left.attrMeta) ||
+      isPlainObject(left.orderMeta);
     const rAtomic =
-      right.type === "number" || right.type === "num_var" || isPlainObject(right.attrMeta);
+      right.type === "number" ||
+      right.type === "num_var" ||
+      isPlainObject(right.attrMeta) ||
+      isPlainObject(right.orderMeta);
     const lStr = lAtomic ? serializeBooleanAst(left) : `(${serializeBooleanAst(left)})`;
     const rStr = rAtomic ? serializeBooleanAst(right) : `(${serializeBooleanAst(right)})`;
     return `${lStr} * ${rStr}`;
@@ -1119,7 +1240,7 @@ function serializeBooleanAst(node) {
     const right = /** @type {Record<string, unknown>} */ (node.right);
     const lStr = serializeBooleanAst(left);
     const rPrec =
-      isPlainObject(right.attrMeta) || right.type === "num_var"
+      isPlainObject(right.attrMeta) || isPlainObject(right.orderMeta) || right.type === "num_var"
         ? EXPR_PRECEDENCE.number
         : EXPR_PRECEDENCE[String(right.type)] ?? 0;
     const needRParens =
@@ -1164,7 +1285,7 @@ function serializeBooleanAst(node) {
  * being materialized, collapsing tautologies (`"true"`), contradictions (`"false"`), and partial expressions.
  * @param {string} expr
  * @param {ValidatedMdoMetadata} metadata
- * @param {Record<string, string | number | boolean | null>} fixedSelections
+ * @param {Record<string, string | number | boolean | string[] | null>} fixedSelections
  * @returns {WhenSimplificationResult}
  */
 export function simplifyWhenExpression(expr, metadata, fixedSelections) {
@@ -1299,7 +1420,7 @@ export function formatValueNumber(num, format) {
  * given `validMeta`, `effective` selections, and optional `satResolved` bounds.
  * @param {{ constant: number, terms: Array<{ coeff: number, expr: Record<string, unknown> }> }} linear
  * @param {ValidatedMdoMetadata} validMeta
- * @param {Record<string, string | number | null>} effective
+ * @param {Record<string, string | number | string[] | null>} effective
  * @param {ReturnType<typeof resolveMdoSatState> | null} satResolved
  * @returns {{ min: number, max: number }}
  */
@@ -1327,7 +1448,7 @@ function evaluateLinearBounds(linear, validMeta, effective, satResolved) {
   /**
    * Evaluates a list of linear terms at a candidate selection map where `decId` is fixed.
    * @param {Array<{ coeff: number, expr: Record<string, unknown> }>} terms
-   * @param {Record<string, string | number | null>} candidateSel
+   * @param {Record<string, string | number | string[] | null>} candidateSel
    * @returns {number}
    */
   function sumAssignedTerms(terms, candidateSel) {
@@ -1355,6 +1476,234 @@ function evaluateLinearBounds(linear, validMeta, effective, satResolved) {
       const fixedContrib = sumAssignedTerms(terms, effective);
       minVal += fixedContrib;
       maxVal += fixedContrib;
+      continue;
+    }
+
+    if (isPermutationDecision(decDef)) {
+      const items = isPlainObject(decDef.items) ? decDef.items : {};
+      const itemIds = Object.keys(items);
+      const count = itemIds.length;
+      const permBounds = satResolved?.permutationBounds?.[decId];
+      // Build exact bitmask DP over viable item-slot assignments (count <= 10 -> 2^N <= 1024 states)
+      const weights = Array.from({ length: count }, () => new Float64Array(count));
+      let extraMin = 0;
+      let extraMax = 0;
+      for (const t of terms) {
+        if (
+          t.expr.type === "atom" &&
+          typeof t.expr.decisionId === "string" &&
+          typeof t.expr.optionId === "string"
+        ) {
+          const pInfo = parsePermRowId(t.expr.decisionId);
+          if (pInfo && pInfo.decisionId === decId) {
+            const iIdx = itemIds.indexOf(pInfo.itemId);
+            const pIdx = Number(t.expr.optionId) - 1;
+            if (iIdx >= 0 && pIdx >= 0 && pIdx < count) {
+              weights[iIdx][pIdx] += t.coeff;
+              continue;
+            }
+          }
+        }
+        extraMin += Math.min(0, t.coeff);
+        extraMax += Math.max(0, t.coeff);
+      }
+
+      const viableMasks = new Int32Array(count);
+      const fullSlotsMask = (1 << count) - 1;
+      for (let i = 0; i < count; i += 1) {
+        const vp = permBounds?.viablePositions?.[itemIds[i]];
+        if (Array.isArray(vp) && vp.length > 0) {
+          let m = 0;
+          for (const p of vp) {
+            if (p >= 1 && p <= count) m |= 1 << (p - 1);
+          }
+          viableMasks[i] = m || fullSlotsMask;
+        } else {
+          viableMasks[i] = fullSlotsMask;
+        }
+      }
+
+      const stateCount = 1 << count;
+      const dpMin = new Float64Array(stateCount).fill(Infinity);
+      const dpMax = new Float64Array(stateCount).fill(-Infinity);
+      const prevSlotMin = new Int32Array(stateCount).fill(-1);
+      const prevSlotMax = new Int32Array(stateCount).fill(-1);
+      dpMin[0] = 0;
+      dpMax[0] = 0;
+      for (let mask = 0; mask < stateCount - 1; mask += 1) {
+        if (dpMin[mask] === Infinity) continue;
+        // Count set bits = index of next item to assign
+        let iIdx = 0;
+        let tmp = mask;
+        while (tmp !== 0) {
+          tmp &= tmp - 1;
+          iIdx += 1;
+        }
+        if (iIdx >= count) continue;
+        let avail = viableMasks[iIdx] & ~mask;
+        while (avail !== 0) {
+          const lsb = avail & -avail;
+          avail ^= lsb;
+          const pIdx = 31 - Math.clz32(lsb);
+          const nextMask = mask | lsb;
+          const w = weights[iIdx][pIdx];
+          if (dpMin[mask] + w < dpMin[nextMask]) {
+            dpMin[nextMask] = dpMin[mask] + w;
+            prevSlotMin[nextMask] = pIdx;
+          }
+          if (dpMax[mask] + w > dpMax[nextMask]) {
+            dpMax[nextMask] = dpMax[mask] + w;
+            prevSlotMax[nextMask] = pIdx;
+          }
+        }
+      }
+
+      if (Number.isFinite(dpMin[fullSlotsMask]) && Number.isFinite(dpMax[fullSlotsMask])) {
+        let permMin = dpMin[fullSlotsMask];
+        let permMax = dpMax[fullSlotsMask];
+
+        if (
+          satResolved &&
+          satResolved.isSatisfiable &&
+          extraMin === 0 &&
+          extraMax === 0 &&
+          permMax - permMin > 1e-11
+        ) {
+          /** @type {string[]} */
+          const minPerm = new Array(count);
+          /** @type {string[]} */
+          const maxPerm = new Array(count);
+          let curMinMask = fullSlotsMask;
+          let curMaxMask = fullSlotsMask;
+          for (let iIdx = count - 1; iIdx >= 0; iIdx -= 1) {
+            const pMin = prevSlotMin[curMinMask];
+            if (pMin >= 0) {
+              minPerm[pMin] = itemIds[iIdx];
+              curMinMask ^= 1 << pMin;
+            }
+            const pMax = prevSlotMax[curMaxMask];
+            if (pMax >= 0) {
+              maxPerm[pMax] = itemIds[iIdx];
+              curMaxMask ^= 1 << pMax;
+            }
+          }
+
+          const { domainClauses, constraintRules, pbRules } = compileMdoClauses(validMeta);
+          const baseConstraints = [
+            ...domainClauses,
+            ...constraintRules.map((r) => r.literals),
+            ...pbRules,
+          ];
+          const minOk = solveSatAssignment(validMeta.decisions, baseConstraints, {
+            ...effective,
+            [decId]: minPerm,
+          }).satisfiable;
+          const maxOk = solveSatAssignment(validMeta.decisions, baseConstraints, {
+            ...effective,
+            [decId]: maxPerm,
+          }).satisfiable;
+
+          if (!minOk || !maxOk) {
+            let scale = 1;
+            for (let d = 0; d <= 6; d += 1) {
+              const candScale = 10 ** d;
+              let allInt = true;
+              for (let i = 0; i < count && allInt; i += 1) {
+                for (let p = 0; p < count; p += 1) {
+                  const scaledVal = weights[i][p] * candScale;
+                  if (Math.abs(scaledVal - Math.round(scaledVal)) > 1e-7) {
+                    allInt = false;
+                    break;
+                  }
+                }
+              }
+              scale = candScale;
+              if (allInt) break;
+            }
+
+            /** @type {Array<Record<string, unknown>>} */
+            const sumNodes = [];
+            const intWeights = Array.from({ length: count }, (_, i) =>
+              Int32Array.from({ length: count }, (__, p) => Math.round(weights[i][p] * scale))
+            );
+            for (let i = 0; i < count; i += 1) {
+              for (let p = 0; p < count; p += 1) {
+                const iw = intWeights[i][p];
+                if (iw === 0) continue;
+                sumNodes.push({
+                  type: "linear_mul",
+                  left: { type: "number", value: iw },
+                  right: {
+                    type: "atom",
+                    decisionId: makePermRowId(decId, itemIds[i]),
+                    optionId: String(p + 1),
+                  },
+                });
+              }
+            }
+            const intTermsAst =
+              sumNodes.length === 0
+                ? { type: "number", value: 0 }
+                : sumNodes.reduce((acc, cur) => ({ type: "linear_add", left: acc, right: cur }));
+
+            const evalIntW = (/** @type {string[]} */ order) => {
+              let total = 0;
+              for (let pIdx = 0; pIdx < order.length; pIdx += 1) {
+                const iIdx = itemIds.indexOf(order[pIdx]);
+                if (iIdx >= 0) total += intWeights[iIdx][pIdx];
+              }
+              return total;
+            };
+
+            const witnessPerm = Array.isArray(satResolved.validCompletion?.[decId])
+              ? /** @type {string[]} */ (satResolved.validCompletion[decId])
+              : permBounds?.suggestedOrder;
+
+            if (!minOk && Array.isArray(witnessPerm)) {
+              let lo = Math.round(permMin * scale);
+              let hi = evalIntW(witnessPerm);
+              while (lo < hi) {
+                const mid = Math.floor((lo + hi) / 2);
+                const ub = compileAstConstraints(
+                  { type: "pb", operator: "<=", left: intTermsAst, right: { type: "number", value: mid } },
+                  "__val_perm_ub",
+                  validMeta.decisions
+                );
+                const probe = solveSatAssignment(validMeta.decisions, [...baseConstraints, ub], effective);
+                if (probe.satisfiable && probe.assignment && Array.isArray(probe.assignment[decId])) {
+                  hi = Math.min(mid, evalIntW(/** @type {string[]} */ (probe.assignment[decId])));
+                } else {
+                  lo = mid + 1;
+                }
+              }
+              permMin = hi / scale;
+            }
+
+            if (!maxOk && Array.isArray(witnessPerm)) {
+              let lo = evalIntW(witnessPerm);
+              let hi = Math.round(permMax * scale);
+              while (lo < hi) {
+                const mid = Math.ceil((lo + hi) / 2);
+                const lb = compileAstConstraints(
+                  { type: "pb", operator: ">=", left: intTermsAst, right: { type: "number", value: mid } },
+                  "__val_perm_lb",
+                  validMeta.decisions
+                );
+                const probe = solveSatAssignment(validMeta.decisions, [...baseConstraints, lb], effective);
+                if (probe.satisfiable && probe.assignment && Array.isArray(probe.assignment[decId])) {
+                  lo = Math.max(mid, evalIntW(/** @type {string[]} */ (probe.assignment[decId])));
+                } else {
+                  hi = mid - 1;
+                }
+              }
+              permMax = lo / scale;
+            }
+          }
+        }
+
+        minVal += permMin + extraMin;
+        maxVal += permMax + extraMax;
+      }
       continue;
     }
 
@@ -1417,7 +1766,7 @@ function evaluateLinearBounds(linear, validMeta, effective, satResolved) {
 /**
  * Evaluates a value AST node at a complete selection map where all referenced decisions are assigned.
  * @param {Record<string, unknown>} node
- * @param {Record<string, string | number | null>} candidateSel
+ * @param {Record<string, string | number | string[] | null>} candidateSel
  * @param {string} expr
  * @returns {number}
  */
@@ -1477,10 +1826,10 @@ function evalValueAstAtSelection(node, candidateSel, expr) {
  * Returns `null` if the domain exceeds `maxCount`.
  * @param {string} decId
  * @param {ValidatedMdoMetadata} validMeta
- * @param {Record<string, string | number | null>} effective
+ * @param {Record<string, string | number | string[] | null>} effective
  * @param {ReturnType<typeof resolveMdoSatState> | null} satResolved
  * @param {number} maxCount
- * @returns {Array<string | number> | null}
+ * @returns {Array<string | number | string[]> | null}
  */
 function getDecisionCandidateValues(decId, validMeta, effective, satResolved, maxCount) {
   const cur = effective[decId];
@@ -1490,6 +1839,45 @@ function getDecisionCandidateValues(decId, validMeta, effective, satResolved, ma
   const decDef = validMeta.decisions[decId];
   if (!decDef) {
     return null;
+  }
+  if (isPermutationDecision(decDef)) {
+    const items = isPlainObject(decDef.items) ? decDef.items : {};
+    const itemIds = Object.keys(items);
+    const n = itemIds.length;
+    // Factorial guard: 6! = 720 <= 4096, 7! = 5040 > 4096
+    let fact = 1;
+    for (let k = 2; k <= n; k += 1) {
+      fact *= k;
+      if (fact > maxCount) return null;
+    }
+    const permBounds = satResolved?.permutationBounds?.[decId];
+    /** @type {string[][]} */
+    const perms = [];
+    /** @type {string[]} */
+    const acc = new Array(n);
+    let usedMask = 0;
+    /**
+     * @param {number} posIdx
+     */
+    function genPerms(posIdx) {
+      if (perms.length > maxCount) return;
+      if (posIdx === n) {
+        perms.push([...acc]);
+        return;
+      }
+      const p1 = posIdx + 1;
+      for (let i = 0; i < n; i += 1) {
+        if ((usedMask & (1 << i)) !== 0) continue;
+        const vp = permBounds?.viablePositions?.[itemIds[i]];
+        if (Array.isArray(vp) && !vp.includes(p1)) continue;
+        usedMask |= 1 << i;
+        acc[posIdx] = itemIds[i];
+        genPerms(posIdx + 1);
+        usedMask ^= 1 << i;
+      }
+    }
+    genPerms(0);
+    return perms.length <= maxCount ? /** @type {any} */ (perms) : null;
   }
   if (isNumericDecision(decDef)) {
     const dom = getNumericDomainInfo(decDef);
@@ -1529,7 +1917,7 @@ const MAX_NONLINEAR_ENUM_COMBINATIONS = 4096;
  * domains, and interval arithmetic on disjoint subtrees.
  * @param {Record<string, unknown>} rootNode
  * @param {ValidatedMdoMetadata} validMeta
- * @param {Record<string, string | number | null>} effective
+ * @param {Record<string, string | number | string[] | null>} effective
  * @param {ReturnType<typeof resolveMdoSatState> | null} satResolved
  * @param {boolean} hasGlobalConstraints
  * @param {string} expr
@@ -1559,7 +1947,7 @@ function evaluateNonLinearValueBounds(
    * @returns {{ min: number, max: number } | null}
    */
   function enumerateNodeBounds(n, pendingIds) {
-    /** @type {Array<{ id: string, values: Array<string | number> }>} */
+    /** @type {Array<{ id: string, values: Array<string | number | string[]> }>} */
     const dims = [];
     let total = 1;
     for (const id of pendingIds) {
@@ -1582,7 +1970,7 @@ function evaluateNonLinearValueBounds(
 
     let minVal = Infinity;
     let maxVal = -Infinity;
-    /** @type {Record<string, string | number | null>} */
+    /** @type {Record<string, string | number | string[] | null>} */
     const candidate = { ...effective };
 
     const checkFeasible = () => {
@@ -1687,7 +2075,7 @@ function evaluateNonLinearValueBounds(
  * yield the same value), or a `[min, max]` range when participating decisions remain open.
  * @param {string} expr
  * @param {ValidatedMdoMetadata} metadata
- * @param {Record<string, string | number | boolean | null>} [selections]
+ * @param {Record<string, string | number | boolean | string[] | null>} [selections]
  * @param {{ format?: string }} [options]
  * @returns {ValueEvaluationResult}
  */

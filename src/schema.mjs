@@ -6,11 +6,15 @@ import {
   parseConstraintExpr,
   resolveMdoSatState,
   isNumericDecision,
+  isPermutationDecision,
+  isValidPermutationSelection,
   getNumericDomainInfo,
   isNumericDecisionValueValid,
 } from "./sat-solver.mjs";
 
 const ID_PATTERN = /^[a-z][a-z0-9_]*$/;
+export const MIN_PERMUTATION_ITEMS = 2;
+export const MAX_PERMUTATION_ITEMS = 10;
 
 /**
  * @typedef {number | string | boolean} MdoAttributeValue
@@ -27,14 +31,21 @@ const ID_PATTERN = /^[a-z][a-z0-9_]*$/;
  */
 
 /**
+ * @typedef {Object} PermutationConfidenceEntry
+ * @property {string[]} order
+ * @property {number} weight
+ */
+
+/**
  * @typedef {Object} MdoDecisionConfig
  * @property {string} label
- * @property {"select" | "boolean" | "integer" | "number"} [type]
+ * @property {"select" | "boolean" | "integer" | "number" | "permutation"} [type]
  * @property {"open" | "locked"} status
- * @property {string | number | null} selected
+ * @property {string | number | string[] | null} selected
  * @property {string} rationale
- * @property {Record<string, number>} [confidence]
+ * @property {Record<string, number> | PermutationConfidenceEntry[]} [confidence]
  * @property {Record<string, MdoOptionConfig>} [options]
+ * @property {Record<string, MdoOptionConfig>} [items]
  * @property {number} [min]
  * @property {number} [max]
  * @property {number} [step]
@@ -50,6 +61,15 @@ const ID_PATTERN = /^[a-z][a-z0-9_]*$/;
  */
 
 /**
+ * @typedef {Object} PermutationDecisionBounds
+ * @property {Record<string, number[]>} viablePositions
+ * @property {Record<string, number>} pinnedPositions
+ * @property {Record<string, number>} minPos
+ * @property {Record<string, number>} maxPos
+ * @property {string[]} suggestedOrder
+ */
+
+/**
  * @typedef {Object} ValidatedMdoMetadata
  * @property {string} title
  * @property {string} version
@@ -60,15 +80,16 @@ const ID_PATTERN = /^[a-z][a-z0-9_]*$/;
 
 /**
  * @typedef {Object} ResolvedDecisionState
- * @property {Record<string, string | number | null>} effectiveSelections
- * @property {Record<string, string | number | null>} impliedSelections
+ * @property {Record<string, string | number | string[] | null>} effectiveSelections
+ * @property {Record<string, string | number | string[] | null>} impliedSelections
  * @property {Record<string, Array<{ sourceDecisionId: string, sourceOptionId: string, targetOptionId: string }>>} impliedBy
  * @property {Record<string, Record<string, Array<{ sourceDecisionId: string, sourceOptionId: string }>>>} disabledOptions
  * @property {Record<string, NumericDecisionBounds>} [numericBounds]
+ * @property {Record<string, PermutationDecisionBounds>} [permutationBounds]
  * @property {string[]} conflicts
  * @property {Record<string, string[]>} decisionConflicts
  * @property {boolean} isSatisfiable
- * @property {Record<string, string | number> | null} validCompletion
+ * @property {Record<string, string | number | string[]> | null} validCompletion
  */
 
 /**
@@ -200,13 +221,145 @@ function validateDecisionConfidence(rawConfidence, options, decisionId) {
 }
 
 /**
+ * Validates an exact permutation array against the defined `itemIds` of a permutation decision.
+ * @param {unknown} rawOrder
+ * @param {string[]} itemIds
+ * @param {string} contextLabel
+ * @returns {string[]}
+ */
+function validatePermutationOrderArray(rawOrder, itemIds, contextLabel) {
+  if (!Array.isArray(rawOrder)) {
+    throw new TypeError(
+      `CRITICAL: ${contextLabel} must be an array of item IDs permuting [${itemIds.join(", ")}].`
+    );
+  }
+  if (rawOrder.length !== itemIds.length) {
+    throw new Error(
+      `CRITICAL: ${contextLabel} must contain all ${itemIds.length} items (got ${rawOrder.length}); expected permutation of [${itemIds.join(", ")}].`
+    );
+  }
+  const allowed = new Set(itemIds);
+  /** @type {Set<string>} */
+  const seen = new Set();
+  /** @type {string[]} */
+  const normalized = [];
+  for (let i = 0; i < rawOrder.length; i += 1) {
+    const entry = rawOrder[i];
+    if (typeof entry !== "string" || !entry.trim()) {
+      throw new TypeError(`CRITICAL: ${contextLabel}[${i}] must be a non-empty item ID string.`);
+    }
+    const id = entry.trim();
+    if (!allowed.has(id)) {
+      throw new Error(
+        `CRITICAL: ${contextLabel}[${i}] references unknown item '${id}' (expected one of [${itemIds.join(", ")}]).`
+      );
+    }
+    if (seen.has(id)) {
+      throw new Error(`CRITICAL: ${contextLabel} contains duplicate item '${id}'.`);
+    }
+    seen.add(id);
+    normalized.push(id);
+  }
+  return normalized;
+}
+
+/**
+ * Validates an optional `confidence` candidate preset list on a `permutation` decision.
+ * @param {unknown} rawConfidence
+ * @param {string[]} itemIds
+ * @param {string} decisionId
+ * @returns {PermutationConfidenceEntry[] | undefined}
+ */
+function validatePermutationConfidence(rawConfidence, itemIds, decisionId) {
+  if (rawConfidence === undefined) {
+    return undefined;
+  }
+  if (!Array.isArray(rawConfidence) || rawConfidence.length === 0) {
+    throw new TypeError(
+      `CRITICAL: decisions.${decisionId}.confidence on a 'permutation' decision must be a non-empty array of { order, weight } objects.`
+    );
+  }
+  /** @type {PermutationConfidenceEntry[]} */
+  const normalized = [];
+  /** @type {Set<string>} */
+  const seenOrders = new Set();
+  let total = 0;
+
+  for (let idx = 0; idx < rawConfidence.length; idx += 1) {
+    const entry = rawConfidence[idx];
+    const ctx = `decisions.${decisionId}.confidence[${idx}]`;
+    if (!isPlainObject(entry)) {
+      throw new TypeError(`CRITICAL: ${ctx} must be a plain object with 'order' and 'weight'.`);
+    }
+    for (const key of Object.keys(entry)) {
+      if (key !== "order" && key !== "weight") {
+        throw new Error(`CRITICAL: Unsupported key '${key}' in ${ctx} (allowed: order, weight).`);
+      }
+    }
+    const order = validatePermutationOrderArray(entry.order, itemIds, `${ctx}.order`);
+    const sig = order.join(",");
+    if (seenOrders.has(sig)) {
+      throw new Error(`CRITICAL: ${ctx}.order duplicates an earlier candidate permutation [${order.join(", ")}].`);
+    }
+    seenOrders.add(sig);
+
+    const rawWeight = entry.weight;
+    if (typeof rawWeight !== "number" || !Number.isFinite(rawWeight) || rawWeight < 0) {
+      throw new TypeError(`CRITICAL: ${ctx}.weight must be a non-negative finite number.`);
+    }
+    total += rawWeight;
+    normalized.push({ order, weight: rawWeight });
+  }
+
+  if (total <= 0) {
+    throw new Error(
+      `CRITICAL: decisions.${decisionId}.confidence must assign a positive weight to at least one candidate permutation.`
+    );
+  }
+
+  return normalized;
+}
+
+/**
+ * Computes rounded integer percentages (`0`–`100`) for a `permutation` decision's `confidence` presets,
+ * sorted in descending weight order (preserving declaration order on ties), or `null` when omitted.
+ * @param {{ type?: string, confidence?: unknown, items?: Record<string, unknown> }} decision
+ * @returns {Array<{ order: string[], weight: number, percentage: number }> | null}
+ */
+export function computePermutationConfidence(decision) {
+  if (!isPermutationDecision(decision) || decision.confidence === undefined) {
+    return null;
+  }
+  if (!isPlainObject(decision.items)) {
+    throw new TypeError("CRITICAL: computePermutationConfidence requires a permutation decision with 'items'.");
+  }
+  const itemIds = Object.keys(decision.items);
+  const validated = validatePermutationConfidence(decision.confidence, itemIds, "permutation");
+  if (!validated) {
+    return null;
+  }
+  const total = validated.reduce((acc, entry) => acc + entry.weight, 0);
+  const withIndex = validated.map((entry, idx) => ({
+    order: [...entry.order],
+    weight: entry.weight,
+    percentage: Math.round((entry.weight / total) * 100),
+    idx,
+  }));
+  withIndex.sort((a, b) => (b.weight !== a.weight ? b.weight - a.weight : a.idx - b.idx));
+  return withIndex.map(({ order, weight, percentage }) => ({ order, weight, percentage }));
+}
+
+/**
  * Computes rounded integer percentages (`0`–`100`) from a decision's `confidence` weights,
- * or returns `null` when `decision.confidence` is omitted.
- * @param {{ confidence?: Record<string, number>, options: Record<string, unknown> }} decision
+ * or returns `null` when `decision.confidence` is omitted (or on `permutation` decisions, which use `computePermutationConfidence`).
+ * @param {{ type?: string, confidence?: unknown, options?: Record<string, unknown>, items?: Record<string, unknown> }} decision
  * @returns {Record<string, number> | null}
  */
 export function computeConfidencePercentages(decision) {
   if (isNumericDecision(decision) && decision.confidence === undefined) {
+    return null;
+  }
+  if (isPermutationDecision(decision)) {
     return null;
   }
   if (!isPlainObject(decision) || !isPlainObject(decision.options)) {
@@ -257,17 +410,19 @@ export function computeConfidencePercentages(decision) {
 }
 
 /**
- * Validates and normalizes a single option configuration object.
+ * Validates and normalizes a single option or permutation item configuration object.
  * @param {unknown} rawOption
  * @param {string} decisionId
  * @param {string} optionId
  * @param {string} [defaultLabel]
+ * @param {"options" | "items"} [collectionKey="options"]
  * @returns {MdoOptionConfig}
  */
-function parseOptionConfig(rawOption, decisionId, optionId, defaultLabel) {
+function parseOptionConfig(rawOption, decisionId, optionId, defaultLabel, collectionKey = "options") {
+  const baseCtx = `decisions.${decisionId}.${collectionKey}.${optionId}`;
   if (!isPlainObject(rawOption)) {
     throw new TypeError(
-      `CRITICAL: decisions.${decisionId}.options.${optionId} must be a plain object.`
+      `CRITICAL: ${baseCtx} must be a plain object.`
     );
   }
   let label;
@@ -275,7 +430,7 @@ function parseOptionConfig(rawOption, decisionId, optionId, defaultLabel) {
     label = defaultLabel;
   } else if (typeof rawOption.label !== "string" || !rawOption.label.trim()) {
     throw new TypeError(
-      `CRITICAL: decisions.${decisionId}.options.${optionId}.label must be a non-empty string.`
+      `CRITICAL: ${baseCtx}.label must be a non-empty string.`
     );
   } else {
     label = rawOption.label.trim();
@@ -285,7 +440,7 @@ function parseOptionConfig(rawOption, decisionId, optionId, defaultLabel) {
   if (rawOption.summary !== undefined) {
     if (typeof rawOption.summary !== "string") {
       throw new TypeError(
-        `CRITICAL: decisions.${decisionId}.options.${optionId}.summary must be a string.`
+        `CRITICAL: ${baseCtx}.summary must be a string.`
       );
     }
     summary = rawOption.summary.trim();
@@ -293,20 +448,25 @@ function parseOptionConfig(rawOption, decisionId, optionId, defaultLabel) {
 
   const details = parseOptionalStringList(
     rawOption.details,
-    `decisions.${decisionId}.options.${optionId}.details`
+    `${baseCtx}.details`
   );
   const pros = parseOptionalStringList(
     rawOption.pros,
-    `decisions.${decisionId}.options.${optionId}.pros`
+    `${baseCtx}.pros`
   );
   const cons = parseOptionalStringList(
     rawOption.cons,
-    `decisions.${decisionId}.options.${optionId}.cons`
+    `${baseCtx}.cons`
   );
   const attributes = parseOptionalOptionAttributes(
     rawOption.attributes,
-    `decisions.${decisionId}.options.${optionId}.attributes`
+    `${baseCtx}.attributes`
   );
+  if (collectionKey === "items" && attributes && Object.prototype.hasOwnProperty.call(attributes, "pos")) {
+    throw new Error(
+      `CRITICAL: ${baseCtx}.attributes cannot define reserved property 'pos' (used for 1-based permutation position).`
+    );
+  }
 
   return {
     label,
@@ -366,7 +526,7 @@ export function validateMdoMetadata(rawMetadata) {
       );
     }
 
-    /** @type {"select" | "boolean" | "integer" | "number"} */
+    /** @type {"select" | "boolean" | "integer" | "number" | "permutation"} */
     let decisionType = "select";
     if (rawDecision.type !== undefined) {
       if (
@@ -374,13 +534,22 @@ export function validateMdoMetadata(rawMetadata) {
         rawDecision.type !== "choice" &&
         rawDecision.type !== "boolean" &&
         rawDecision.type !== "integer" &&
-        rawDecision.type !== "number"
+        rawDecision.type !== "number" &&
+        rawDecision.type !== "permutation"
       ) {
         throw new Error(
-          `CRITICAL: decisions.${decisionId}.type must be 'select', 'boolean', 'integer', or 'number' (got '${String(rawDecision.type)}').`
+          `CRITICAL: decisions.${decisionId}.type must be 'select', 'boolean', 'integer', 'number', or 'permutation' (got '${String(rawDecision.type)}').`
         );
       }
       decisionType = rawDecision.type === "choice" ? "select" : rawDecision.type;
+    } else if (
+      rawDecision.items !== undefined &&
+      rawDecision.options === undefined &&
+      rawDecision.min === undefined &&
+      rawDecision.max === undefined &&
+      rawDecision.values === undefined
+    ) {
+      decisionType = "permutation";
     } else if (
       rawDecision.options === undefined &&
       (rawDecision.min !== undefined ||
@@ -402,6 +571,79 @@ export function validateMdoMetadata(rawMetadata) {
         throw new TypeError(`CRITICAL: decisions.${decisionId}.rationale must be a string when provided.`);
       }
       rationale = rawDecision.rationale;
+    }
+
+    if (decisionType === "permutation") {
+      if (rawDecision.options !== undefined) {
+        throw new Error(
+          `CRITICAL: decisions.${decisionId} with type 'permutation' cannot define 'options'; use 'items'.`
+        );
+      }
+      if (
+        rawDecision.min !== undefined ||
+        rawDecision.max !== undefined ||
+        rawDecision.step !== undefined ||
+        rawDecision.values !== undefined
+      ) {
+        throw new Error(
+          `CRITICAL: decisions.${decisionId} with type 'permutation' cannot define numeric domain fields ('min', 'max', 'step', or 'values').`
+        );
+      }
+      if (!isPlainObject(rawDecision.items)) {
+        throw new TypeError(
+          `CRITICAL: decisions.${decisionId}.items must be a plain object mapping item IDs to definitions.`
+        );
+      }
+      const itemEntries = Object.entries(rawDecision.items);
+      if (itemEntries.length < MIN_PERMUTATION_ITEMS || itemEntries.length > MAX_PERMUTATION_ITEMS) {
+        throw new Error(
+          `CRITICAL: decisions.${decisionId}.items must define between ${MIN_PERMUTATION_ITEMS} and ${MAX_PERMUTATION_ITEMS} items (found ${itemEntries.length}).`
+        );
+      }
+      /** @type {Record<string, MdoOptionConfig>} */
+      const items = {};
+      for (const [itemId, rawItem] of itemEntries) {
+        if (!ID_PATTERN.test(itemId)) {
+          throw new Error(
+            `CRITICAL: Invalid item ID '${decisionId}.${itemId}'; must match ${ID_PATTERN}.`
+          );
+        }
+        items[itemId] = parseOptionConfig(rawItem, decisionId, itemId, undefined, "items");
+      }
+      const itemIds = Object.keys(items);
+      const confidence = validatePermutationConfidence(rawDecision.confidence, itemIds, decisionId);
+
+      /** @type {string[] | null} */
+      let selectedOrder = null;
+      if (rawDecision.selected !== undefined && rawDecision.selected !== null) {
+        selectedOrder = validatePermutationOrderArray(
+          rawDecision.selected,
+          itemIds,
+          `decisions.${decisionId}.selected`
+        );
+      }
+      if (rawDecision.status === "locked" && selectedOrder === null) {
+        throw new Error(
+          `CRITICAL: decisions.${decisionId} has status 'locked' but selected is null.`
+        );
+      }
+
+      decisions[decisionId] = {
+        label: rawDecision.label.trim(),
+        type: "permutation",
+        status: rawDecision.status,
+        selected: selectedOrder,
+        rationale,
+        ...(confidence !== undefined ? { confidence } : {}),
+        items,
+      };
+      continue;
+    }
+
+    if (rawDecision.items !== undefined) {
+      throw new Error(
+        `CRITICAL: decisions.${decisionId} defines 'items' with type '${decisionType}'; use type 'permutation' or 'options'.`
+      );
     }
 
     if (decisionType === "integer" || decisionType === "number") {
@@ -722,7 +964,7 @@ export function validateMdoMetadata(rawMetadata) {
 /**
  * Resolves effective selections, SAT implications, symmetric lock-aware conflicts, and completions.
  * @param {ValidatedMdoMetadata} metadata
- * @param {Record<string, string | number | boolean | null>} [overrides={}]
+ * @param {Record<string, string | number | boolean | string[] | null>} [overrides={}]
  * @returns {ResolvedDecisionState}
  */
 export function resolveDecisionState(metadata, overrides = {}) {
@@ -731,12 +973,24 @@ export function resolveDecisionState(metadata, overrides = {}) {
     throw new TypeError("CRITICAL: overrides must be a plain object mapping decision IDs to option IDs or null.");
   }
 
-  /** @type {Record<string, string | number | null>} */
+  /** @type {Record<string, string | number | string[] | null>} */
   const normalizedOverrides = {};
   for (const [decisionId, overrideOption] of Object.entries(overrides)) {
     const decision = validated.decisions[decisionId];
     if (!decision) {
       throw new Error(`CRITICAL: Override references unknown decision '${decisionId}'.`);
+    }
+    if (isPermutationDecision(decision)) {
+      if (overrideOption === null) {
+        normalizedOverrides[decisionId] = null;
+        continue;
+      }
+      if (!isValidPermutationSelection(decision, overrideOption)) {
+        const itemIds = Object.keys(decision.items || {});
+        validatePermutationOrderArray(overrideOption, itemIds, `Override for '${decisionId}'`);
+      }
+      normalizedOverrides[decisionId] = /** @type {string[]} */ (overrideOption).map((s) => s.trim());
+      continue;
     }
     if (isNumericDecision(decision)) {
       if (overrideOption === null) {

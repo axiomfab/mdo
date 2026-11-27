@@ -797,3 +797,91 @@ test("analyzeWhenBranchGroup falls back to domainClauses when selections are in 
   assert.equal(constraintOnly.cardinality, "independent");
   assert.equal(constraintOnly.sharedDecisionId, null);
 });
+
+test("When & Value evaluators on permutation decisions — modal truth when undecided, clean cofactor serialization, and exact constrained Value bounds", () => {
+  const permMeta = validateMdoMetadata({
+    title: "Permutation When & Value Spec",
+    version: "0.1.0",
+    decisions: {
+      mode: {
+        label: "Mode",
+        status: "open",
+        selected: null,
+        options: {
+          strict: { label: "Strict" },
+          dev: { label: "Dev" },
+        },
+      },
+      pipeline: {
+        label: "Pipeline",
+        type: "permutation",
+        status: "open",
+        selected: null,
+        items: {
+          tls: { label: "TLS", attributes: { risk: 1, ms: 2 } },
+          cors: { label: "CORS", attributes: { risk: 2, ms: 1 } },
+          auth: { label: "Auth", attributes: { risk: 5, ms: 3 } },
+          handler: { label: "Handler", attributes: { risk: 3, ms: 4 } },
+        },
+      },
+    },
+    constraints: ["pipeline.tls before pipeline.auth"],
+  });
+
+  // 1. Modal entailment even while pipeline.selected === null!
+  const entailed = evaluateWhenExpression("pipeline.tls before pipeline.auth", permMeta);
+  assert.equal(entailed.status, "true");
+
+  const impossible = evaluateWhenExpression("pipeline.auth before pipeline.tls", permMeta);
+  assert.equal(impossible.status, "false");
+
+  const contingent = evaluateWhenExpression("pipeline.cors before pipeline.auth", permMeta);
+  assert.equal(contingent.status, "unknown");
+  assert.equal(contingent.residualExpression, "pipeline.cors before pipeline.auth");
+  assert.doesNotMatch(String(contingent.residualExpression), /__perm:/);
+
+  // 2. Partial materialization cofactoring preserves readable before / .pos syntax with zero __perm: leakage
+  const simp1 = simplifyWhenExpression(
+    "mode == strict && pipeline.cors before pipeline.auth",
+    permMeta,
+    { mode: "strict", pipeline: null }
+  );
+  assert.equal(simp1.result, "expr");
+  assert.equal(simp1.expression, "pipeline.cors before pipeline.auth");
+
+  const simpPos = simplifyWhenExpression(
+    "mode == strict && pipeline.tls.pos <= 2",
+    permMeta,
+    { mode: "strict", pipeline: null }
+  );
+  assert.equal(simpPos.result, "expr");
+  assert.equal(simpPos.expression, "pipeline.tls.pos <= 2");
+
+  const simp2 = simplifyWhenExpression(
+    "pipeline.tls before pipeline.auth && mode == strict",
+    permMeta,
+    { mode: null, pipeline: ["tls", "cors", "auth", "handler"] }
+  );
+  assert.equal(simp2.result, "expr");
+  assert.equal(simp2.expression, "mode == strict");
+
+  // 3. <Value> exact constrained bounds: under `tls before auth` on 4 items, auth.pos - tls.pos is in [1, 3] (NOT [-2, 3]!)
+  const gapVal = evaluateValueExpression("pipeline.auth.pos - pipeline.tls.pos", permMeta);
+  assert.equal(gapVal.status, "range");
+  assert.equal(gapVal.min, 1);
+  assert.equal(gapVal.max, 3);
+  assert.equal(gapVal.formatted, "1 – 3");
+
+  // Resolved once permutation is selected
+  const gapResolved = evaluateValueExpression("pipeline.auth.pos - pipeline.tls.pos", permMeta, {
+    pipeline: ["tls", "cors", "auth", "handler"],
+  });
+  assert.equal(gapResolved.status, "resolved");
+  assert.equal(gapResolved.value, 2);
+
+  // sum(ms) across permutation items is constant regardless of order (2 + 1 + 3 + 4 = 10)
+  const sumMs = evaluateValueExpression("sum(ms)", permMeta);
+  assert.equal(sumMs.status, "resolved");
+  assert.equal(sumMs.value, 10);
+});
+

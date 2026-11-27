@@ -46,7 +46,7 @@ function isMetadataObject(value) {
  * Parses a full `.mdo` / `.opt.md` document into a validated `mdast` tree,
  * constraint graph, and exact source offsets.
  * @param {string} rawSource
- * @param {{ overrides?: Record<string, string | number | boolean | null> }} [options={}]
+ * @param {{ overrides?: Record<string, string | number | boolean | string[] | null> }} [options={}]
  * @returns {ParsedMdoAstResult}
  */
 export function parseMdoAst(rawSource, options = {}) {
@@ -99,7 +99,7 @@ export function parseMdoAst(rawSource, options = {}) {
  * and returns the transformed `mdast` Root tree with exact line/column/offset positions.
  * @param {string} body
  * @param {ValidatedMdoMetadata} metadata
- * @param {{ overrides?: Record<string, string | number | boolean | null> }} [options={}]
+ * @param {{ overrides?: Record<string, string | number | boolean | string[] | null> }} [options={}]
  * @returns {MdastRoot}
  */
 export function validateMdoBody(body, metadata, options = {}) {
@@ -146,7 +146,7 @@ export function validateMdoBody(body, metadata, options = {}) {
  *     onlyLocked?: boolean,
  *     requireAllSelected?: boolean,
  *     appendDecisionRecords?: boolean,
- *     overrides?: Record<string, string | number | boolean | null>
+ *     overrides?: Record<string, string | number | boolean | string[] | null>
  *   }
  * }}
  */
@@ -164,7 +164,7 @@ function normalizeSourceAndOptions(sourceOrBody, secondArg, thirdArg) {
     const rawSource = serializeMdoDocument(validatedMeta, sourceOrBody);
     return {
       rawSource,
-      options: /** @type {{ decisions?: string[], decisionIds?: string[], onlyLocked?: boolean, requireAllSelected?: boolean, appendDecisionRecords?: boolean, overrides?: Record<string, string | number | boolean | null> }} */ (
+      options: /** @type {{ decisions?: string[], decisionIds?: string[], onlyLocked?: boolean, requireAllSelected?: boolean, appendDecisionRecords?: boolean, overrides?: Record<string, string | number | boolean | string[] | null> }} */ (
         opts
       ),
     };
@@ -179,7 +179,7 @@ function normalizeSourceAndOptions(sourceOrBody, secondArg, thirdArg) {
 
   return {
     rawSource: sourceOrBody,
-    options: /** @type {{ decisions?: string[], decisionIds?: string[], onlyLocked?: boolean, requireAllSelected?: boolean, appendDecisionRecords?: boolean, overrides?: Record<string, string | number | boolean | null> }} */ (
+    options: /** @type {{ decisions?: string[], decisionIds?: string[], onlyLocked?: boolean, requireAllSelected?: boolean, appendDecisionRecords?: boolean, overrides?: Record<string, string | number | boolean | string[] | null> }} */ (
       secondArg || {}
     ),
   };

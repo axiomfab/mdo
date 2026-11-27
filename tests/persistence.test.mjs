@@ -636,3 +636,86 @@ test("persistence round-trips bounded integer/numeric selections (including 0) a
   assert.throws(() => spliceDecisionSelection(numDoc, "replicas", 99, ast1), /outside allowed domain/);
   assert.throws(() => spliceDecisionSelection(numDoc, "replicas", "4", ast1), { name: "TypeError" });
 });
+
+test("persistence round-trips permutation selections (inline & multiline), locks, and materializes ordered Markdown lists + Decision Records", () => {
+  const permDoc = [
+    "---",
+    'title: "Permutation Persistence"',
+    'version: "1.0.0"',
+    "decisions:",
+    "  pipeline:",
+    '    label: "Middleware Pipeline"',
+    "    type: permutation",
+    "    status: open",
+    "    selected: null # inline comment preserved",
+    '    rationale: "Terminate TLS and short-circuit CORS before JWT verification."',
+    "    confidence:",
+    "      - order: [tls, cors, auth]",
+    "        weight: 80",
+    "      - order: [tls, auth, cors]",
+    "        weight: 20",
+    "    items:",
+    "      tls:",
+    '        label: "TLS Termination"',
+    '        summary: "Decrypt incoming HTTPS traffic."',
+    "      cors:",
+    '        label: "CORS Preflight"',
+    "      auth:",
+    '        label: "JWT Auth"',
+    "constraints:",
+    '  - "pipeline.tls.pos == 1"',
+    "---",
+    "",
+    'Summary sequence: <Choice id="pipeline" />.',
+    "",
+    '<Decision id="pipeline" />',
+    "",
+    '<When expr="pipeline.cors before pipeline.auth">',
+    "CORS runs ahead of JWT verification.",
+    "</When>",
+    "",
+  ].join("\n");
+
+  // 1. Splice permutation array onto null and preserve inline YAML comment
+  const ast1 = parseMdoAst(permDoc);
+  const sOrder = spliceDecisionSelection(permDoc, "pipeline", ["tls", "cors", "auth"], ast1);
+  assert.match(sOrder.output, /selected: \[tls, cors, auth\] # inline comment preserved/);
+
+  // 2. Also splice cleanly when `selected:` was authored as a multiline block list
+  const multilineDoc = permDoc.replace(
+    "    selected: null # inline comment preserved",
+    "    selected:\n      - tls\n      - auth\n      - cors"
+  );
+  const sFromMulti = spliceDecisionSelection(
+    multilineDoc,
+    "pipeline",
+    ["tls", "cors", "auth"],
+    parseMdoAst(multilineDoc)
+  );
+  assert.match(sFromMulti.output, /    selected: \[tls, cors, auth\]\n/);
+  assert.doesNotMatch(sFromMulti.output, /- auth/);
+
+  // 3. Lock & materialize to standard Markdown ordered list + arrow Choice + Decision Records
+  const sLocked = spliceDecisionStatus(sOrder.output, "pipeline", "locked", {
+    parsedAst: parseMdoAst(sOrder.output),
+  });
+  assert.match(sLocked.output, /status: locked/);
+
+  const mat = spliceMaterializeDecisions(sLocked.output, {
+    parsedAst: parseMdoAst(sLocked.output),
+    onlyLocked: true,
+  });
+  assert.equal(mat.isFullyMaterialized, true);
+  assert.match(mat.output, /Summary sequence: TLS Termination → CORS Preflight → JWT Auth\./);
+  assert.match(mat.output, /1\. TLS Termination\n2\. CORS Preflight\n3\. JWT Auth/);
+  assert.match(mat.output, /CORS runs ahead of JWT verification\./);
+  assert.match(mat.output, /### Decision — Middleware Pipeline: TLS Termination → CORS Preflight → JWT Auth/);
+  assert.match(mat.output, /80%/);
+
+  // 4. Rejects invalid permutation selection
+  assert.throws(
+    () => spliceDecisionSelection(permDoc, "pipeline", ["tls", "cors"], ast1),
+    /valid permutation/
+  );
+});
+

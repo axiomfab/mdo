@@ -1075,3 +1075,86 @@ Listen on <When expr="protocol == grpc">\`4317/tcp\`</When><When expr="protocol 
   });
   assert.match(html, /class="mdo-when-inline-group-trigger mdo-when-inline-group-code"/);
 });
+
+test("renderMdastToHtml & renderFormulaHtml — renders phrasing-safe permutation reorderable card, pinned/reactive bounds, presets, and before/after/.pos formulas", () => {
+  const permDoc = `---
+title: "Permutation HAST Spec"
+decisions:
+  pipeline:
+    label: "Middleware Order"
+    type: permutation
+    status: open
+    selected: null
+    confidence:
+      - order: [tls, cors, auth]
+        weight: 75
+      - order: [tls, auth, cors]
+        weight: 25
+    items:
+      tls:
+        label: "TLS Termination"
+        summary: "Terminate HTTPS"
+        attributes:
+          ms: 1.5
+      cors:
+        label: "CORS Preflight"
+      auth:
+        label: "JWT Auth"
+constraints:
+  - "pipeline.tls.pos == 1"
+---
+
+Inline paragraph <Decision id="pipeline" /> and summary <Choice id="pipeline" />.
+`;
+
+  const parsed = parseMdoAst(permDoc);
+  const html = renderMdastToHtml(parsed.tree, {
+    metadata: parsed.metadata,
+    resolved: parsed.constraintGraph.resolved,
+    highlightReactive: true,
+  });
+
+  // Phrasing-safe inside <p> (no block <div>/<ol> tags inside <mdo-decision> that would prematurely close <p>)
+  assert.match(html, /<p class="mdo-prose-p">Inline paragraph <mdo-decision[^>]*class="mdo-decision mdo-decision-permutation"[\s\S]*?and summary <mdo-choice/);
+  assert.match(html, /data-perm-confirm="pipeline"[^>]*>Confirm<\/button>/);
+  // Default resting view shows only labels (no inline summary or attribute pills; reactive bounds only when highlightReactive is true)
+  assert.doesNotMatch(html, /mdo-perm-item-summary/);
+  assert.doesNotMatch(html, /mdo-perm-attr-pill/);
+  // Pinned #1 badge for TLS and reactive #2–3 bounds for CORS/Auth appear when highlightReactive is enabled
+  assert.match(html, /#1<\/span>/);
+  assert.match(html, />#2–3<\/span>/);
+  // Move buttons & drag attributes
+  assert.match(html, /draggable="true"/);
+  assert.match(html, /data-perm-move="down"/);
+  // Undecided <Choice> shows pending chip
+  assert.match(html, /<mdo-choice[^>]*data-choice-id="pipeline"[^>]*data-resolved="false"/);
+
+  // Non-reactive resting render omits slot badges completely for pure label-only look
+  const calmHtml = renderMdastToHtml(parsed.tree, {
+    metadata: parsed.metadata,
+    resolved: parsed.constraintGraph.resolved,
+    highlightReactive: false,
+  });
+  assert.doesNotMatch(calmHtml, /mdo-perm-pin-badge/);
+  assert.doesNotMatch(calmHtml, /mdo-perm-bounds-badge/);
+
+  // Selected / conflict states
+  const parsedConflict = parseMdoAst(permDoc, { overrides: { pipeline: ["cors", "tls", "auth"] } });
+  const conflictHtml = renderMdastToHtml(parsedConflict.tree, {
+    metadata: parsedConflict.metadata,
+    resolved: parsedConflict.constraintGraph.resolved,
+  });
+  assert.match(conflictHtml, /mdo-perm-card-conflict/);
+  assert.doesNotMatch(conflictHtml, /mdo-perm-conflict-banner/);
+  assert.match(conflictHtml, /CORS Preflight → TLS Termination → JWT Auth/);
+
+  // Formula rendering for before / after / .pos
+  const fBefore = renderFormulaHtml("pipeline.cors before pipeline.auth", parsed.metadata.decisions);
+  assert.match(fBefore, /Middleware Order: CORS Preflight/);
+  assert.match(fBefore, /before/);
+  assert.match(fBefore, /JWT Auth/);
+
+  const fPos = renderFormulaHtml("pipeline.tls.pos == 1", parsed.metadata.decisions);
+  assert.match(fPos, /TLS Termination \(pos\)/);
+});
+

@@ -308,3 +308,76 @@ Body.
     /Inline array elements must be string or number scalars/
   );
 });
+
+test("parseMdoDocument, serializeMdoDocument & parseMdoDocumentWithOffsets — supports permutation inline/multiline selected arrays and confidence preset objects", () => {
+  const inlineRaw = `---
+title: "Permutation Frontmatter"
+decisions:
+  pipeline:
+    label: "Middleware Order"
+    type: permutation
+    status: open
+    selected: [tls, cors, auth] # preserve trailing comment
+    confidence:
+      - order: [tls, cors, auth]
+        weight: 75
+      - order: [cors, tls, auth]
+        weight: 25
+    items:
+      tls:
+        label: "TLS"
+      cors:
+        label: "CORS"
+      auth:
+        label: "Auth"
+---
+
+Body.
+`;
+  const parsedInline = parseMdoDocument(inlineRaw);
+  assert.deepEqual(parsedInline.metadata.decisions.pipeline.selected, ["tls", "cors", "auth"]);
+  assert.deepEqual(parsedInline.metadata.decisions.pipeline.confidence, [
+    { order: ["tls", "cors", "auth"], weight: 75 },
+    { order: ["cors", "tls", "auth"], weight: 25 },
+  ]);
+
+  const roundtripped = parseMdoDocument(
+    serializeMdoDocument(parsedInline.metadata, parsedInline.body)
+  );
+  assert.deepEqual(roundtripped.metadata, parsedInline.metadata);
+
+  const inlineOffsets = parseMdoDocumentWithOffsets(inlineRaw).offsets.decisions.pipeline;
+  assert.ok(inlineOffsets.selected);
+  assert.equal(
+    inlineRaw.slice(inlineOffsets.selected.startOffset, inlineOffsets.selected.endOffset),
+    "[tls, cors, auth]"
+  );
+
+  const multilineRaw = `---
+title: "Multiline Permutation Selected"
+decisions:
+  pipeline:
+    label: "Middleware Order"
+    status: open
+    selected:
+      - auth
+      - tls
+      - cors
+    items:
+      tls:
+        label: "TLS"
+      cors:
+        label: "CORS"
+      auth:
+        label: "Auth"
+---
+
+Body.
+`;
+  const withOffsets = parseMdoDocumentWithOffsets(multilineRaw);
+  assert.deepEqual(withOffsets.metadata.decisions.pipeline.selected, ["auth", "tls", "cors"]);
+  const selSpan = withOffsets.offsets.decisions.pipeline.selected;
+  assert.ok(selSpan);
+  assert.match(multilineRaw.slice(selSpan.startOffset, selSpan.endOffset), /- auth[\s\S]*- cors$/);
+});
+
