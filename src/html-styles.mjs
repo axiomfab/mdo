@@ -1410,122 +1410,137 @@ export function renderViewerStylesheet(options) {
     }
     .mdo-decision-permutation {
       display: block;
-      margin: 12px 0;
+      margin: 10px 0;
     }
     .mdo-perm-card {
       display: flex;
       flex-direction: column;
-      border-radius: var(--mdo-radius-md);
-      border: 1px solid var(--mdo-border-strong);
-      background: var(--mdo-card);
-      font-family: var(--mdo-font-sans);
-      font-size: var(--mdo-text-sm);
-      overflow: hidden;
+      padding: 2px 0 2px 12px;
+      border-left: 2px solid var(--mdo-border-strong);
+      background: transparent;
+      font-family: var(--mdo-font-prose);
+      font-size: inherit;
+      transition: border-color 140ms ease;
     }
     .mdo-perm-card-undecided {
-      border-color: color-mix(in srgb, var(--warning) 45%, var(--mdo-border-strong));
+      border-left-color: var(--warning);
     }
     .mdo-perm-card-selected,
     .mdo-perm-card-implied {
-      border-color: color-mix(in srgb, var(--success) 42%, var(--mdo-border-strong));
+      border-left-color: var(--success);
+    }
+    .mdo-perm-card-locked {
+      border-left-color: var(--mdo-border-strong);
     }
     .mdo-perm-card-conflict {
-      border-color: color-mix(in srgb, var(--error) 55%, var(--mdo-border-strong));
+      border-left-color: var(--error);
     }
     .mdo-perm-header {
       display: flex;
-      flex-wrap: wrap;
       align-items: center;
       justify-content: space-between;
       gap: 8px;
-      padding: 7px 10px;
-      background: var(--mdo-surface);
-      border-bottom: 1px solid var(--mdo-border);
+      padding: 0 4px 2px 2px;
+      min-height: 20px;
+      font-family: var(--mdo-font-sans);
     }
     .mdo-perm-header-left {
       display: inline-flex;
       align-items: center;
-      gap: 6px;
+      gap: 5px;
       min-width: 0;
+      opacity: 0;
+      transition: opacity 140ms ease;
     }
-    .mdo-perm-title {
-      font-weight: 600;
-      color: var(--mdo-fg);
+    .mdo-perm-card:hover .mdo-perm-header-left,
+    .mdo-perm-card:focus-within .mdo-perm-header-left,
+    .mdo-perm-card-conflict .mdo-perm-header-left {
+      opacity: 1;
     }
     .mdo-perm-status-badge {
       font-size: var(--mdo-text-xs);
       color: var(--mdo-muted-fg);
     }
+    .mdo-perm-card-conflict .mdo-perm-status-badge {
+      color: var(--error);
+      font-weight: 500;
+    }
     .mdo-perm-header-right {
       display: inline-flex;
-      flex-wrap: wrap;
       align-items: center;
-      gap: 5px;
-    }
-    .mdo-perm-preset-btn {
-      padding: 2px 7px;
-      border-radius: var(--mdo-radius-pill);
-      border: 1px solid var(--mdo-border);
-      background: var(--mdo-hover);
-      color: var(--mdo-muted-fg);
-      font-family: var(--mdo-font-mono);
-      font-variant-numeric: tabular-nums;
-      font-size: 10.5px;
-      font-weight: 500;
-      cursor: pointer;
-    }
-    .mdo-perm-preset-btn:hover {
-      color: var(--mdo-fg);
-      border-color: var(--mdo-border-strong);
-    }
-    .mdo-perm-preset-active {
-      background: color-mix(in srgb, var(--success) 20%, transparent);
-      border-color: color-mix(in srgb, var(--success) 48%, transparent);
-      color: var(--mdo-fg);
-      font-weight: 600;
+      gap: 4px;
     }
     .mdo-perm-confirm-btn {
-      height: 22px;
-      padding: 0 8px;
+      height: 20px;
+      padding: 0 7px;
       font-size: var(--mdo-text-xs);
+      opacity: 0;
+      transition: opacity 140ms ease;
+    }
+    .mdo-perm-card:hover .mdo-perm-confirm-btn,
+    .mdo-perm-card:focus-within .mdo-perm-confirm-btn {
+      opacity: 1;
+    }
+    .mdo-perm-menu-btn {
+      width: 22px;
+      height: 20px;
+      font-size: 13px;
+      line-height: 1;
+      color: var(--mdo-muted-fg);
+      border-radius: var(--mdo-radius-xs);
+    }
+    .mdo-perm-menu-btn:hover {
+      color: var(--mdo-fg);
+      background: var(--mdo-hover);
     }
     .mdo-perm-list {
       display: flex;
       flex-direction: column;
+      gap: 2px;
     }
     .mdo-perm-row {
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 10px;
-      padding: 6px 10px;
-      border-bottom: 1px solid var(--mdo-border);
-      background: var(--mdo-card);
-      transition: background-color 0.1s ease;
-    }
-    .mdo-perm-row:last-child {
-      border-bottom: none;
+      gap: 8px;
+      padding: 3px 6px;
+      border-radius: var(--mdo-radius-sm);
+      border: 1px solid transparent;
+      background: transparent;
+      transition: border-color 120ms ease, background-color 120ms ease;
     }
     .mdo-perm-row[draggable="true"] {
       cursor: grab;
+    }
+    .mdo-perm-row[draggable="true"]:active {
+      cursor: grabbing;
     }
     .mdo-perm-row:hover {
       background: var(--mdo-hover);
     }
     .mdo-perm-row-pinned {
-      background: color-mix(in srgb, var(--success) 7%, var(--mdo-card));
+      background: color-mix(in srgb, var(--success) 7%, transparent);
     }
     .mdo-perm-row-conflict {
-      background: color-mix(in srgb, var(--error) 12%, var(--mdo-card));
+      background: color-mix(in srgb, var(--error) 10%, transparent);
     }
-    .mdo-perm-row-drop-target {
-      box-shadow: inset 0 2px 0 var(--mdo-primary);
-      background: color-mix(in srgb, var(--primary) 10%, var(--mdo-card));
+    .mdo-perm-list-dragging .mdo-perm-row {
+      border-color: var(--mdo-border-strong);
+      background: var(--mdo-card);
+    }
+    .mdo-perm-list-dragging .mdo-perm-row-dragging {
+      border-style: dashed;
+      border-color: var(--mdo-primary);
+      background: color-mix(in srgb, var(--primary) 12%, var(--mdo-card));
+    }
+    .mdo-perm-list-dragging .mdo-perm-move-group {
+      opacity: 0 !important;
+      pointer-events: none;
     }
     .mdo-perm-row-left {
       display: flex;
       align-items: baseline;
-      gap: 7px;
+      gap: 6px;
       min-width: 0;
       flex: 1 1 auto;
     }
@@ -1533,37 +1548,34 @@ export function renderViewerStylesheet(options) {
       display: inline-flex;
       align-items: center;
       color: var(--mdo-muted-fg);
-      opacity: 0.65;
+      font-size: 11px;
+      line-height: 1;
+      opacity: 0;
+      user-select: none;
       align-self: center;
       flex-shrink: 0;
+      transition: opacity 120ms ease;
+    }
+    .mdo-perm-row:hover .mdo-perm-grip,
+    .mdo-perm-row:focus-within .mdo-perm-grip,
+    .mdo-perm-list-dragging .mdo-perm-grip {
+      opacity: 0.7;
     }
     .mdo-perm-index {
-      font-family: var(--mdo-font-mono);
       font-variant-numeric: tabular-nums;
-      font-weight: 600;
       color: var(--mdo-muted-fg);
       min-width: 18px;
       flex-shrink: 0;
     }
-    .mdo-perm-item-body {
-      display: flex;
-      flex-direction: column;
-      gap: 1px;
-      min-width: 0;
-    }
     .mdo-perm-item-label {
-      font-weight: 500;
       color: var(--mdo-fg);
-    }
-    .mdo-perm-item-summary {
-      font-size: var(--mdo-text-xs);
-      color: var(--mdo-muted-fg);
     }
     .mdo-perm-row-right {
       display: inline-flex;
       align-items: center;
       gap: 6px;
       flex-shrink: 0;
+      font-family: var(--mdo-font-sans);
     }
     .mdo-perm-pin-badge,
     .mdo-perm-bounds-badge {
@@ -1582,6 +1594,12 @@ export function renderViewerStylesheet(options) {
       display: inline-flex;
       align-items: center;
       gap: 2px;
+      opacity: 0;
+      transition: opacity 120ms ease;
+    }
+    .mdo-perm-row:hover .mdo-perm-move-group,
+    .mdo-perm-row:focus-within .mdo-perm-move-group {
+      opacity: 1;
     }
     .mdo-perm-move-btn {
       padding: 3px 4px;
@@ -1591,14 +1609,45 @@ export function renderViewerStylesheet(options) {
       display: flex;
       flex-direction: column;
       gap: 2px;
-      padding: 6px 10px;
-      border-top: 1px solid color-mix(in srgb, var(--error) 40%, var(--mdo-border));
+      margin-top: 6px;
+      padding: 5px 8px;
+      border-radius: var(--mdo-radius-xs);
+      border: 1px solid color-mix(in srgb, var(--error) 40%, var(--mdo-border));
       background: color-mix(in srgb, var(--error) 10%, var(--mdo-card));
       color: var(--mdo-error);
+      font-family: var(--mdo-font-sans);
       font-size: var(--mdo-text-xs);
     }
     .mdo-perm-conflict-item {
       display: block;
+    }
+    .mdo-perm-popover-presets {
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+    }
+    .mdo-perm-popover-preset-row {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 5px 7px;
+      border-radius: var(--mdo-radius-xs);
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--mdo-fg);
+      font-size: var(--mdo-text-xs);
+      text-align: left;
+      cursor: pointer;
+    }
+    .mdo-perm-popover-preset-row:hover {
+      background: var(--mdo-hover);
+    }
+    .mdo-perm-popover-preset-active {
+      background: color-mix(in srgb, var(--success) 16%, var(--mdo-card));
+      border-color: color-mix(in srgb, var(--success) 42%, transparent);
+      font-weight: 600;
     }
     .mdo-materialized-value {
       font: inherit;

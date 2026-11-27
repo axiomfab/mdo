@@ -1117,9 +1117,10 @@ Inline paragraph <Decision id="pipeline" /> and summary <Choice id="pipeline" />
   // Phrasing-safe inside <p> (no block <div>/<ol> tags inside <mdo-decision> that would prematurely close <p>)
   assert.match(html, /<p class="mdo-prose-p">Inline paragraph <mdo-decision[^>]*class="mdo-decision mdo-decision-permutation"[\s\S]*?and summary <mdo-choice/);
   assert.match(html, /data-perm-confirm="pipeline"[^>]*>Confirm<\/button>/);
-  assert.match(html, /data-decision-id="pipeline"[^>]*data-perm-preset="tls,cors,auth"/);
-  assert.match(html, />75%</);
-  // Pinned #1 badge for TLS and reactive #2–3 bounds for CORS/Auth
+  // Default resting view shows only labels (no inline summary or attribute pills; reactive bounds only when highlightReactive is true)
+  assert.doesNotMatch(html, /mdo-perm-item-summary/);
+  assert.doesNotMatch(html, /mdo-perm-attr-pill/);
+  // Pinned #1 badge for TLS and reactive #2–3 bounds for CORS/Auth appear when highlightReactive is enabled
   assert.match(html, /#1<\/span>/);
   assert.match(html, />#2–3<\/span>/);
   // Move buttons & drag attributes
@@ -1127,6 +1128,15 @@ Inline paragraph <Decision id="pipeline" /> and summary <Choice id="pipeline" />
   assert.match(html, /data-perm-move="down"/);
   // Undecided <Choice> shows pending chip
   assert.match(html, /<mdo-choice[^>]*data-choice-id="pipeline"[^>]*data-resolved="false"/);
+
+  // Non-reactive resting render omits slot badges completely for pure label-only look
+  const calmHtml = renderMdastToHtml(parsed.tree, {
+    metadata: parsed.metadata,
+    resolved: parsed.constraintGraph.resolved,
+    highlightReactive: false,
+  });
+  assert.doesNotMatch(calmHtml, /mdo-perm-pin-badge/);
+  assert.doesNotMatch(calmHtml, /mdo-perm-bounds-badge/);
 
   // Selected / conflict states
   const parsedConflict = parseMdoAst(permDoc, { overrides: { pipeline: ["cors", "tls", "auth"] } });

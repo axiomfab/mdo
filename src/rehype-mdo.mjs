@@ -955,7 +955,6 @@ export function createMdoToHastHandlers(context) {
         permBounds?.suggestedOrder ??
         getDefaultSuggestedPermutation(decisionDef);
       const isUndecided = effectiveOrder === null;
-      const permPresets = computePermutationConfidence(decisionDef);
       const activeSig = effectiveOrder ? effectiveOrder.join(",") : "";
 
       /** @type {string[]} */
@@ -980,61 +979,25 @@ export function createMdoToHastHandlers(context) {
         headerLeftChildren.push(buildLockIconElement());
       } else if (hasImplied) {
         headerLeftChildren.push(buildImpliedIconElement());
-      } else if (isUndecided) {
-        headerLeftChildren.push({
-          type: "element",
-          tagName: "span",
-          properties: { className: ["mdo-when-amber-dot"], ariaHidden: "true" },
-          children: [],
-        });
       }
-      headerLeftChildren.push({
-        type: "element",
-        tagName: "span",
-        properties: { className: ["mdo-perm-title"] },
-        children: [{ type: "text", value: displayName }],
-      });
-      const stateBadgeText = hasConflict
+      const stateHintText = hasConflict
         ? "Conflict"
         : isLocked
           ? "Locked"
           : hasImplied
             ? "Implied"
             : isUndecided
-              ? "Suggested (undecided)"
+              ? "Suggested — drag to reorder"
               : "Selected";
       headerLeftChildren.push({
         type: "element",
         tagName: "span",
         properties: { className: ["mdo-perm-status-badge"] },
-        children: [{ type: "text", value: stateBadgeText }],
+        children: [{ type: "text", value: stateHintText }],
       });
 
       /** @type {HastElementContent[]} */
       const headerRightChildren = [];
-      if (permPresets && !isLocked) {
-        for (const preset of permPresets) {
-          const sig = preset.order.join(",");
-          const isCurrentPreset = activeSig === sig;
-          const presetTip = preset.order
-            .map((id) => permItems[id]?.label || id)
-            .join(" → ");
-          headerRightChildren.push({
-            type: "element",
-            tagName: "button",
-            properties: {
-              type: "button",
-              className: isCurrentPreset
-                ? ["mdo-perm-preset-btn", "mdo-perm-preset-active"]
-                : ["mdo-perm-preset-btn"],
-              dataDecisionId: node.id,
-              dataPermPreset: sig,
-              title: `Apply preset (${preset.percentage}%): ${presetTip}`,
-            },
-            children: [{ type: "text", value: `${preset.percentage}%` }],
-          });
-        }
-      }
       if (isUndecided && !isLocked) {
         headerRightChildren.push({
           type: "element",
@@ -1048,18 +1011,6 @@ export function createMdoToHastHandlers(context) {
             title: "Commit this item order",
           },
           children: [{ type: "text", value: "Confirm" }],
-        });
-      } else if (!isLocked && decisionDef.selected !== null) {
-        headerRightChildren.push({
-          type: "element",
-          tagName: "button",
-          properties: {
-            type: "button",
-            className: ["mdo-popover-clear-btn"],
-            dataClearDecision: node.id,
-            title: "Reset order to undecided",
-          },
-          children: [{ type: "text", value: "Reset" }],
         });
       }
       headerRightChildren.push({
@@ -1075,9 +1026,9 @@ export function createMdoToHastHandlers(context) {
           ariaHasPopup: "dialog",
           ariaExpanded: "false",
           ariaLabel: `Options for ${displayName}`,
-          title: "Lock, comment & constraint details",
+          title: "Presets, Lock, Reset & Comment",
         },
-        children: [buildStrokeSvg16(["m4.5 6 3.5 3.5L11.5 6"], "11", "1.6")],
+        children: [{ type: "text", value: "⋯" }],
       });
 
       /** @type {HastElementContent[]} */
@@ -1094,7 +1045,7 @@ export function createMdoToHastHandlers(context) {
         const rowClasses = ["mdo-perm-row"];
         if (isRowInfeasible) {
           rowClasses.push("mdo-perm-row-conflict");
-        } else if (isRowPinned) {
+        } else if (isRowPinned && highlightReactive) {
           rowClasses.push("mdo-perm-row-pinned");
         }
 
@@ -1109,7 +1060,7 @@ export function createMdoToHastHandlers(context) {
               ariaHidden: "true",
               title: "Drag to reorder",
             },
-            children: [buildStrokeSvg16(["M4 6h8", "M4 10h8"], "12", "1.6")],
+            children: [{ type: "text", value: "⋮⋮" }],
           });
         }
         rowLeft.push({
@@ -1118,59 +1069,18 @@ export function createMdoToHastHandlers(context) {
           properties: { className: ["mdo-perm-index"] },
           children: [{ type: "text", value: `${pos}.` }],
         });
-
-        /** @type {HastElementContent[]} */
-        const bodyChildren = [
-          {
-            type: "element",
-            tagName: "span",
-            properties: { className: ["mdo-perm-item-label"] },
-            children: [{ type: "text", value: itemDef.label }],
-          },
-        ];
-        if (itemDef.summary) {
-          bodyChildren.push({
-            type: "element",
-            tagName: "span",
-            properties: { className: ["mdo-perm-item-summary"] },
-            children: [{ type: "text", value: itemDef.summary }],
-          });
-        }
         rowLeft.push({
           type: "element",
           tagName: "span",
-          properties: { className: ["mdo-perm-item-body"] },
-          children: bodyChildren,
+          properties: { className: ["mdo-perm-item-label"] },
+          children: [{ type: "text", value: itemDef.label }],
         });
 
         /** @type {HastElementContent[]} */
         const rowRight = [];
-        if (isPlainObject(itemDef.attributes)) {
-          for (const [aKey, aVal] of Object.entries(itemDef.attributes)) {
-            rowRight.push({
-              type: "element",
-              tagName: "span",
-              properties: { className: ["mdo-attr-pill", "mdo-perm-attr-pill"] },
-              children: [
-                {
-                  type: "element",
-                  tagName: "span",
-                  properties: { className: ["mdo-attr-key"] },
-                  children: [{ type: "text", value: `${aKey}:` }],
-                },
-                {
-                  type: "element",
-                  tagName: "span",
-                  properties: { className: ["mdo-attr-val"] },
-                  children: [{ type: "text", value: String(aVal) }],
-                },
-              ],
-            });
-          }
-        }
         if (isRowInfeasible) {
           rowRight.push(buildConflictIconElement());
-        } else if (isRowPinned) {
+        } else if (highlightReactive && isRowPinned) {
           rowRight.push({
             type: "element",
             tagName: "span",

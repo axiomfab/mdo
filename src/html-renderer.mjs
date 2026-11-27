@@ -769,6 +769,8 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
           ? resolved.permutationBounds[decisionId]
           : null;
         const shownOrder = activeOrder || (permBounds ? permBounds.suggestedOrder : getDefaultSuggestedPermutation(d));
+        const permPresets = computePermutationConfidence(d);
+        const activeSig = activeOrder ? activeOrder.join(",") : "";
         const rationaleHtml = d.rationale && d.rationale.trim()
           ? '<div class="mdo-popover-rationale">' + escapeHtml(d.rationale.trim()) + "</div>"
           : "";
@@ -780,12 +782,23 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
         const clearBtnHtml = d.selected !== null && !isLocked
           ? '<button type="button" data-clear-decision="' + escapeHtml(decisionId) + '" class="mdo-popover-clear-btn">Reset</button>'
           : "";
-        const seqSummary = shownOrder
-          .map((itemId, idx) => (idx + 1) + ". " + (permItems[itemId] ? permItems[itemId].label : itemId))
-          .join("<br/>");
         const statusLine = activeOrder === null
-          ? '<div class="mdo-numeric-undecided">Undecided — click Confirm or reorder items in the list</div>'
+          ? '<div class="mdo-numeric-undecided">Undecided — drag rows or click Confirm</div>'
           : (isImpliedPerm ? '<div class="mdo-opt-implied-hint">Implied by constraints</div>' : "");
+        const presetsHtml = permPresets && !isLocked
+          ? '<div class="mdo-perm-popover-presets">' +
+              '<div class="mdo-hover-section-label">Recommended orders</div>' +
+              permPresets.map((preset) => {
+                const sig = preset.order.join(",");
+                const isCur = activeSig === sig;
+                const seqLabel = preset.order.map((id) => (permItems[id] ? permItems[id].label : id)).join(" → ");
+                return '<button type="button" data-decision-id="' + escapeHtml(decisionId) + '" data-perm-preset="' + escapeHtml(sig) + '" class="mdo-perm-popover-preset-row' + (isCur ? " mdo-perm-popover-preset-active" : "") + '"><span class="truncate">' + escapeHtml(seqLabel) + '</span>' + renderConfidencePillHtml(preset.percentage) + "</button>";
+              }).join("") +
+            "</div>"
+          : "";
+        const confirmBtnHtml = activeOrder === null && !isLocked
+          ? '<button type="button" data-decision-id="' + escapeHtml(decisionId) + '" data-perm-confirm="' + escapeHtml(decisionId) + '" data-perm-order="' + escapeHtml(shownOrder.join(",")) + '" class="mdo-btn mdo-btn-primary">Confirm</button>'
+          : "";
         const lockTargetOrder = activeOrder || shownOrder;
         const lockCheck = isLocked
           ? { canLock: true, reason: null }
@@ -801,10 +814,10 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
           '<div class="mdo-popover-header"><span class="mdo-popover-title">' + escapeHtml(d.label) + "</span>" + clearBtnHtml + "</div>" +
           rationaleHtml +
           conflictHtml +
-          '<div class="mdo-numeric-body">' + statusLine + '<div style="font-size:var(--mdo-text-xs);line-height:1.5">' + seqSummary + "</div></div>" +
+          '<div class="mdo-numeric-body">' + statusLine + presetsHtml + "</div>" +
           '<div class="mdo-popover-footer">' +
             '<button type="button" data-lock="' + escapeHtml(decisionId) + '" aria-label="' + escapeHtml(lockTitle) + '" title="' + escapeHtml(lockTitle) + '" ' + (!isLocked && !lockCheck.canLock ? "disabled " : "") + 'class="mdo-btn mdo-btn-icon-sq">' + (isLocked ? UNLOCK_ICON_SVG : LOCK_ICON_SVG) + "</button>" +
-            '<div class="mdo-popover-footer-actions"><button type="button" data-comment-decision="' + escapeHtml(decisionId) + '" class="mdo-btn">Comment</button>' +
+            '<div class="mdo-popover-footer-actions">' + confirmBtnHtml + '<button type="button" data-comment-decision="' + escapeHtml(decisionId) + '" class="mdo-btn">Comment</button>' +
             (isLocked ? '<button type="button" data-materialize-one="' + escapeHtml(decisionId) + '" class="mdo-btn mdo-btn-primary">Materialize</button>' : "") +
             "</div></div>";
         document.getElementById("menu-backdrop").classList.remove("hidden");
@@ -1981,71 +1994,206 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
 
     let dragPermState = null;
 
+    function showPermItemHoverCard(decisionId, itemId, rowEl) {
+      if (dragPermState || state.openMenuDecisionId !== null) return;
+      const d = parsedAst.metadata.decisions[decisionId];
+      if (!d || !isPermutationDecision(d) || !d.items || !d.items[itemId]) return;
+      const item = d.items[itemId];
+      const resolved = parsedAst.constraintGraph.resolved;
+      const permBounds = resolved.permutationBounds ? resolved.permutationBounds[decisionId] : null;
+      const viableSlots = permBounds && permBounds.viablePositions ? permBounds.viablePositions[itemId] : null;
+      const pinnedSlot = permBounds && permBounds.pinnedPositions ? permBounds.pinnedPositions[itemId] : null;
+      const itemAttrs = item.attributes && typeof item.attributes === "object" ? item.attributes : null;
+      const attrEntries = itemAttrs ? Object.entries(itemAttrs) : [];
+      const detailsList = Array.isArray(item.details) ? item.details : [];
+      const prosList = Array.isArray(item.pros) ? item.pros : [];
+      const consList = Array.isArray(item.cons) ? item.cons : [];
+      const hasSummary = Boolean(item.summary);
+      const hasBounds = Array.isArray(viableSlots) && viableSlots.length < Object.keys(d.items).length;
+      const hasBodySections = detailsList.length > 0 || prosList.length > 0 || consList.length > 0;
+      if (!hasSummary && attrEntries.length === 0 && !hasBounds && !hasBodySections) {
+        hideHoverCard();
+        return;
+      }
+      const boundsLabel = typeof pinnedSlot === "number"
+        ? "pinned #" + pinnedSlot
+        : hasBounds
+          ? "#" + permBounds.minPos[itemId] + "–" + permBounds.maxPos[itemId]
+          : "";
+      const boundsPillHtml = boundsLabel
+        ? '<span class="mdo-confidence-pill">' + escapeHtml(boundsLabel) + "</span>"
+        : "";
+      const attributesPillsHtml = attrEntries.length > 0
+        ? '<div class="mdo-option-attributes">' +
+          attrEntries.map(([k, v]) =>
+            '<span class="mdo-attr-pill"><span class="mdo-attr-key">' + escapeHtml(k) + ':</span><span class="mdo-attr-val">' + escapeHtml(String(v)) + "</span></span>"
+          ).join("") + "</div>"
+        : "";
+      const detailsHtml = detailsList.length > 0
+        ? '<div class="mdo-hover-section"><div class="mdo-hover-section-label">Details</div><ul class="mdo-hover-list">' +
+          detailsList.map((x) => "<li>• " + escapeHtml(x) + "</li>").join("") + "</ul></div>"
+        : "";
+      const prosHtml = prosList.length > 0
+        ? '<div class="mdo-hover-section"><div class="mdo-hover-section-label">Pros</div><ul class="mdo-hover-list">' +
+          prosList.map((x) => "<li>+ " + escapeHtml(x) + "</li>").join("") + "</ul></div>"
+        : "";
+      const consHtml = consList.length > 0
+        ? '<div class="mdo-hover-section"><div class="mdo-hover-section-label">Cons</div><ul class="mdo-hover-list">' +
+          consList.map((x) => "<li>− " + escapeHtml(x) + "</li>").join("") + "</ul></div>"
+        : "";
+      const headerDividerClass = hasBodySections ? " mdo-hover-header-divider" : "";
+      const hoverCard = document.getElementById("option-hover-card");
+      hoverCard.innerHTML =
+        '<div class="mdo-hover-header' + headerDividerClass + '">' +
+        '<div class="mdo-hover-title-row">' +
+          '<div class="mdo-hover-title">' + escapeHtml(item.label) + "</div>" +
+          boundsPillHtml +
+        "</div>" +
+        attributesPillsHtml +
+        (hasSummary ? '<div class="mdo-hover-summary">' + escapeHtml(item.summary) + "</div>" : "") + "</div>" +
+        detailsHtml + prosHtml + consHtml;
+      hoverCard.classList.remove("hidden");
+      const rowRect = rowEl.getBoundingClientRect();
+      positionElementNear(hoverCard, {
+        left: rowRect.left,
+        right: rowRect.right,
+        top: rowRect.top,
+        bottom: rowRect.bottom,
+        menuTop: rowRect.top,
+        menuBottom: rowRect.bottom
+      }, true);
+    }
+
+    document.addEventListener("mouseover", (e) => {
+      if (dragPermState || state.openMenuDecisionId !== null) return;
+      const rowEl = e.target && typeof e.target.closest === "function"
+        ? e.target.closest("[data-perm-row]")
+        : null;
+      if (!rowEl) return;
+      const relatedRow = e.relatedTarget && typeof e.relatedTarget.closest === "function"
+        ? e.relatedTarget.closest("[data-perm-row]")
+        : null;
+      if (relatedRow === rowEl) return;
+      const decId = rowEl.getAttribute("data-perm-row");
+      const itemId = rowEl.getAttribute("data-perm-item");
+      if (decId && itemId) {
+        showPermItemHoverCard(decId, itemId, rowEl);
+      }
+    });
+
+    document.addEventListener("mouseout", (e) => {
+      if (state.openMenuDecisionId !== null) return;
+      const rowEl = e.target && typeof e.target.closest === "function"
+        ? e.target.closest("[data-perm-row]")
+        : null;
+      if (!rowEl) return;
+      const relatedRow = e.relatedTarget && typeof e.relatedTarget.closest === "function"
+        ? e.relatedTarget.closest("[data-perm-row]")
+        : null;
+      if (relatedRow !== rowEl) {
+        hideHoverCard();
+      }
+    });
+
+    function updateLivePermIndices(listEl) {
+      if (!listEl || typeof listEl.querySelectorAll !== "function") return;
+      const rows = Array.from(listEl.querySelectorAll("[data-perm-row]"));
+      rows.forEach((r, idx) => {
+        if (typeof r.setAttribute === "function") {
+          r.setAttribute("data-perm-index", String(idx));
+        }
+        const idxEl = typeof r.querySelector === "function" ? r.querySelector(".mdo-perm-index") : null;
+        if (idxEl) idxEl.textContent = (idx + 1) + ".";
+      });
+    }
+
+    function cleanupPermDragClasses() {
+      document.querySelectorAll(".mdo-perm-list-dragging").forEach((el) => {
+        if (el.classList) el.classList.remove("mdo-perm-list-dragging");
+      });
+      document.querySelectorAll(".mdo-perm-row-dragging").forEach((el) => {
+        if (el.classList) el.classList.remove("mdo-perm-row-dragging");
+      });
+    }
+
     document.addEventListener("dragstart", (e) => {
       const rowEl = e.target && typeof e.target.closest === "function"
         ? e.target.closest("[data-perm-row]")
         : null;
       if (!rowEl) return;
       const decId = rowEl.getAttribute("data-perm-row");
-      const fromIdx = Number(rowEl.getAttribute("data-perm-index"));
+      const itemId = rowEl.getAttribute("data-perm-item");
       const d = decId ? parsedAst.metadata.decisions[decId] : null;
-      if (!d || d.status === "locked" || !Number.isInteger(fromIdx)) return;
-      dragPermState = { decisionId: decId, fromIndex: fromIdx };
+      if (!d || d.status === "locked" || !itemId) return;
+      const listEl = typeof rowEl.closest === "function" ? rowEl.closest('[data-perm-list="' + decId + '"]') : null;
+      hideHoverCard();
+      dragPermState = { decisionId: decId, itemId, draggedEl: rowEl, listEl, dropped: false };
+      if (listEl && listEl.classList) listEl.classList.add("mdo-perm-list-dragging");
+      if (rowEl.classList) rowEl.classList.add("mdo-perm-row-dragging");
       if (e.dataTransfer) {
         e.dataTransfer.effectAllowed = "move";
-        try { e.dataTransfer.setData("text/plain", String(fromIdx)); } catch {}
+        try { e.dataTransfer.setData("text/plain", itemId); } catch {}
       }
     });
 
     document.addEventListener("dragover", (e) => {
       if (!dragPermState) return;
-      const rowEl = e.target && typeof e.target.closest === "function"
-        ? e.target.closest('[data-perm-row="' + dragPermState.decisionId + '"]')
+      const listEl = dragPermState.listEl;
+      const targetList = e.target && typeof e.target.closest === "function"
+        ? e.target.closest('[data-perm-list="' + dragPermState.decisionId + '"]')
         : null;
-      if (!rowEl) return;
+      if (!targetList || (listEl && targetList !== listEl)) return;
       if (typeof e.preventDefault === "function") e.preventDefault();
       if (e.dataTransfer) e.dataTransfer.dropEffect = "move";
-      document.querySelectorAll(".mdo-perm-row-drop-target").forEach((el) => {
-        if (el !== rowEl && el.classList) el.classList.remove("mdo-perm-row-drop-target");
-      });
-      if (rowEl.classList) rowEl.classList.add("mdo-perm-row-drop-target");
+
+      const targetRow = e.target && typeof e.target.closest === "function"
+        ? e.target.closest('[data-perm-row="' + dragPermState.decisionId + '"]')
+        : null;
+      const draggedEl = dragPermState.draggedEl;
+      if (targetRow && draggedEl && targetRow !== draggedEl && targetRow.parentNode === targetList) {
+        const rect = typeof targetRow.getBoundingClientRect === "function" ? targetRow.getBoundingClientRect() : null;
+        const insertAfter = rect ? (e.clientY > rect.top + rect.height / 2) : false;
+        const refNode = insertAfter ? targetRow.nextSibling : targetRow;
+        if (refNode !== draggedEl) {
+          targetList.insertBefore(draggedEl, refNode);
+          updateLivePermIndices(targetList);
+        }
+      }
     });
 
     document.addEventListener("dragend", () => {
+      const prevDrag = dragPermState;
       dragPermState = null;
-      document.querySelectorAll(".mdo-perm-row-drop-target").forEach((el) => {
-        if (el.classList) el.classList.remove("mdo-perm-row-drop-target");
-      });
+      cleanupPermDragClasses();
+      if (prevDrag && !prevDrag.dropped) {
+        renderAll();
+      }
     });
 
     document.addEventListener("drop", (e) => {
       if (!dragPermState) return;
-      const rowEl = e.target && typeof e.target.closest === "function"
-        ? e.target.closest('[data-perm-row="' + dragPermState.decisionId + '"]')
+      const targetList = e.target && typeof e.target.closest === "function"
+        ? e.target.closest('[data-perm-list="' + dragPermState.decisionId + '"]')
         : null;
       const activeDrag = dragPermState;
+      activeDrag.dropped = true;
       dragPermState = null;
-      document.querySelectorAll(".mdo-perm-row-drop-target").forEach((el) => {
-        if (el.classList) el.classList.remove("mdo-perm-row-drop-target");
-      });
-      if (!rowEl) return;
+      cleanupPermDragClasses();
+      if (!targetList) {
+        renderAll();
+        return;
+      }
       if (typeof e.preventDefault === "function") e.preventDefault();
       if (typeof e.stopPropagation === "function") e.stopPropagation();
-      const toIdx = Number(rowEl.getAttribute("data-perm-index"));
       const decId = activeDrag.decisionId;
       const d = parsedAst.metadata.decisions[decId];
-      if (!d || d.status === "locked" || !isPermutationDecision(d) || !Number.isInteger(toIdx)) return;
-      const resolved = parsedAst.constraintGraph.resolved;
-      const eff = resolved.effectiveSelections[decId];
-      const permB = resolved.permutationBounds ? resolved.permutationBounds[decId] : null;
-      const currentOrder = Array.isArray(eff)
-        ? eff.slice()
-        : (permB && Array.isArray(permB.suggestedOrder) ? permB.suggestedOrder.slice() : getDefaultSuggestedPermutation(d));
-      if (activeDrag.fromIndex < 0 || activeDrag.fromIndex >= currentOrder.length || toIdx < 0 || toIdx >= currentOrder.length) return;
-      if (activeDrag.fromIndex === toIdx && Array.isArray(d.selected)) return;
-      const moved = currentOrder.splice(activeDrag.fromIndex, 1)[0];
-      currentOrder.splice(toIdx, 0, moved);
-      applyDecisionSelectionChange(decId, currentOrder, false);
+      if (!d || d.status === "locked" || !isPermutationDecision(d)) return;
+      const nextOrder = Array.from(targetList.querySelectorAll('[data-perm-row="' + decId + '"]'))
+        .map((r) => r.getAttribute("data-perm-item"))
+        .filter(Boolean);
+      if (nextOrder.length === 0) return;
+      if (Array.isArray(d.selected) && d.selected.join(",") === nextOrder.join(",")) return;
+      applyDecisionSelectionChange(decId, nextOrder, false);
     });
 
     document.addEventListener("click", (e) => {

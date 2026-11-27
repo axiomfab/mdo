@@ -4987,6 +4987,78 @@ Sequence: <Choice id="pipeline" />
   clickTarget(makeTarget({ "data-clear-decision": "pipeline" }, "[data-clear-decision]"));
   assert.match(vm.runInContext("liveSource", ctx), /selected: null/);
 
+  // 4b. Live drag-reordering: dragstart adds mdo-perm-list-dragging + mdo-perm-row-dragging,
+  //     dragover live-resorts DOM rows & renumbers indices, and drop commits the live order
+  const rowEls = ["tls", "cors", "auth"].map((itemId, idx) => {
+    const idxNode = { textContent: `${idx + 1}.` };
+    const r = {
+      classList: makeClassList(["mdo-perm-row"]),
+      parentNode: null,
+      nextSibling: null,
+      attrs: { "data-perm-row": "pipeline", "data-perm-item": itemId, "data-perm-index": String(idx) },
+      getAttribute(k) { return Object.prototype.hasOwnProperty.call(this.attrs, k) ? this.attrs[k] : null; },
+      setAttribute(k, v) { this.attrs[k] = String(v); },
+      querySelector: (sel) => (sel === ".mdo-perm-index" ? idxNode : null),
+      getBoundingClientRect: () => ({ top: idx * 30, height: 30, bottom: (idx + 1) * 30 }),
+      closest: (sel) => {
+        if (sel === "[data-perm-row]" || sel === '[data-perm-row="pipeline"]') return r;
+        if (sel === '[data-perm-list="pipeline"]') return listEl;
+        return null;
+      },
+      _idxNode: idxNode,
+    };
+    return r;
+  });
+  const listEl = {
+    classList: makeClassList(["mdo-perm-list"]),
+    children: [...rowEls],
+    syncSiblings() {
+      for (let i = 0; i < this.children.length; i += 1) {
+        this.children[i].parentNode = this;
+        this.children[i].nextSibling = this.children[i + 1] || null;
+      }
+    },
+    insertBefore(node, ref) {
+      const oldIdx = this.children.indexOf(node);
+      if (oldIdx >= 0) this.children.splice(oldIdx, 1);
+      const refIdx = ref ? this.children.indexOf(ref) : -1;
+      if (refIdx >= 0) this.children.splice(refIdx, 0, node);
+      else this.children.push(node);
+      this.syncSiblings();
+    },
+    querySelectorAll: () => listEl.children,
+    closest: (sel) => (sel === '[data-perm-list="pipeline"]' ? listEl : null),
+  };
+  listEl.syncSiblings();
+
+  for (const fn of docListeners.dragstart || []) {
+    fn({ target: rowEls[1], dataTransfer: { effectAllowed: "", setData() {} } });
+  }
+  assert.equal(listEl.classList.contains("mdo-perm-list-dragging"), true);
+  assert.equal(rowEls[1].classList.contains("mdo-perm-row-dragging"), true);
+
+  // Drag row 1 (cors) past the midpoint of row 2 (auth) -> live DOM order becomes [tls, auth, cors]
+  for (const fn of docListeners.dragover || []) {
+    fn({ target: rowEls[2], clientY: 85, preventDefault() {}, dataTransfer: {} });
+  }
+  assert.deepEqual(
+    listEl.children.map((r) => r.getAttribute("data-perm-item")),
+    ["tls", "auth", "cors"]
+  );
+  assert.deepEqual(
+    listEl.children.map((r) => r._idxNode.textContent),
+    ["1.", "2.", "3."]
+  );
+
+  for (const fn of docListeners.drop || []) {
+    fn({ target: rowEls[2], preventDefault() {}, stopPropagation() {} });
+  }
+  assert.match(vm.runInContext("liveSource", ctx), /selected: \[tls, auth, cors\]/);
+
+  // Reset back to undecided before testing lock-from-undecided
+  clickTarget(makeTarget({ "data-clear-decision": "pipeline" }, "[data-clear-decision]"));
+  assert.match(vm.runInContext("liveSource", ctx), /selected: null/);
+
   // 5. Lock directly from undecided state -> locks suggested order [tls, cors, auth] and updates maturity 1/1
   clickTarget(makeTarget({ "data-lock": "pipeline" }, "button"));
   assert.match(vm.runInContext("liveSource", ctx), /status: locked/);
