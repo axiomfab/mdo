@@ -792,7 +792,7 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
                 const sig = preset.order.join(",");
                 const isCur = activeSig === sig;
                 const seqLabel = preset.order.map((id) => (permItems[id] ? permItems[id].label : id)).join(" → ");
-                return '<button type="button" data-decision-id="' + escapeHtml(decisionId) + '" data-perm-preset="' + escapeHtml(sig) + '" class="mdo-perm-popover-preset-row' + (isCur ? " mdo-perm-popover-preset-active" : "") + '"><span class="truncate">' + escapeHtml(seqLabel) + '</span>' + renderConfidencePillHtml(preset.percentage) + "</button>";
+                return '<button type="button" data-decision-id="' + escapeHtml(decisionId) + '" data-perm-preset="' + escapeHtml(sig) + '" class="mdo-perm-popover-preset-row' + (isCur ? " mdo-perm-popover-preset-active" : "") + '"><span class="mdo-perm-popover-preset-seq">' + escapeHtml(seqLabel) + '</span>' + renderConfidencePillHtml(preset.percentage) + "</button>";
               }).join("") +
             "</div>"
           : "";

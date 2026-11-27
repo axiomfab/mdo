@@ -1155,6 +1155,6 @@ Inline paragraph <Decision id="pipeline" /> and summary <Choice id="pipeline" />
   assert.match(fBefore, /JWT Auth/);
 
   const fPos = renderFormulaHtml("pipeline.tls.pos == 1", parsed.metadata.decisions);
-  assert.match(fPos, /Middleware Order\.TLS Termination\.pos/);
+  assert.match(fPos, /TLS Termination \(pos\)/);
 });
 

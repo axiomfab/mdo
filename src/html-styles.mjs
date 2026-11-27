@@ -1416,7 +1416,10 @@ export function renderViewerStylesheet(options) {
       position: relative;
       display: flex;
       flex-direction: column;
-      padding: 0 0 0 12px;
+      width: fit-content;
+      min-width: 280px;
+      max-width: 100%;
+      padding: 0 30px 0 12px;
       border-left: 2px solid var(--mdo-border-strong);
       background: transparent;
       font-family: var(--mdo-font-prose);
@@ -1438,36 +1441,29 @@ export function renderViewerStylesheet(options) {
     }
     .mdo-perm-header {
       position: absolute;
-      top: -22px;
-      left: 12px;
+      top: 3px;
       right: 0;
       z-index: 2;
       display: flex;
       align-items: center;
-      justify-content: space-between;
-      gap: 8px;
-      padding: 0 4px 2px 2px;
-      height: 20px;
+      justify-content: flex-end;
+      gap: 6px;
       font-family: var(--mdo-font-sans);
-      pointer-events: none;
     }
     .mdo-perm-card-conflict .mdo-perm-header {
       position: static;
-      margin-bottom: 2px;
-      pointer-events: auto;
+      justify-content: space-between;
+      margin-bottom: 4px;
+      margin-right: -30px;
     }
     .mdo-perm-header-left {
-      display: inline-flex;
+      display: none;
       align-items: center;
       gap: 5px;
       min-width: 0;
-      opacity: 0;
-      transition: opacity 140ms ease;
     }
-    .mdo-perm-card:hover .mdo-perm-header-left,
-    .mdo-perm-card:focus-within .mdo-perm-header-left,
     .mdo-perm-card-conflict .mdo-perm-header-left {
-      opacity: 1;
+      display: inline-flex;
     }
     .mdo-perm-status-badge {
       font-size: var(--mdo-text-xs);
@@ -1481,18 +1477,22 @@ export function renderViewerStylesheet(options) {
       display: inline-flex;
       align-items: center;
       gap: 4px;
-      pointer-events: auto;
     }
     .mdo-perm-confirm-btn {
+      position: absolute;
+      top: 0;
+      right: 26px;
       height: 20px;
       padding: 0 7px;
       font-size: var(--mdo-text-xs);
       opacity: 0;
+      pointer-events: none;
       transition: opacity 140ms ease;
     }
     .mdo-perm-card:hover .mdo-perm-confirm-btn,
     .mdo-perm-card:focus-within .mdo-perm-confirm-btn {
       opacity: 1;
+      pointer-events: auto;
     }
     .mdo-perm-menu-btn {
       width: 22px;
@@ -1642,17 +1642,23 @@ export function renderViewerStylesheet(options) {
     .mdo-perm-popover-preset-row {
       width: 100%;
       display: flex;
-      align-items: center;
+      align-items: flex-start;
       justify-content: space-between;
       gap: 8px;
-      padding: 5px 7px;
+      padding: 6px 7px;
       border-radius: var(--mdo-radius-xs);
       border: 1px solid transparent;
       background: transparent;
       color: var(--mdo-fg);
       font-size: var(--mdo-text-xs);
+      line-height: 1.4;
       text-align: left;
       cursor: pointer;
+    }
+    .mdo-perm-popover-preset-seq {
+      min-width: 0;
+      white-space: normal;
+      overflow-wrap: break-word;
     }
     .mdo-perm-popover-preset-row:hover {
       background: var(--mdo-hover);
@@ -2169,11 +2175,20 @@ export function renderViewerStylesheet(options) {
       margin: 8px 12px 0;
     }
     .mdo-constraint-conflict-row {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      overflow: hidden;
       border-radius: var(--mdo-radius-xs);
-      padding: 6px 8px;
+      padding: 7px 9px;
       background: color-mix(in srgb, var(--error) 12%, var(--mdo-bg));
       border: 1px solid color-mix(in srgb, var(--error) 50%, var(--mdo-border));
       color: color-mix(in srgb, var(--error) 65%, var(--foreground));
+    }
+    .mdo-constraint-conflict-row .mdo-formula-atom {
+      max-width: 100%;
+      overflow: hidden;
+      text-overflow: ellipsis;
     }
     .mdo-opt-sym-hover { display: none; }
     .mdo-option-toggleable:hover .mdo-opt-sym-default { display: none; }

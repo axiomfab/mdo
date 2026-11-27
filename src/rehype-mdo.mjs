@@ -355,8 +355,7 @@ export function renderFormulaHast(expr, decisions) {
           isPlainObject(itemDef) && typeof itemDef.label === "string" && itemDef.label.trim()
             ? itemDef.label.trim()
             : itemId;
-        const text = `${decLabel}.${itemLabel}.pos`;
-        return [buildAttrElement(text, text, decId)];
+        return [buildAttrElement(`${itemLabel} (pos)`, `${decLabel}: ${itemLabel} (pos)`, decId)];
       }
       if (node.orderMeta.kind === "item_attr") {
         const itemId = String(node.orderMeta.itemId);
@@ -366,8 +365,7 @@ export function renderFormulaHast(expr, decisions) {
           isPlainObject(itemDef) && typeof itemDef.label === "string" && itemDef.label.trim()
             ? itemDef.label.trim()
             : itemId;
-        const text = `${decLabel}.${itemLabel}.${attr}`;
-        return [buildAttrElement(text, text, decId)];
+        return [buildAttrElement(`${itemLabel}.${attr}`, `${decLabel}: ${itemLabel}.${attr}`, decId)];
       }
     }
     if (isPlainObject(node.attrMeta)) {
