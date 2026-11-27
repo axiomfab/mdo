@@ -15,6 +15,9 @@ export {
   validateMdoMetadata,
   resolveDecisionState,
   computeConfidencePercentages,
+  computePermutationConfidence,
+  MIN_PERMUTATION_ITEMS,
+  MAX_PERMUTATION_ITEMS,
 } from "./schema.mjs";
 
 export {
@@ -35,6 +38,11 @@ export {
   canLockDecision,
   evaluateConstraintAstKleene,
   isNumericDecision,
+  isPermutationDecision,
+  isValidPermutationSelection,
+  getDefaultSuggestedPermutation,
+  makePermRowId,
+  parsePermRowId,
   getNumericDomainInfo,
   getNumericValueAtIndex,
   getNumericIndexOfValue,

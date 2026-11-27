@@ -574,7 +574,7 @@ test("renderInteractiveHtml sidecarMode VM — file-picker dropdown switches con
 
   assert.match(elements.get("pane-interactive").innerHTML, /Low-Power IoT Sensor Node PCB|Sensor Node|MCU|LoRa|BLE/i);
   assert.match(ctx.document.title, /Low-Power IoT Sensor Node PCB/);
-  assert.equal(elements.get("maturity-count").textContent, "0/4");
+  assert.equal(elements.get("maturity-count").textContent, "1/4");
   assert.equal(fileLabel.textContent, "pcb-sensor-node.mdo");
   assert.equal(filePill.title, "examples/pcb-sensor-node.mdo");
   assert.equal(requests.some((r) => r.init && r.init.cache === "no-store"), true);
@@ -4832,6 +4832,184 @@ test("renderInteractiveHtml — neutral Pros/Cons hover card, narrow-pane vertic
   assert.equal(getEl("decision-menu").classList.contains("hidden"), true);
   assert.equal(triggerFocused, true);
 });
+
+test("renderInteractiveHtml VM & CLI — permutation reorderable card Confirm, Move Up/Down, Preset, Reset, Lock, and solve CLI", () => {
+  const permMdo = `---
+title: "Interactive Permutation Spec"
+version: "0.1.0"
+decisions:
+  pipeline:
+    label: "Middleware Pipeline"
+    type: permutation
+    status: open
+    selected: null
+    confidence:
+      - order: [tls, cors, auth]
+        weight: 70
+      - order: [tls, auth, cors]
+        weight: 30
+    items:
+      tls:
+        label: "TLS Termination"
+      cors:
+        label: "CORS Preflight"
+      auth:
+        label: "JWT Auth"
+constraints:
+  - "pipeline.tls.pos == 1"
+---
+
+Sequence: <Choice id="pipeline" />
+
+<Decision id="pipeline" />
+`;
+
+  const html = renderInteractiveHtml(permMdo);
+  const scriptMatch = html.match(/<script>([\s\S]*?)<\/script>/);
+  assert.ok(scriptMatch);
+
+  const elements = new Map();
+  const docListeners = {};
+  const makeClassList = (initial = []) => {
+    const s = new Set(initial);
+    return {
+      add: (...n) => n.forEach((x) => s.add(x)),
+      remove: (...n) => n.forEach((x) => s.delete(x)),
+      toggle: (n, f) => {
+        if (f === undefined) {
+          if (s.has(n)) { s.delete(n); return false; }
+          s.add(n); return true;
+        }
+        if (f) s.add(n); else s.delete(n);
+        return Boolean(f);
+      },
+      contains: (n) => s.has(n),
+    };
+  };
+  const getEl = (id) => {
+    if (!elements.has(id)) {
+      elements.set(id, {
+        id,
+        textContent: "",
+        innerHTML: "",
+        value: "",
+        title: "",
+        style: {},
+        classList: makeClassList(["hidden"]),
+        addEventListener() {},
+        setAttribute() {},
+        getAttribute: () => null,
+        querySelectorAll: () => [],
+        getBoundingClientRect: () => ({ left: 20, right: 260, top: 40, bottom: 160 }),
+      });
+    }
+    return elements.get(id);
+  };
+  const ctx = vm.createContext({
+    URLSearchParams,
+    navigator: { clipboard: { writeText: async () => {} } },
+    setTimeout,
+    clearTimeout,
+    console,
+    document: {
+      title: "",
+      getElementById: getEl,
+      querySelector: () => null,
+      querySelectorAll: () => [],
+      addEventListener(type, fn) {
+        docListeners[type] = docListeners[type] || [];
+        docListeners[type].push(fn);
+      },
+    },
+    window: { innerWidth: 1024, innerHeight: 768, location: { search: "" }, addEventListener() {} },
+  });
+  vm.runInContext(scriptMatch[1], ctx);
+
+  const makeTarget = (attrs, selMatch) => {
+    const node = {
+      disabled: false,
+      classList: makeClassList(),
+      getAttribute: (k) => (Object.prototype.hasOwnProperty.call(attrs, k) ? attrs[k] : null),
+      getBoundingClientRect: () => ({ left: 20, right: 180, top: 40, bottom: 70 }),
+      closest: (sel) => (sel === selMatch ? node : null),
+    };
+    return node;
+  };
+  const clickTarget = (target) => {
+    for (const fn of docListeners.click || []) {
+      fn({ target, preventDefault() {}, stopPropagation() {} });
+    }
+  };
+
+  // Initial state: undecided (0/1 locked, Confirm button rendered)
+  assert.equal(elements.get("maturity-count").textContent, "0/1");
+  assert.match(elements.get("pane-interactive").innerHTML, /data-perm-confirm="pipeline"/);
+
+  // 1. Click Confirm -> commits top SAT-viable preset [tls, cors, auth]
+  clickTarget(
+    makeTarget(
+      { "data-perm-confirm": "pipeline", "data-perm-order": "tls,cors,auth" },
+      "[data-perm-confirm]"
+    )
+  );
+  assert.match(vm.runInContext("liveSource", ctx), /selected: \[tls, cors, auth\]/);
+  assert.match(
+    elements.get("pane-interactive").innerHTML,
+    /TLS Termination → CORS Preflight → JWT Auth/
+  );
+
+  // 2. Click Move Down on index 1 (cors -> swaps with auth -> [tls, auth, cors])
+  clickTarget(
+    makeTarget(
+      {
+        "data-perm-move": "down",
+        "data-decision-id": "pipeline",
+        "data-perm-index": "1",
+      },
+      "[data-perm-move]"
+    )
+  );
+  assert.match(vm.runInContext("liveSource", ctx), /selected: \[tls, auth, cors\]/);
+
+  // 3. Click Preset 70% chip -> switches back to [tls, cors, auth]
+  clickTarget(
+    makeTarget(
+      {
+        "data-decision-id": "pipeline",
+        "data-perm-preset": "tls,cors,auth",
+      },
+      "[data-perm-preset]"
+    )
+  );
+  assert.match(vm.runInContext("liveSource", ctx), /selected: \[tls, cors, auth\]/);
+
+  // 4. Click Reset -> clears back to `selected: null`
+  clickTarget(makeTarget({ "data-clear-decision": "pipeline" }, "[data-clear-decision]"));
+  assert.match(vm.runInContext("liveSource", ctx), /selected: null/);
+
+  // 5. Lock directly from undecided state -> locks suggested order [tls, cors, auth] and updates maturity 1/1
+  clickTarget(makeTarget({ "data-lock": "pipeline" }, "button"));
+  assert.match(vm.runInContext("liveSource", ctx), /status: locked/);
+  assert.match(vm.runInContext("liveSource", ctx), /selected: \[tls, cors, auth\]/);
+  assert.equal(elements.get("maturity-count").textContent, "1/1");
+
+  // 6. Markdown compilation & CLI `solve` formatting
+  const compiledMd = compileToMarkdown(vm.runInContext("liveSource", ctx));
+  assert.match(compiledMd, /1\. TLS Termination\n2\. CORS Preflight\n3\. JWT Auth/);
+  assert.match(compiledMd, /Sequence: TLS Termination → CORS Preflight → JWT Auth/);
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "mdo-perm-cli-"));
+  try {
+    const tmpFile = path.join(tmpDir, "perm.mdo");
+    fs.writeFileSync(tmpFile, permMdo, "utf8");
+    const res = runCli(["solve", tmpFile]);
+    assert.equal(res.command, "solve");
+    assert.match(res.summary, /SOLVED: pipeline=\[tls,(cors,auth|auth,cors)\]/);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
 
 
 

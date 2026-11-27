@@ -4,6 +4,9 @@ import {
   validateMdoMetadata,
   resolveDecisionState,
   computeConfidencePercentages,
+  computePermutationConfidence,
+  MIN_PERMUTATION_ITEMS,
+  MAX_PERMUTATION_ITEMS,
 } from "../src/schema.mjs";
 
 function makeValidMetadata() {
@@ -459,7 +462,7 @@ test("validateMdoMetadata & resolveDecisionState — supports type: boolean deci
           bad: { label: "Bad", type: "tristate", status: "open", selected: null },
         },
       }),
-    /must be 'select', 'boolean', 'integer', or 'number'/
+    /must be 'select', 'boolean', 'integer', 'number', or 'permutation'/
   );
 
   // Rejects non-boolean option keys on boolean decision
@@ -685,3 +688,173 @@ test("validateMdoMetadata — supports type: select, defaults omitted type with 
     /options must be a plain object/
   );
 });
+
+test("validateMdoMetadata, computePermutationConfidence & resolveDecisionState — supports type: permutation (2 <= N <= 10) and rejects invalid configs", () => {
+  assert.equal(MIN_PERMUTATION_ITEMS, 2);
+  assert.equal(MAX_PERMUTATION_ITEMS, 10);
+
+  const validated = validateMdoMetadata({
+    title: "Middleware Pipeline Spec",
+    version: "0.1.0",
+    decisions: {
+      pipeline: {
+        label: "Middleware Execution Order",
+        status: "open",
+        selected: null,
+        confidence: [
+          { order: ["tls", "cors", "auth", "handler"], weight: 70 },
+          { order: ["tls", "auth", "cors", "handler"], weight: 30 },
+        ],
+        items: {
+          tls: { label: "TLS Termination", attributes: { risk: 1, latency_ms: 1.5 } },
+          cors: { label: "CORS Preflight", attributes: { risk: 2, latency_ms: 0.5 } },
+          auth: { label: "JWT Auth", attributes: { risk: 5, latency_ms: 2.0 } },
+          handler: { label: "Route Handler", attributes: { risk: 3, latency_ms: 4.0 } },
+        },
+      },
+      explicit_perm: {
+        label: "Boot Stages",
+        type: "permutation",
+        status: "locked",
+        selected: ["rom", "bootloader", "kernel"],
+        items: {
+          rom: { label: "Boot ROM" },
+          bootloader: { label: "Bootloader" },
+          kernel: { label: "Kernel" },
+        },
+      },
+    },
+    constraints: [
+      "pipeline.tls.pos == 1",
+      "pipeline.cors before pipeline.auth",
+      "pipeline.handler after pipeline.auth",
+    ],
+  });
+
+  // Inferred type: "permutation" when `items` is defined
+  assert.equal(validated.decisions.pipeline.type, "permutation");
+  assert.equal(validated.decisions.explicit_perm.type, "permutation");
+
+  const confPct = computePermutationConfidence(validated.decisions.pipeline);
+  assert.deepEqual(confPct, [
+    { order: ["tls", "cors", "auth", "handler"], weight: 70, percentage: 70 },
+    { order: ["tls", "auth", "cors", "handler"], weight: 30, percentage: 30 },
+  ]);
+  assert.equal(computeConfidencePercentages(validated.decisions.pipeline), null);
+
+  // Full order implied by 3 constraints on 4 items!
+  const resolved = resolveDecisionState(validated);
+  assert.equal(resolved.isSatisfiable, true);
+  assert.deepEqual(resolved.effectiveSelections.pipeline, ["tls", "cors", "auth", "handler"]);
+  assert.deepEqual(resolved.impliedSelections.pipeline, ["tls", "cors", "auth", "handler"]);
+  assert.deepEqual(resolved.effectiveSelections.explicit_perm, ["rom", "bootloader", "kernel"]);
+
+  // Valid override permutation & null override
+  const overridden = resolveDecisionState(validated, {
+    pipeline: ["tls", "auth", "cors", "handler"],
+  });
+  assert.equal(overridden.isSatisfiable, false);
+  assert.ok(overridden.decisionConflicts.pipeline.length >= 1);
+
+  // Rejects < 2 items
+  assert.throws(
+    () =>
+      validateMdoMetadata({
+        title: "Too Few Items",
+        decisions: {
+          p: { label: "P", type: "permutation", status: "open", selected: null, items: { a: { label: "A" } } },
+        },
+      }),
+    /must define between 2 and 10 items/
+  );
+
+  // Rejects > 10 items
+  const elevenItems = Object.fromEntries(
+    Array.from({ length: 11 }, (_, idx) => [`s${idx}`, { label: `Stage ${idx}` }])
+  );
+  assert.throws(
+    () =>
+      validateMdoMetadata({
+        title: "Too Many Items",
+        decisions: {
+          p: { label: "P", type: "permutation", status: "open", selected: null, items: elevenItems },
+        },
+      }),
+    /must define between 2 and 10 items/
+  );
+
+  // Rejects reserved `pos` attribute key on permutation item
+  assert.throws(
+    () =>
+      validateMdoMetadata({
+        title: "Reserved pos Attribute",
+        decisions: {
+          p: {
+            label: "P",
+            status: "open",
+            selected: null,
+            items: {
+              a: { label: "A", attributes: { pos: 1 } },
+              b: { label: "B", attributes: { pos: 2 } },
+            },
+          },
+        },
+      }),
+    /cannot define reserved property 'pos'/
+  );
+
+  // Rejects invalid permutation in `selected` (missing/duplicate/unknown item) and locked null
+  assert.throws(
+    () =>
+      validateMdoMetadata({
+        title: "Duplicate Item in Selected",
+        decisions: {
+          p: {
+            label: "P",
+            status: "open",
+            selected: ["a", "a"],
+            items: { a: { label: "A" }, b: { label: "B" } },
+          },
+        },
+      }),
+    /duplicate item 'a'|exact permutation/i
+  );
+  assert.throws(
+    () =>
+      validateMdoMetadata({
+        title: "Locked Null Permutation",
+        decisions: {
+          p: {
+            label: "P",
+            status: "locked",
+            selected: null,
+            items: { a: { label: "A" }, b: { label: "B" } },
+          },
+        },
+      }),
+    /locked.*null|is null/i
+  );
+
+  // Rejects mixing `items` and `options`, invalid `confidence`, or invalid override
+  assert.throws(
+    () =>
+      validateMdoMetadata({
+        title: "Mixed items & options",
+        decisions: {
+          p: {
+            label: "P",
+            status: "open",
+            selected: null,
+            items: { a: { label: "A" }, b: { label: "B" } },
+            options: { a: { label: "A" }, b: { label: "B" } },
+          },
+        },
+      }),
+    /defines 'items' with type 'select'/i
+  );
+  assert.throws(
+    () => resolveDecisionState(validated, { pipeline: ["tls", "cors"] }),
+    /permutation|invalid/i
+  );
+});
+

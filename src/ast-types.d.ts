@@ -144,14 +144,26 @@ export interface MdoOptionConfig {
   attributes?: Record<string, MdoAttributeValue>;
 }
 
+export interface PermutationConfidenceEntry {
+  order: string[];
+  weight: number;
+}
+
+export interface PermutationConfidencePercentageEntry {
+  order: string[];
+  weight: number;
+  percentage: number;
+}
+
 export interface MdoDecisionConfig {
   label: string;
-  type?: "select" | "boolean" | "integer" | "number";
+  type?: "select" | "boolean" | "integer" | "number" | "permutation";
   status: "open" | "locked";
-  selected: string | number | null;
+  selected: string | number | string[] | null;
   rationale: string;
-  confidence?: Record<string, number>;
+  confidence?: Record<string, number> | PermutationConfidenceEntry[];
   options?: Record<string, MdoOptionConfig>;
+  items?: Record<string, MdoOptionConfig>;
   min?: number;
   max?: number;
   step?: number;
@@ -165,6 +177,14 @@ export interface NumericDecisionBounds {
   viableValues?: number[];
 }
 
+export interface PermutationDecisionBounds {
+  viablePositions: Record<string, number[]>;
+  pinnedPositions: Record<string, number>;
+  minPos: Record<string, number>;
+  maxPos: Record<string, number>;
+  suggestedOrder: string[];
+}
+
 export interface ValidatedMdoMetadata {
   title: string;
   version: string;
@@ -174,8 +194,8 @@ export interface ValidatedMdoMetadata {
 }
 
 export interface ResolvedDecisionState {
-  effectiveSelections: Record<string, string | number | null>;
-  impliedSelections: Record<string, string | number | null>;
+  effectiveSelections: Record<string, string | number | string[] | null>;
+  impliedSelections: Record<string, string | number | string[] | null>;
   impliedBy: Record<
     string,
     Array<{ sourceDecisionId: string; sourceOptionId: string; targetOptionId: string }>
@@ -185,10 +205,11 @@ export interface ResolvedDecisionState {
     Record<string, Array<{ sourceDecisionId: string; sourceOptionId: string }>>
   >;
   numericBounds?: Record<string, NumericDecisionBounds>;
+  permutationBounds?: Record<string, PermutationDecisionBounds>;
   conflicts: string[];
   decisionConflicts: Record<string, string[]>;
   isSatisfiable: boolean;
-  validCompletion: Record<string, string | number> | null;
+  validCompletion: Record<string, string | number | string[]> | null;
 }
 
 export interface SatLiteral {

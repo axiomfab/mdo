@@ -7,11 +7,13 @@
 
 import { visit } from "unist-util-visit";
 import { formatCommentsYamlBlock } from "./frontmatter.mjs";
-import { computeConfidencePercentages } from "./schema.mjs";
+import { computeConfidencePercentages, computePermutationConfidence } from "./schema.mjs";
 import {
   parseConstraintExpr,
   collectConstraintDecisionIds,
   isNumericDecision,
+  isPermutationDecision,
+  isValidPermutationSelection,
   isNumericDecisionValueValid,
 } from "./sat-solver.mjs";
 import { resolveChoiceValue } from "./rehype-mdo.mjs";
@@ -78,14 +80,20 @@ function assertParsedAst(parsedAst, caller) {
 }
 
 /**
- * Formats an option ID or nullable scalar for clean single-line YAML frontmatter replacement.
- * @param {string | number | boolean | null} value
- * @param {"select" | "boolean" | "integer" | "number"} [decisionType="select"]
+ * Formats an option ID, permutation array, or nullable scalar for clean single-line YAML frontmatter replacement.
+ * @param {string | number | boolean | string[] | null} value
+ * @param {"select" | "boolean" | "integer" | "number" | "permutation"} [decisionType="select"]
  * @returns {string}
  */
 function formatSelectedYamlScalar(value, decisionType = "select") {
   if (value === null) {
     return "null";
+  }
+  if (decisionType === "permutation" || Array.isArray(value)) {
+    if (!Array.isArray(value)) {
+      throw new TypeError("CRITICAL: Permutation 'selected' value must be an array of item IDs or null.");
+    }
+    return `[${value.map((item) => formatSelectedYamlScalar(item, "select")).join(", ")}]`;
   }
   if (decisionType === "boolean") {
     if (value === true || value === "true") {
@@ -189,10 +197,10 @@ export function applyOffsetEdits(rawSource, edits) {
 }
 
 /**
- * Splices an updated `selected` option or scalar number (or `null`) into frontmatter via exact offsets.
+ * Splices an updated `selected` option, permutation array, or scalar number (or `null`) into frontmatter via exact offsets.
  * @param {string} rawSource
  * @param {string} decisionId
- * @param {string | number | boolean | null} selectedOptionId
+ * @param {string | number | boolean | string[] | null} selectedOptionId
  * @param {ParsedMdoAstResult} parsedAst
  * @returns {{ output: string, edits: OffsetEdit[] }}
  */
@@ -214,9 +222,19 @@ export function spliceDecisionSelection(rawSource, decisionId, selectedOptionId,
   }
 
   const decisionType = decisionDef.type ?? "select";
-  /** @type {string | number | null} */
+  /** @type {string | number | string[] | null} */
   let normalizedSelected;
-  if (isNumericDecision(decisionDef)) {
+  if (isPermutationDecision(decisionDef)) {
+    if (selectedOptionId === null) {
+      normalizedSelected = null;
+    } else if (isValidPermutationSelection(decisionDef, selectedOptionId)) {
+      normalizedSelected = [...selectedOptionId];
+    } else {
+      throw new Error(
+        `CRITICAL: selectedOptionId for permutation decision '${decisionId}' must be null or a valid permutation of [${Object.keys(decisionDef.items || {}).join(", ")}].`
+      );
+    }
+  } else if (isNumericDecision(decisionDef)) {
     if (selectedOptionId === null) {
       normalizedSelected = null;
     } else if (typeof selectedOptionId === "number" && Number.isFinite(selectedOptionId)) {
@@ -260,12 +278,16 @@ export function spliceDecisionSelection(rawSource, decisionId, selectedOptionId,
 
   const formatted = formatSelectedYamlScalar(normalizedSelected, decisionType);
   const eol = ast.frontmatterOffsets.eol;
+  const needsColonSpace =
+    decOffsets.selected &&
+    decOffsets.selected.startOffset > 0 &&
+    rawSource[decOffsets.selected.startOffset - 1] === ":";
   /** @type {OffsetEdit} */
   const edit = decOffsets.selected
     ? {
         startOffset: decOffsets.selected.startOffset,
         endOffset: decOffsets.selected.endOffset,
-        newText: formatted,
+        newText: needsColonSpace ? ` ${formatted}` : formatted,
       }
     : {
         startOffset: decOffsets.statusLineEndOffset,
@@ -279,13 +301,14 @@ export function spliceDecisionSelection(rawSource, decisionId, selectedOptionId,
 
 /**
  * Helper building non-overlapping frontmatter edits for updating/inserting a decision's fields.
+ * @param {string} rawSource
  * @param {DecisionFieldOffsets} decOffsets
  * @param {"\n" | "\r\n"} eol
- * @param {{ status?: "open" | "locked", selected?: string | number | null, rationale?: string }} fields
- * @param {"select" | "boolean" | "integer" | "number"} [decisionType="select"]
+ * @param {{ status?: "open" | "locked", selected?: string | number | string[] | null, rationale?: string }} fields
+ * @param {"select" | "boolean" | "integer" | "number" | "permutation"} [decisionType="select"]
  * @returns {OffsetEdit[]}
  */
-function buildDecisionFieldEdits(decOffsets, eol, fields, decisionType = "select") {
+function buildDecisionFieldEdits(rawSource, decOffsets, eol, fields, decisionType = "select") {
   /** @type {OffsetEdit[]} */
   const edits = [];
   /** @type {string[]} */
@@ -306,10 +329,13 @@ function buildDecisionFieldEdits(decOffsets, eol, fields, decisionType = "select
   if (fields.selected !== undefined) {
     const formatted = formatSelectedYamlScalar(fields.selected, decisionType);
     if (decOffsets.selected) {
+      const needsColonSpace =
+        decOffsets.selected.startOffset > 0 &&
+        rawSource[decOffsets.selected.startOffset - 1] === ":";
       edits.push({
         startOffset: decOffsets.selected.startOffset,
         endOffset: decOffsets.selected.endOffset,
-        newText: formatted,
+        newText: needsColonSpace ? ` ${formatted}` : formatted,
       });
     } else {
       insertLines.push(`    selected: ${formatted}${eol}`);
@@ -345,7 +371,7 @@ function buildDecisionFieldEdits(decOffsets, eol, fields, decisionType = "select
  * @param {string} rawSource
  * @param {string} decisionId
  * @param {"open" | "locked"} nextStatus
- * @param {{ parsedAst?: ParsedMdoAstResult, selected?: string | number | boolean | null, rationale?: string }} [options={}]
+ * @param {{ parsedAst?: ParsedMdoAstResult, selected?: string | number | boolean | string[] | null, rationale?: string }} [options={}]
  * @returns {{ output: string, edits: OffsetEdit[] }}
  */
 export function spliceDecisionStatus(rawSource, decisionId, nextStatus, options = {}) {
@@ -374,10 +400,20 @@ export function spliceDecisionStatus(rawSource, decisionId, nextStatus, options 
   }
 
   const decisionType = decisionDef.type ?? "select";
-  /** @type {string | number | null | undefined} */
+  /** @type {string | number | string[] | null | undefined} */
   let normalizedSelected = undefined;
   if (options.selected !== undefined) {
-    if (isNumericDecision(decisionDef)) {
+    if (isPermutationDecision(decisionDef)) {
+      if (options.selected === null) {
+        normalizedSelected = null;
+      } else if (isValidPermutationSelection(decisionDef, options.selected)) {
+        normalizedSelected = [...options.selected];
+      } else {
+        throw new Error(
+          `CRITICAL: options.selected for permutation decision '${decisionId}' must be null or a valid permutation.`
+        );
+      }
+    } else if (isNumericDecision(decisionDef)) {
       if (options.selected === null) {
         normalizedSelected = null;
       } else if (typeof options.selected === "number" && Number.isFinite(options.selected)) {
@@ -429,6 +465,7 @@ export function spliceDecisionStatus(rawSource, decisionId, nextStatus, options 
   }
 
   const edits = buildDecisionFieldEdits(
+    rawSource,
     decOffsets,
     ast.frontmatterOffsets.eol,
     {
@@ -601,7 +638,7 @@ function findNextStartOffset(children, startIndex, maxCeiling) {
  * @param {OffsetEdit[]} bodyEdits
  * @param {boolean} allowUndecided
  * @param {boolean} isFullyMaterialized
- * @param {Record<string, string | number | null>} fixedForMaterialization
+ * @param {Record<string, string | number | string[] | null>} fixedForMaterialization
  * @returns {void}
  */
 function collectBodyMaterializationEdits(
@@ -637,15 +674,28 @@ function collectBodyMaterializationEdits(
           );
         }
         const decDef = metadata.decisions[child.id];
+        const isPerm = isPermutationDecision(decDef);
         const isNumeric = isNumericDecision(decDef);
-        const newText =
-          optId !== null && optId !== undefined
-            ? isNumeric
-              ? String(optId)
-              : `**${/** @type {Record<string, import("./ast-types.d.ts").MdoOptionConfig>} */ (decDef.options)[String(optId)].label}**`
-            : isNumeric
-              ? `[OPEN: ${decDef.label || child.id}]`
-              : `**[OPEN: ${decDef.label || child.id}]**`;
+        const eol = rawSource.includes("\r\n") ? "\r\n" : "\n";
+        let newText;
+        if (isPerm) {
+          if (Array.isArray(optId) && decDef.items) {
+            newText = optId
+              .map((itemId, idx) => `${idx + 1}. ${decDef.items?.[itemId]?.label || itemId}`)
+              .join(eol);
+          } else {
+            newText = `[OPEN: ${decDef.label || child.id}]`;
+          }
+        } else {
+          newText =
+            optId !== null && optId !== undefined
+              ? isNumeric
+                ? String(optId)
+                : `**${/** @type {Record<string, import("./ast-types.d.ts").MdoOptionConfig>} */ (decDef.options)[String(optId)].label}**`
+              : isNumeric
+                ? `[OPEN: ${decDef.label || child.id}]`
+                : `**[OPEN: ${decDef.label || child.id}]**`;
+        }
         bodyEdits.push({ startOffset, endOffset, newText });
         cursorFloor = Math.max(cursorFloor, endOffset);
       }
@@ -940,6 +990,31 @@ function buildDecisionRecordsSection(metadata, resolved, materializedIds, eol) {
       continue;
     }
     const statusLabel = dec.status === "locked" ? "Locked" : "Tentative";
+    if (isPermutationDecision(dec)) {
+      if (!Array.isArray(optId) || !dec.items) {
+        continue;
+      }
+      const permItems = dec.items;
+      const permConf = computePermutationConfidence(dec);
+      const chosenSig = optId.join(",");
+      const matchedPreset = permConf ? permConf.find((p) => p.order.join(",") === chosenSig) : undefined;
+      const headerSequence = optId.map((itemId) => permItems[itemId]?.label || itemId).join(" → ");
+      const orderedLines = optId.map((itemId, idx) => {
+        const itemDef = permItems[itemId];
+        const itemLine = formatRejectedAlternativeLine(itemDef, undefined).replace(/^  - /, `  ${idx + 1}. `);
+        return itemLine;
+      });
+      const permLines = [
+        `### Decision — ${dec.label}: ${headerSequence}`,
+        `- **Status:** ${statusLabel}`,
+        ...(matchedPreset ? [`- **Confidence:** ${matchedPreset.percentage}%`] : []),
+        ...(dec.rationale && dec.rationale.trim() ? [`- **Rationale:** ${dec.rationale.trim()}`] : []),
+        `- **Selected Order:**`,
+        ...orderedLines,
+      ];
+      blocks.push(permLines.join(eol));
+      continue;
+    }
     if (isNumericDecision(dec)) {
       const domainDesc = Array.isArray(dec.values)
         ? `[${dec.values.join(", ")}]`
@@ -1132,6 +1207,7 @@ export function spliceMaterializeDecisions(rawSource, options = {}) {
         }
         edits.push(
           ...buildDecisionFieldEdits(
+            rawSource,
             remOffsets,
             eol,
             {
@@ -1199,7 +1275,7 @@ export function spliceMaterializeDecisions(rawSource, options = {}) {
   }
 
   if (targetSet.size > 0) {
-    /** @type {Record<string, string | number | null>} */
+    /** @type {Record<string, string | number | string[] | null>} */
     const fixedForMaterialization = {};
     for (const id of allIds) {
       fixedForMaterialization[id] = targetSet.has(id)

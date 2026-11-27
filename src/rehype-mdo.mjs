@@ -8,9 +8,12 @@
 import { unified } from "unified";
 import remarkRehype from "remark-rehype";
 import rehypeStringify from "rehype-stringify";
+import { computePermutationConfidence } from "./schema.mjs";
 import {
   parseConstraintExpr,
   isNumericDecision,
+  isPermutationDecision,
+  getDefaultSuggestedPermutation,
   getNumericDomainInfo,
   getAdjacentNumericValue,
 } from "./sat-solver.mjs";
@@ -150,16 +153,18 @@ function assertMetadata(metadata, caller) {
  * Builds a normalized selection map from `resolved.effectiveSelections` or raw `metadata.decisions`.
  * @param {ValidatedMdoMetadata} metadata
  * @param {ResolvedDecisionState | undefined} [resolved]
- * @returns {Record<string, string | number | null>}
+ * @returns {Record<string, string | number | string[] | null>}
  */
 function buildEffectiveSelections(metadata, resolved) {
-  /** @type {Record<string, string | number | null>} */
+  /** @type {Record<string, string | number | string[] | null>} */
   const selections = {};
   for (const [id, decDef] of Object.entries(metadata.decisions)) {
     if (resolved && Object.prototype.hasOwnProperty.call(resolved.effectiveSelections, id)) {
-      selections[id] = resolved.effectiveSelections[id] ?? null;
+      const val = resolved.effectiveSelections[id];
+      selections[id] = Array.isArray(val) ? [...val] : (val ?? null);
     } else {
-      selections[id] = decDef.selected ?? null;
+      const val = decDef.selected;
+      selections[id] = Array.isArray(val) ? [...val] : (val ?? null);
     }
   }
   return selections;
@@ -314,6 +319,57 @@ export function renderFormulaHast(expr, decisions) {
    * @returns {HastElementContent[]}
    */
   function renderAstTokens(node) {
+    if (isPlainObject(node.orderMeta)) {
+      const decId = String(node.orderMeta.decisionId);
+      const decDef = decisions[decId];
+      const decLabel =
+        decDef && typeof decDef.label === "string" && decDef.label.trim()
+          ? decDef.label.trim()
+          : decId;
+      if (node.orderMeta.kind === "precedence") {
+        const lId = String(node.orderMeta.leftItemId);
+        const rId = String(node.orderMeta.rightItemId);
+        const opWord = String(node.orderMeta.operator);
+        const lItem = decDef && isPlainObject(decDef.items) ? decDef.items[lId] : null;
+        const rItem = decDef && isPlainObject(decDef.items) ? decDef.items[rId] : null;
+        const lLabel =
+          isPlainObject(lItem) && typeof lItem.label === "string" && lItem.label.trim()
+            ? lItem.label.trim()
+            : lId;
+        const rLabel =
+          isPlainObject(rItem) && typeof rItem.label === "string" && rItem.label.trim()
+            ? rItem.label.trim()
+            : rId;
+        return [
+          buildAttrElement(lLabel, `${decLabel}: ${lLabel}`, decId),
+          { type: "text", value: " " },
+          buildOpElement(opWord),
+          { type: "text", value: " " },
+          buildAttrElement(rLabel, `${decLabel}: ${rLabel}`, decId),
+        ];
+      }
+      if (node.orderMeta.kind === "item_pos") {
+        const itemId = String(node.orderMeta.itemId);
+        const itemDef = decDef && isPlainObject(decDef.items) ? decDef.items[itemId] : null;
+        const itemLabel =
+          isPlainObject(itemDef) && typeof itemDef.label === "string" && itemDef.label.trim()
+            ? itemDef.label.trim()
+            : itemId;
+        const text = `${decLabel}.${itemLabel}.pos`;
+        return [buildAttrElement(text, text, decId)];
+      }
+      if (node.orderMeta.kind === "item_attr") {
+        const itemId = String(node.orderMeta.itemId);
+        const attr = String(node.orderMeta.attribute);
+        const itemDef = decDef && isPlainObject(decDef.items) ? decDef.items[itemId] : null;
+        const itemLabel =
+          isPlainObject(itemDef) && typeof itemDef.label === "string" && itemDef.label.trim()
+            ? itemDef.label.trim()
+            : itemId;
+        const text = `${decLabel}.${itemLabel}.${attr}`;
+        return [buildAttrElement(text, text, decId)];
+      }
+    }
     if (isPlainObject(node.attrMeta)) {
       if (node.attrMeta.kind === "attr_ref") {
         const decId = String(node.attrMeta.decisionId);
@@ -370,6 +426,7 @@ export function renderFormulaHast(expr, decisions) {
         child.type !== "number" &&
         child.type !== "num_var" &&
         !isPlainObject(child.attrMeta) &&
+        !isPlainObject(child.orderMeta) &&
         child.type !== "linear_mul";
       return needsParens
         ? [buildOpElement("-"), buildParenElement("("), ...renderAstTokens(child), buildParenElement(")")]
@@ -382,11 +439,13 @@ export function renderFormulaHast(expr, decisions) {
       const lAtomic =
         node.left.type === "number" ||
         node.left.type === "num_var" ||
-        isPlainObject(node.left.attrMeta);
+        isPlainObject(node.left.attrMeta) ||
+        isPlainObject(node.left.orderMeta);
       const rAtomic =
         node.right.type === "number" ||
         node.right.type === "num_var" ||
-        isPlainObject(node.right.attrMeta);
+        isPlainObject(node.right.attrMeta) ||
+        isPlainObject(node.right.orderMeta);
       const left = lAtomic
         ? renderAstTokens(node.left)
         : [buildParenElement("("), ...renderAstTokens(node.left), buildParenElement(")")];
@@ -409,6 +468,7 @@ export function renderFormulaHast(expr, decisions) {
       const needRParens =
         node.type === "linear_sub" &&
         !isPlainObject(node.right.attrMeta) &&
+        !isPlainObject(node.right.orderMeta) &&
         (node.right.type === "linear_add" || node.right.type === "linear_sub");
       const rightTokens = needRParens
         ? [buildParenElement("("), ...renderAstTokens(node.right), buildParenElement(")")]
@@ -535,6 +595,15 @@ export function resolveChoiceValue(node, metadata, resolved) {
 
   if (selectedId === null || selectedId === undefined || selectedId === "") {
     return null;
+  }
+
+  if (isPermutationDecision(decisionDef)) {
+    if (!Array.isArray(selectedId) || !decisionDef.items) {
+      return null;
+    }
+    return selectedId
+      .map((itemId) => decisionDef.items?.[itemId]?.label || itemId)
+      .join(" → ");
   }
 
   if (isNumericDecision(decisionDef)) {
@@ -774,12 +843,13 @@ export function createMdoToHastHandlers(context) {
       throw new Error(`CRITICAL: Unknown decision '${node.id}' during HAST rendering.`);
     }
 
+    const isPerm = isPermutationDecision(decisionDef);
     const isNumeric = isNumericDecision(decisionDef);
     const effectiveId = resolved
       ? (resolved.effectiveSelections[node.id] ?? null)
       : (decisionDef.selected ?? null);
     const selectedOption =
-      !isNumeric && typeof effectiveId === "string" && decisionDef.options
+      !isPerm && !isNumeric && typeof effectiveId === "string" && decisionDef.options
         ? decisionDef.options[effectiveId]
         : undefined;
     const isLocked = decisionDef.status === "locked";
@@ -797,6 +867,47 @@ export function createMdoToHastHandlers(context) {
     const hasConflict = conflicts.length > 0;
 
     if (isMaterialized) {
+      if (isPerm) {
+        const permItems = decisionDef.items || {};
+        const permOrder = Array.isArray(effectiveId) ? effectiveId : null;
+        /** @type {HastElementContent[]} */
+        const matLines = permOrder
+          ? permOrder.map((itemId, idx) => ({
+              type: "element",
+              tagName: "span",
+              properties: { className: ["mdo-perm-mat-line"] },
+              children: [{ type: "text", value: `${idx + 1}. ${permItems[itemId]?.label || itemId}` }],
+            }))
+          : [{ type: "text", value: `[OPEN: ${decisionDef.label || node.id}]` }];
+        /** @type {HastElement} */
+        const matPermEl = {
+          type: "element",
+          tagName: "mdo-decision",
+          properties: {
+            className: ["mdo-decision", "mdo-decision-permutation", "mdo-decision-materialized"],
+            dataDecisionId: node.id,
+            dataMaterialized: "true",
+            dataSelected: permOrder ? permOrder.join(",") : "",
+          },
+          children: [
+            {
+              type: "element",
+              tagName: "button",
+              properties: {
+                type: "button",
+                className: ["mdo-materialized-value", "mdo-materialized-permutation"],
+                dataDecisionId: node.id,
+                dataUnmaterialize: node.id,
+                title: "Materialized to Markdown ordered list (click to re-open)",
+              },
+              children: matLines,
+            },
+          ],
+        };
+        state.patch(node, matPermEl);
+        return matPermEl;
+      }
+
       const resolvedLabel = isNumeric
         ? effectiveId !== null
           ? String(effectiveId)
@@ -834,6 +945,405 @@ export function createMdoToHastHandlers(context) {
     }
 
     const displayName = decisionDef.label || node.id;
+
+    if (isPerm) {
+      const permItems = decisionDef.items || {};
+      const effectiveOrder = Array.isArray(effectiveId) ? effectiveId : null;
+      const permBounds = resolved?.permutationBounds?.[node.id];
+      const displayOrder =
+        effectiveOrder ??
+        permBounds?.suggestedOrder ??
+        getDefaultSuggestedPermutation(decisionDef);
+      const isUndecided = effectiveOrder === null;
+      const permPresets = computePermutationConfidence(decisionDef);
+      const activeSig = effectiveOrder ? effectiveOrder.join(",") : "";
+
+      /** @type {string[]} */
+      const cardClasses = ["mdo-perm-card"];
+      if (hasConflict) {
+        cardClasses.push("mdo-perm-card-conflict");
+      } else if (isLocked) {
+        cardClasses.push("mdo-perm-card-locked");
+      } else if (hasImplied) {
+        cardClasses.push("mdo-perm-card-implied");
+      } else if (!isUndecided) {
+        cardClasses.push("mdo-perm-card-selected");
+      } else {
+        cardClasses.push("mdo-perm-card-undecided");
+      }
+
+      /** @type {HastElementContent[]} */
+      const headerLeftChildren = [];
+      if (hasConflict) {
+        headerLeftChildren.push(buildConflictIconElement());
+      } else if (isLocked) {
+        headerLeftChildren.push(buildLockIconElement());
+      } else if (hasImplied) {
+        headerLeftChildren.push(buildImpliedIconElement());
+      } else if (isUndecided) {
+        headerLeftChildren.push({
+          type: "element",
+          tagName: "span",
+          properties: { className: ["mdo-when-amber-dot"], ariaHidden: "true" },
+          children: [],
+        });
+      }
+      headerLeftChildren.push({
+        type: "element",
+        tagName: "span",
+        properties: { className: ["mdo-perm-title"] },
+        children: [{ type: "text", value: displayName }],
+      });
+      const stateBadgeText = hasConflict
+        ? "Conflict"
+        : isLocked
+          ? "Locked"
+          : hasImplied
+            ? "Implied"
+            : isUndecided
+              ? "Suggested (undecided)"
+              : "Selected";
+      headerLeftChildren.push({
+        type: "element",
+        tagName: "span",
+        properties: { className: ["mdo-perm-status-badge"] },
+        children: [{ type: "text", value: stateBadgeText }],
+      });
+
+      /** @type {HastElementContent[]} */
+      const headerRightChildren = [];
+      if (permPresets && !isLocked) {
+        for (const preset of permPresets) {
+          const sig = preset.order.join(",");
+          const isCurrentPreset = activeSig === sig;
+          const presetTip = preset.order
+            .map((id) => permItems[id]?.label || id)
+            .join(" → ");
+          headerRightChildren.push({
+            type: "element",
+            tagName: "button",
+            properties: {
+              type: "button",
+              className: isCurrentPreset
+                ? ["mdo-perm-preset-btn", "mdo-perm-preset-active"]
+                : ["mdo-perm-preset-btn"],
+              dataDecisionId: node.id,
+              dataPermPreset: sig,
+              title: `Apply preset (${preset.percentage}%): ${presetTip}`,
+            },
+            children: [{ type: "text", value: `${preset.percentage}%` }],
+          });
+        }
+      }
+      if (isUndecided && !isLocked) {
+        headerRightChildren.push({
+          type: "element",
+          tagName: "button",
+          properties: {
+            type: "button",
+            className: ["mdo-btn", "mdo-perm-confirm-btn"],
+            dataDecisionId: node.id,
+            dataPermConfirm: node.id,
+            dataPermOrder: displayOrder.join(","),
+            title: "Commit this item order",
+          },
+          children: [{ type: "text", value: "Confirm" }],
+        });
+      } else if (!isLocked && decisionDef.selected !== null) {
+        headerRightChildren.push({
+          type: "element",
+          tagName: "button",
+          properties: {
+            type: "button",
+            className: ["mdo-popover-clear-btn"],
+            dataClearDecision: node.id,
+            title: "Reset order to undecided",
+          },
+          children: [{ type: "text", value: "Reset" }],
+        });
+      }
+      headerRightChildren.push({
+        type: "element",
+        tagName: "button",
+        properties: {
+          type: "button",
+          className: ["mdo-boolean-menu-btn", "mdo-perm-menu-btn"],
+          dataDecisionId: node.id,
+          dataDecisionTrigger: node.id,
+          dataDecisionMenuTrigger: node.id,
+          dataDecisionType: "permutation",
+          ariaHasPopup: "dialog",
+          ariaExpanded: "false",
+          ariaLabel: `Options for ${displayName}`,
+          title: "Lock, comment & constraint details",
+        },
+        children: [buildStrokeSvg16(["m4.5 6 3.5 3.5L11.5 6"], "11", "1.6")],
+      });
+
+      /** @type {HastElementContent[]} */
+      const rowElements = displayOrder.map((itemId, idx) => {
+        const pos = idx + 1;
+        const itemDef = permItems[itemId] || { label: itemId, summary: "" };
+        const pinnedSlot = permBounds?.pinnedPositions?.[itemId];
+        const viableSlots = permBounds?.viablePositions?.[itemId];
+        const isRowInfeasible =
+          !isUndecided && Array.isArray(viableSlots) && !viableSlots.includes(pos);
+        const isRowPinned = typeof pinnedSlot === "number" && pinnedSlot === pos;
+
+        /** @type {string[]} */
+        const rowClasses = ["mdo-perm-row"];
+        if (isRowInfeasible) {
+          rowClasses.push("mdo-perm-row-conflict");
+        } else if (isRowPinned) {
+          rowClasses.push("mdo-perm-row-pinned");
+        }
+
+        /** @type {HastElementContent[]} */
+        const rowLeft = [];
+        if (!isLocked) {
+          rowLeft.push({
+            type: "element",
+            tagName: "span",
+            properties: {
+              className: ["mdo-perm-grip"],
+              ariaHidden: "true",
+              title: "Drag to reorder",
+            },
+            children: [buildStrokeSvg16(["M4 6h8", "M4 10h8"], "12", "1.6")],
+          });
+        }
+        rowLeft.push({
+          type: "element",
+          tagName: "span",
+          properties: { className: ["mdo-perm-index"] },
+          children: [{ type: "text", value: `${pos}.` }],
+        });
+
+        /** @type {HastElementContent[]} */
+        const bodyChildren = [
+          {
+            type: "element",
+            tagName: "span",
+            properties: { className: ["mdo-perm-item-label"] },
+            children: [{ type: "text", value: itemDef.label }],
+          },
+        ];
+        if (itemDef.summary) {
+          bodyChildren.push({
+            type: "element",
+            tagName: "span",
+            properties: { className: ["mdo-perm-item-summary"] },
+            children: [{ type: "text", value: itemDef.summary }],
+          });
+        }
+        rowLeft.push({
+          type: "element",
+          tagName: "span",
+          properties: { className: ["mdo-perm-item-body"] },
+          children: bodyChildren,
+        });
+
+        /** @type {HastElementContent[]} */
+        const rowRight = [];
+        if (isPlainObject(itemDef.attributes)) {
+          for (const [aKey, aVal] of Object.entries(itemDef.attributes)) {
+            rowRight.push({
+              type: "element",
+              tagName: "span",
+              properties: { className: ["mdo-attr-pill", "mdo-perm-attr-pill"] },
+              children: [
+                {
+                  type: "element",
+                  tagName: "span",
+                  properties: { className: ["mdo-attr-key"] },
+                  children: [{ type: "text", value: `${aKey}:` }],
+                },
+                {
+                  type: "element",
+                  tagName: "span",
+                  properties: { className: ["mdo-attr-val"] },
+                  children: [{ type: "text", value: String(aVal) }],
+                },
+              ],
+            });
+          }
+        }
+        if (isRowInfeasible) {
+          rowRight.push(buildConflictIconElement());
+        } else if (isRowPinned) {
+          rowRight.push({
+            type: "element",
+            tagName: "span",
+            properties: {
+              className: ["mdo-perm-pin-badge"],
+              title: `Forced to position #${pos} by constraints`,
+            },
+            children: [buildImpliedIconElement(), { type: "text", value: `#${pos}` }],
+          });
+        } else if (
+          highlightReactive &&
+          permBounds &&
+          Array.isArray(viableSlots) &&
+          viableSlots.length < displayOrder.length
+        ) {
+          const lo = permBounds.minPos[itemId];
+          const hi = permBounds.maxPos[itemId];
+          rowRight.push({
+            type: "element",
+            tagName: "span",
+            properties: {
+              className: ["mdo-perm-bounds-badge"],
+              title: `Feasible positions: ${viableSlots.join(", ")}`,
+            },
+            children: [{ type: "text", value: lo === hi ? `#${lo}` : `#${lo}–${hi}` }],
+          });
+        }
+        if (!isLocked) {
+          rowRight.push({
+            type: "element",
+            tagName: "span",
+            properties: { className: ["mdo-perm-move-group"] },
+            children: [
+              {
+                type: "element",
+                tagName: "button",
+                properties: {
+                  type: "button",
+                  className: ["mdo-stepper-btn", "mdo-perm-move-btn"],
+                  dataDecisionId: node.id,
+                  dataPermMove: "up",
+                  dataPermIndex: String(idx),
+                  ariaLabel: `Move ${itemDef.label} up`,
+                  title: idx === 0 ? "Already first" : `Move ${itemDef.label} up`,
+                  ...(idx === 0 ? { disabled: true } : {}),
+                },
+                children: [buildStrokeSvg16(["m4.5 9.5 3.5-3.5 3.5 3.5"], "10", "1.8")],
+              },
+              {
+                type: "element",
+                tagName: "button",
+                properties: {
+                  type: "button",
+                  className: ["mdo-stepper-btn", "mdo-perm-move-btn"],
+                  dataDecisionId: node.id,
+                  dataPermMove: "down",
+                  dataPermIndex: String(idx),
+                  ariaLabel: `Move ${itemDef.label} down`,
+                  title:
+                    idx === displayOrder.length - 1
+                      ? "Already last"
+                      : `Move ${itemDef.label} down`,
+                  ...(idx === displayOrder.length - 1 ? { disabled: true } : {}),
+                },
+                children: [buildStrokeSvg16(["m4.5 6.5 3.5 3.5 3.5-3.5"], "10", "1.8")],
+              },
+            ],
+          });
+        }
+
+        return {
+          type: "element",
+          tagName: "span",
+          properties: {
+            className: rowClasses,
+            role: "listitem",
+            ...(isLocked ? {} : { draggable: "true" }),
+            dataPermRow: node.id,
+            dataPermItem: itemId,
+            dataPermIndex: String(idx),
+          },
+          children: [
+            {
+              type: "element",
+              tagName: "span",
+              properties: { className: ["mdo-perm-row-left"] },
+              children: rowLeft,
+            },
+            {
+              type: "element",
+              tagName: "span",
+              properties: { className: ["mdo-perm-row-right"] },
+              children: rowRight,
+            },
+          ],
+        };
+      });
+
+      /** @type {HastElementContent[]} */
+      const cardChildren = [
+        {
+          type: "element",
+          tagName: "span",
+          properties: { className: ["mdo-perm-header"] },
+          children: [
+            {
+              type: "element",
+              tagName: "span",
+              properties: { className: ["mdo-perm-header-left"] },
+              children: headerLeftChildren,
+            },
+            {
+              type: "element",
+              tagName: "span",
+              properties: { className: ["mdo-perm-header-right"] },
+              children: headerRightChildren,
+            },
+          ],
+        },
+        {
+          type: "element",
+          tagName: "span",
+          properties: {
+            className: ["mdo-perm-list"],
+            role: "list",
+            dataPermList: node.id,
+          },
+          children: rowElements,
+        },
+      ];
+
+      if (hasConflict) {
+        cardChildren.push({
+          type: "element",
+          tagName: "span",
+          properties: { className: ["mdo-perm-conflict-banner"] },
+          children: conflicts.map((msg) => ({
+            type: "element",
+            tagName: "span",
+            properties: { className: ["mdo-perm-conflict-item"] },
+            children: [{ type: "text", value: msg }],
+          })),
+        });
+      }
+
+      /** @type {HastElement} */
+      const permEl = {
+        type: "element",
+        tagName: "mdo-decision",
+        properties: {
+          className: ["mdo-decision", "mdo-decision-permutation"],
+          dataDecisionId: node.id,
+          dataDecisionType: "permutation",
+          dataStatus: decisionDef.status,
+          dataSelected: activeSig,
+          dataDisplayedOrder: displayOrder.join(","),
+          dataImplied: hasImplied ? "true" : "false",
+        },
+        children: [
+          {
+            type: "element",
+            tagName: "span",
+            properties: {
+              className: cardClasses,
+              dataDecisionId: node.id,
+            },
+            children: cardChildren,
+          },
+        ],
+      };
+      state.patch(node, permEl);
+      return permEl;
+    }
 
     if (isNumeric) {
       const dom = getNumericDomainInfo(decisionDef);
@@ -1718,7 +2228,7 @@ function getExprDecisionIds(expr, decisions) {
  * @param {HastElement[]} group
  * @param {string} groupId
  * @param {ValidatedMdoMetadata} metadata
- * @param {Record<string, string | number | null>} selections
+ * @param {Record<string, string | number | string[] | null>} selections
  * @returns {HastElement}
  */
 function buildWhenGroupElement(group, groupId, metadata, selections) {
@@ -2083,7 +2593,7 @@ function buildInlineWhenGroupElement(group, groupId, groupInfo, metadata) {
  * Partitions a contiguous run of contingent `<mdo-when>` elements into mutually exclusive groups.
  * @param {Array<{ index: number, el: HastElement, hadLeadingSpace: boolean }>} run
  * @param {ValidatedMdoMetadata} metadata
- * @param {Record<string, string | number | null>} selections
+ * @param {Record<string, string | number | string[] | null>} selections
  * @returns {Array<Array<{ index: number, el: HastElement, hadLeadingSpace: boolean }>>}
  */
 function partitionContingentWhenRun(run, metadata, selections) {
@@ -2118,7 +2628,7 @@ function partitionContingentWhenRun(run, metadata, selections) {
  * mutual-exclusion and exhaustiveness checks.
  * @param {HastRoot} hastTree
  * @param {ValidatedMdoMetadata} metadata
- * @param {Record<string, string | number | null>} selections
+ * @param {Record<string, string | number | string[] | null>} selections
  * @returns {HastRoot}
  */
 function groupContingentWhenBlocks(hastTree, metadata, selections) {

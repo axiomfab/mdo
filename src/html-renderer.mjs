@@ -200,7 +200,10 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
       canLockDecision,
       formatConstraintExpr,
       computeConfidencePercentages,
+      computePermutationConfidence,
       isNumericDecision,
+      isPermutationDecision,
+      getDefaultSuggestedPermutation,
       getNumericDomainInfo,
       getNumericValueAtIndex,
       isNumericDecisionValueValid,
@@ -752,6 +755,63 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
       const decConflicts = resolved.decisionConflicts[decisionId] || [];
       const hasConflict = decConflicts.length > 0;
       const isLocked = d.status === "locked";
+
+      if (isPermutationDecision(d)) {
+        const permItems = d.items || {};
+        const activeOrder = Array.isArray(activeOptId) ? activeOptId : null;
+        const impliedOrder = resolved.impliedSelections && Array.isArray(resolved.impliedSelections[decisionId])
+          ? resolved.impliedSelections[decisionId]
+          : null;
+        const isImpliedPerm =
+          activeOrder !== null &&
+          (impliedOrder !== null || (!resolved.impliedSelections && d.selected === null));
+        const permBounds = resolved.permutationBounds && resolved.permutationBounds[decisionId]
+          ? resolved.permutationBounds[decisionId]
+          : null;
+        const shownOrder = activeOrder || (permBounds ? permBounds.suggestedOrder : getDefaultSuggestedPermutation(d));
+        const rationaleHtml = d.rationale && d.rationale.trim()
+          ? '<div class="mdo-popover-rationale">' + escapeHtml(d.rationale.trim()) + "</div>"
+          : "";
+        const conflictHtml = hasConflict
+          ? '<div class="mdo-popover-conflict-wrap"><div class="mdo-constraint-conflict-row">' +
+              decConflicts.map((msg) => "<div>" + renderConstraintMessageHtml(msg) + "</div>").join("") +
+            "</div></div>"
+          : "";
+        const clearBtnHtml = d.selected !== null && !isLocked
+          ? '<button type="button" data-clear-decision="' + escapeHtml(decisionId) + '" class="mdo-popover-clear-btn">Reset</button>'
+          : "";
+        const seqSummary = shownOrder
+          .map((itemId, idx) => (idx + 1) + ". " + (permItems[itemId] ? permItems[itemId].label : itemId))
+          .join("<br/>");
+        const statusLine = activeOrder === null
+          ? '<div class="mdo-numeric-undecided">Undecided — click Confirm or reorder items in the list</div>'
+          : (isImpliedPerm ? '<div class="mdo-opt-implied-hint">Implied by constraints</div>' : "");
+        const lockTargetOrder = activeOrder || shownOrder;
+        const lockCheck = isLocked
+          ? { canLock: true, reason: null }
+          : lockTargetOrder
+            ? canLockDecision(meta, decisionId, lockTargetOrder)
+            : { canLock: false, reason: "Confirm an order first." };
+        const lockTitle = isLocked ? "Unlock order" : lockCheck.canLock ? "Lock order" : (lockCheck.reason || "Cannot lock this order.");
+        const menu = document.getElementById("decision-menu");
+        if (typeof menu.setAttribute === "function") {
+          menu.setAttribute("aria-label", d.label);
+        }
+        menu.innerHTML =
+          '<div class="mdo-popover-header"><span class="mdo-popover-title">' + escapeHtml(d.label) + "</span>" + clearBtnHtml + "</div>" +
+          rationaleHtml +
+          conflictHtml +
+          '<div class="mdo-numeric-body">' + statusLine + '<div style="font-size:var(--mdo-text-xs);line-height:1.5">' + seqSummary + "</div></div>" +
+          '<div class="mdo-popover-footer">' +
+            '<button type="button" data-lock="' + escapeHtml(decisionId) + '" aria-label="' + escapeHtml(lockTitle) + '" title="' + escapeHtml(lockTitle) + '" ' + (!isLocked && !lockCheck.canLock ? "disabled " : "") + 'class="mdo-btn mdo-btn-icon-sq">' + (isLocked ? UNLOCK_ICON_SVG : LOCK_ICON_SVG) + "</button>" +
+            '<div class="mdo-popover-footer-actions"><button type="button" data-comment-decision="' + escapeHtml(decisionId) + '" class="mdo-btn">Comment</button>' +
+            (isLocked ? '<button type="button" data-materialize-one="' + escapeHtml(decisionId) + '" class="mdo-btn mdo-btn-primary">Materialize</button>' : "") +
+            "</div></div>";
+        document.getElementById("menu-backdrop").classList.remove("hidden");
+        menu.classList.remove("hidden");
+        positionElementNear(menu, triggerEl.getBoundingClientRect(), false);
+        return;
+      }
 
       if (isNumericDecision(d)) {
         const dom = getNumericDomainInfo(d);
@@ -1427,11 +1487,13 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
       const conflictMap = resolved.decisionConflicts || {};
       const disabledMap = resolved.disabledOptions || {};
       const boundsMap = resolved.numericBounds || {};
+      const permBoundsMap = resolved.permutationBounds || {};
       for (const id of Object.keys(metaDecisions)) {
         const d = metaDecisions[id];
-        const effective = Object.prototype.hasOwnProperty.call(effMap, id)
+        const rawEff = Object.prototype.hasOwnProperty.call(effMap, id)
           ? (effMap[id] ?? null)
           : (d.selected ?? null);
+        const effective = Array.isArray(rawEff) ? rawEff.join(",") : rawEff;
         const impliedVal = Object.prototype.hasOwnProperty.call(impMap, id) ? impMap[id] : null;
         const isImplied = Boolean(
           (impliedVal !== null && impliedVal !== undefined) ||
@@ -1443,9 +1505,12 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
           ? Object.keys(disabledObj).sort().join(",")
           : "";
         const bounds = boundsMap[id];
+        const permB = permBoundsMap[id];
         const boundsKey = bounds && typeof bounds === "object"
           ? String(bounds.min) + ":" + String(bounds.max) + ":" + (Array.isArray(bounds.viableValues) ? bounds.viableValues.join(",") : "")
-          : "";
+          : permB && typeof permB === "object" && permB.viablePositions
+            ? Object.entries(permB.viablePositions).map(([k, v]) => k + "=" + (Array.isArray(v) ? v.join(".") : "")).join("|")
+            : "";
         decisions[id] = { effective, isImplied, hasConflict, disabledKey, boundsKey };
       }
 
@@ -1577,6 +1642,9 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
         const haloClass = getDecisionHaloClass(metaDecisions[id], next);
         pane.querySelectorAll('.mdo-decision-pill[data-decision-id="' + id + '"]').forEach((pillEl) => {
           if (attachHaloClass(pillEl, haloClass)) pulsedCount += 1;
+        });
+        pane.querySelectorAll('.mdo-perm-card[data-decision-id="' + id + '"]').forEach((cardEl) => {
+          if (attachHaloClass(cardEl, haloClass)) pulsedCount += 1;
         });
       }
 
@@ -1911,7 +1979,126 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
       }
     });
 
+    let dragPermState = null;
+
+    document.addEventListener("dragstart", (e) => {
+      const rowEl = e.target && typeof e.target.closest === "function"
+        ? e.target.closest("[data-perm-row]")
+        : null;
+      if (!rowEl) return;
+      const decId = rowEl.getAttribute("data-perm-row");
+      const fromIdx = Number(rowEl.getAttribute("data-perm-index"));
+      const d = decId ? parsedAst.metadata.decisions[decId] : null;
+      if (!d || d.status === "locked" || !Number.isInteger(fromIdx)) return;
+      dragPermState = { decisionId: decId, fromIndex: fromIdx };
+      if (e.dataTransfer) {
+        e.dataTransfer.effectAllowed = "move";
+        try { e.dataTransfer.setData("text/plain", String(fromIdx)); } catch {}
+      }
+    });
+
+    document.addEventListener("dragover", (e) => {
+      if (!dragPermState) return;
+      const rowEl = e.target && typeof e.target.closest === "function"
+        ? e.target.closest('[data-perm-row="' + dragPermState.decisionId + '"]')
+        : null;
+      if (!rowEl) return;
+      if (typeof e.preventDefault === "function") e.preventDefault();
+      if (e.dataTransfer) e.dataTransfer.dropEffect = "move";
+      document.querySelectorAll(".mdo-perm-row-drop-target").forEach((el) => {
+        if (el !== rowEl && el.classList) el.classList.remove("mdo-perm-row-drop-target");
+      });
+      if (rowEl.classList) rowEl.classList.add("mdo-perm-row-drop-target");
+    });
+
+    document.addEventListener("dragend", () => {
+      dragPermState = null;
+      document.querySelectorAll(".mdo-perm-row-drop-target").forEach((el) => {
+        if (el.classList) el.classList.remove("mdo-perm-row-drop-target");
+      });
+    });
+
+    document.addEventListener("drop", (e) => {
+      if (!dragPermState) return;
+      const rowEl = e.target && typeof e.target.closest === "function"
+        ? e.target.closest('[data-perm-row="' + dragPermState.decisionId + '"]')
+        : null;
+      const activeDrag = dragPermState;
+      dragPermState = null;
+      document.querySelectorAll(".mdo-perm-row-drop-target").forEach((el) => {
+        if (el.classList) el.classList.remove("mdo-perm-row-drop-target");
+      });
+      if (!rowEl) return;
+      if (typeof e.preventDefault === "function") e.preventDefault();
+      if (typeof e.stopPropagation === "function") e.stopPropagation();
+      const toIdx = Number(rowEl.getAttribute("data-perm-index"));
+      const decId = activeDrag.decisionId;
+      const d = parsedAst.metadata.decisions[decId];
+      if (!d || d.status === "locked" || !isPermutationDecision(d) || !Number.isInteger(toIdx)) return;
+      const resolved = parsedAst.constraintGraph.resolved;
+      const eff = resolved.effectiveSelections[decId];
+      const permB = resolved.permutationBounds ? resolved.permutationBounds[decId] : null;
+      const currentOrder = Array.isArray(eff)
+        ? eff.slice()
+        : (permB && Array.isArray(permB.suggestedOrder) ? permB.suggestedOrder.slice() : getDefaultSuggestedPermutation(d));
+      if (activeDrag.fromIndex < 0 || activeDrag.fromIndex >= currentOrder.length || toIdx < 0 || toIdx >= currentOrder.length) return;
+      if (activeDrag.fromIndex === toIdx && Array.isArray(d.selected)) return;
+      const moved = currentOrder.splice(activeDrag.fromIndex, 1)[0];
+      currentOrder.splice(toIdx, 0, moved);
+      applyDecisionSelectionChange(decId, currentOrder, false);
+    });
+
     document.addEventListener("click", (e) => {
+      const permMoveBtn = e.target.closest("[data-perm-move]");
+      if (permMoveBtn) {
+        if (permMoveBtn.disabled) return;
+        const decId = permMoveBtn.getAttribute("data-decision-id");
+        const idx = Number(permMoveBtn.getAttribute("data-perm-index"));
+        const delta = permMoveBtn.getAttribute("data-perm-move") === "up" ? -1 : 1;
+        const d = decId ? parsedAst.metadata.decisions[decId] : null;
+        if (d && d.status !== "locked" && isPermutationDecision(d) && Number.isInteger(idx)) {
+          const resolved = parsedAst.constraintGraph.resolved;
+          const eff = resolved.effectiveSelections[decId];
+          const permB = resolved.permutationBounds ? resolved.permutationBounds[decId] : null;
+          const currentOrder = Array.isArray(eff)
+            ? eff.slice()
+            : (permB && Array.isArray(permB.suggestedOrder) ? permB.suggestedOrder.slice() : getDefaultSuggestedPermutation(d));
+          const targetIdx = idx + delta;
+          if (idx >= 0 && idx < currentOrder.length && targetIdx >= 0 && targetIdx < currentOrder.length) {
+            const tmp = currentOrder[idx];
+            currentOrder[idx] = currentOrder[targetIdx];
+            currentOrder[targetIdx] = tmp;
+            applyDecisionSelectionChange(decId, currentOrder, false);
+          }
+        }
+        return;
+      }
+
+      const permConfirmBtn = e.target.closest("[data-perm-confirm]");
+      if (permConfirmBtn) {
+        const decId = permConfirmBtn.getAttribute("data-perm-confirm");
+        const orderStr = permConfirmBtn.getAttribute("data-perm-order") || "";
+        const order = orderStr.split(",").map((s) => s.trim()).filter(Boolean);
+        const d = decId ? parsedAst.metadata.decisions[decId] : null;
+        if (d && d.status !== "locked" && isPermutationDecision(d) && order.length > 0) {
+          applyDecisionSelectionChange(decId, order, false);
+        }
+        return;
+      }
+
+      const permPresetBtn = e.target.closest("[data-perm-preset]");
+      if (permPresetBtn) {
+        const decId = permPresetBtn.getAttribute("data-decision-id");
+        const orderStr = permPresetBtn.getAttribute("data-perm-preset") || "";
+        const order = orderStr.split(",").map((s) => s.trim()).filter(Boolean);
+        const d = decId ? parsedAst.metadata.decisions[decId] : null;
+        if (d && d.status !== "locked" && isPermutationDecision(d) && order.length > 0) {
+          const isSame = Array.isArray(d.selected) && d.selected.join(",") === order.join(",");
+          applyDecisionSelectionChange(decId, isSame ? null : order, false);
+        }
+        return;
+      }
+
       const stepBtn = e.target.closest("[data-numeric-step]");
       if (stepBtn) {
         if (stepBtn.disabled) return;
@@ -2093,7 +2280,12 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
         if (lockId) {
           const d = parsedAst.metadata.decisions[lockId];
           const nextStatus = d.status === "open" ? "locked" : "open";
-          const eff = parsedAst.constraintGraph.resolved.effectiveSelections[lockId];
+          const resolved = parsedAst.constraintGraph.resolved;
+          let eff = resolved.effectiveSelections[lockId];
+          if (isPermutationDecision(d) && (eff === null || eff === undefined)) {
+            const permB = resolved.permutationBounds ? resolved.permutationBounds[lockId] : null;
+            eff = permB && Array.isArray(permB.suggestedOrder) ? permB.suggestedOrder : getDefaultSuggestedPermutation(d);
+          }
           if (nextStatus === "locked" && (eff === null || eff === undefined || !canLockDecision(parsedAst.metadata, lockId, eff).canLock)) return;
           const { baseSource, edits } = applySourceMutation(
             spliceDecisionStatus(liveSource, lockId, nextStatus, {
