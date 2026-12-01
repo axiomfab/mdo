@@ -702,6 +702,19 @@ test("html-styles & native Markdown preview layout — happy path & failure path
   assert.match(html, /\.mdo-formula-atom-neg \.mdo-formula-val\s*\{[^}]*text-decoration:\s*line-through;[^}]*color:\s*var\(--vscode-descriptionForeground,\s*var\(--muted-foreground\)\);/);
   assert.doesNotMatch(html, /\.mdo-when-branch-btn-neg\s*\{[^}]*--warning/);
   assert.doesNotMatch(html, /\.mdo-formula-atom-neg(?:\s+\.mdo-formula-val)?\s*\{[^}]*--warning/);
+  // #71: Scrollable file-picker and option-popover rows keep full height (flex-shrink: 0) instead of crushing vertically
+  assert.match(
+    html,
+    /#mdo-top-panel \.mdo-file-menu\s*\{[^}]*max-height:\s*280px;[^}]*overflow-y:\s*auto;[^}]*display:\s*flex;[^}]*flex-direction:\s*column;/
+  );
+  assert.match(
+    html,
+    /#mdo-top-panel \.mdo-file-option\s*\{[^}]*flex-shrink:\s*0;[^}]*overflow:\s*hidden;[^}]*text-overflow:\s*ellipsis;[^}]*white-space:\s*nowrap;/
+  );
+  assert.match(
+    html,
+    /\.mdo-option-row\s*\{[^}]*flex-shrink:\s*0;/
+  );
   assert.match(html, /\.mdo-when-inline-group-preview\s*\{[^}]*background:\s*color-mix\(in srgb,\s*var\(--foreground\)\s*15%,\s*transparent\);[^}]*color:\s*var\(--foreground\);/);
   assert.match(html, /\.mdo-when-preview-spotlight\s*\{[^}]*background:\s*color-mix\(in srgb,\s*var\(--foreground\)\s*15%,\s*transparent\);[^}]*color:\s*var\(--foreground\);/);
   assert.match(html, /\.mdo-decision-pill\.mdo-pill-undecided\.mdo-decision-hover-target,\s*\.mdo-decision-pill\.mdo-decision-hover-preview\s*\{[^}]*background:\s*color-mix\(in srgb,\s*var\(--warning\)\s*38%,\s*transparent\);[^}]*box-shadow:\s*0 0 0 1px color-mix\(in srgb,\s*var\(--warning\)\s*75%,\s*transparent\);/);

@@ -584,6 +584,7 @@ export function renderViewerStylesheet(options) {
     }
     #mdo-top-panel .mdo-file-option {
       width: 100%;
+      flex-shrink: 0;
       text-align: left;
       padding: 5px 8px;
       border: none;
@@ -2271,6 +2272,7 @@ export function renderViewerStylesheet(options) {
     }
     .mdo-option-row {
       width: 100%;
+      flex-shrink: 0;
       text-align: left;
       padding: 6px 9px;
       border-radius: 6px;
