@@ -695,6 +695,13 @@ test("html-styles & native Markdown preview layout — happy path & failure path
   assert.match(html, /:where\(\.mdo-when-group-single\)\s+\.mdo-when-branch-btn\s*\{[^}]*border-radius:\s*6px;[^}]*background:\s*color-mix\(in srgb,\s*var\(--foreground\)\s*7%,\s*transparent\);/);
   assert.match(html, /\.mdo-when-group-compound\s+\.mdo-when-group-tabs\s*\{[^}]*gap:\s*5px;[^}]*border-radius:\s*0;[^}]*overflow:\s*visible;[^}]*background:\s*transparent;/);
   assert.match(html, /\.mdo-when-branch-btn:hover,\s*\.mdo-when-branch-btn\.mdo-when-branch-btn-preview\s*\{[^}]*background:\s*color-mix\(in srgb,\s*var\(--foreground\)\s*18%,\s*transparent\);[^}]*color:\s*var\(--foreground\);/);
+  // #68: Negated <When> branch buttons & formula atoms use neutral muted foreground + line-through (no --warning tint)
+  assert.match(html, /\.mdo-when-branch-btn\.mdo-when-branch-btn-neg\s*\{[^}]*text-decoration:\s*line-through;[^}]*color:\s*var\(--vscode-descriptionForeground,\s*var\(--muted-foreground\)\);/);
+  assert.match(html, /\.mdo-when-branch-btn\.mdo-when-branch-btn-neg:hover,\s*\.mdo-when-branch-btn\.mdo-when-branch-btn-neg\.mdo-when-branch-btn-preview\s*\{[^}]*color:\s*var\(--vscode-foreground,\s*var\(--foreground\)\);/);
+  assert.match(html, /\.mdo-formula-atom-neg\s*\{[^}]*border-color:\s*var\(--vscode-widget-border,\s*var\(--mdo-border\)\);/);
+  assert.match(html, /\.mdo-formula-atom-neg \.mdo-formula-val\s*\{[^}]*text-decoration:\s*line-through;[^}]*color:\s*var\(--vscode-descriptionForeground,\s*var\(--muted-foreground\)\);/);
+  assert.doesNotMatch(html, /\.mdo-when-branch-btn-neg\s*\{[^}]*--warning/);
+  assert.doesNotMatch(html, /\.mdo-formula-atom-neg(?:\s+\.mdo-formula-val)?\s*\{[^}]*--warning/);
   assert.match(html, /\.mdo-when-inline-group-preview\s*\{[^}]*background:\s*color-mix\(in srgb,\s*var\(--foreground\)\s*15%,\s*transparent\);[^}]*color:\s*var\(--foreground\);/);
   assert.match(html, /\.mdo-when-preview-spotlight\s*\{[^}]*background:\s*color-mix\(in srgb,\s*var\(--foreground\)\s*15%,\s*transparent\);[^}]*color:\s*var\(--foreground\);/);
   assert.match(html, /\.mdo-decision-pill\.mdo-pill-undecided\.mdo-decision-hover-target,\s*\.mdo-decision-pill\.mdo-decision-hover-preview\s*\{[^}]*background:\s*color-mix\(in srgb,\s*var\(--warning\)\s*38%,\s*transparent\);[^}]*box-shadow:\s*0 0 0 1px color-mix\(in srgb,\s*var\(--warning\)\s*75%,\s*transparent\);/);
