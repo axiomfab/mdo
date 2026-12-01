@@ -1283,3 +1283,153 @@ Transition paragraph stays stationary here.
   assert.match(matHtml, /data-unmaterialize="section_order"/);
 });
 
+test("renderMdastToHtml collapses single-decision numeric <When> groups into 1-line horizontal switcher (issue #69)", () => {
+  const numericWhenDoc = `---
+title: "Numeric When Switcher Test"
+version: "0.1.0"
+decisions:
+  paid_show_tickets:
+    label: "Evening Headliner / Cirque Show Nights"
+    type: "integer"
+    min: 0
+    max: 5
+    step: 1
+    status: "open"
+    selected: null
+  weight:
+    label: "Package Weight"
+    type: "number"
+    values: [1.5, 2.5, 4.0]
+    status: "open"
+    selected: null
+  vip:
+    label: "VIP Lounge"
+    type: "boolean"
+    status: "open"
+    selected: null
+---
+
+## Equality Group
+
+<When expr="paid_show_tickets == 0">
+
+No paid show nights.
+
+</When>
+<When expr="paid_show_tickets == 1">
+
+One paid show night.
+
+</When>
+<When expr="paid_show_tickets == 2">
+
+Two paid show nights.
+
+</When>
+
+## Mixed Inequality and Range Group
+
+<When expr="paid_show_tickets == 0">
+
+Zero nights.
+
+</When>
+<When expr="paid_show_tickets >= 1 && paid_show_tickets <= 3">
+
+One to three nights.
+
+</When>
+<When expr="paid_show_tickets > 3">
+
+Four or more nights.
+
+</When>
+
+## Float Inequality Group
+
+<When expr="weight < 2.5">
+
+Light parcel.
+
+</When>
+<When expr="weight >= 2.5">
+
+Heavy parcel.
+
+</When>
+
+## Multi-Decision Compound Group
+
+<When expr="paid_show_tickets == 0 && !vip">
+
+Standard no-show.
+
+</When>
+<When expr="paid_show_tickets >= 1 && vip">
+
+VIP show bundle.
+
+</When>
+
+## Single Numeric Branch
+
+<When expr="paid_show_tickets >= 2">
+
+Includes multi-night discount.
+
+</When>
+`;
+
+  const parsed = parseMdoAst(numericWhenDoc);
+  const html = renderMdastToHtml(parsed.tree, {
+    metadata: parsed.metadata,
+    resolved: parsed.constraintGraph.resolved,
+  });
+
+  // 1. Equality group collapses into .mdo-when-group-multi without .mdo-when-group-compound
+  const eqStart = html.indexOf("Equality Group");
+  const rangeStart = html.indexOf("Mixed Inequality and Range Group");
+  const floatStart = html.indexOf("Float Inequality Group");
+  const compoundStart = html.indexOf("Multi-Decision Compound Group");
+  const singleStart = html.indexOf("Single Numeric Branch");
+  assert.ok(eqStart >= 0 && rangeStart > eqStart && floatStart > rangeStart && compoundStart > floatStart && singleStart > compoundStart);
+
+  const eqHtml = html.slice(eqStart, rangeStart);
+  assert.match(eqHtml, /class="mdo-when-group mdo-when-group-multi"/);
+  assert.doesNotMatch(eqHtml, /mdo-when-group-compound/);
+  assert.doesNotMatch(eqHtml, /mdo-when-branch-formula/);
+  assert.doesNotMatch(eqHtml, /mdo-when-branch-chevron/);
+  assert.match(eqHtml, /Evening Headliner \/ Cirque Show Nights/);
+  assert.match(eqHtml, /data-decision-id="paid_show_tickets"[^>]*data-option-id="0"[^>]*>0<\/button>/);
+  assert.match(eqHtml, /data-decision-id="paid_show_tickets"[^>]*data-option-id="1"[^>]*>1<\/button>/);
+  assert.match(eqHtml, /data-decision-id="paid_show_tickets"[^>]*data-option-id="2"[^>]*>2<\/button>/);
+
+  // 2. Mixed equality, range, and inequality group collapses into 1-line switcher
+  const rangeHtml = html.slice(rangeStart, floatStart);
+  assert.match(rangeHtml, /class="mdo-when-group mdo-when-group-multi"/);
+  assert.doesNotMatch(rangeHtml, /mdo-when-group-compound/);
+  assert.match(rangeHtml, /data-decision-id="paid_show_tickets"[^>]*data-option-id="0"[^>]*>0<\/button>/);
+  assert.match(rangeHtml, /data-decision-id="paid_show_tickets"[^>]*>1–3<\/button>/);
+  assert.match(rangeHtml, /data-decision-id="paid_show_tickets"[^>]*>(?:>|&gt;) 3<\/button>/);
+
+  // 3. Float numeric inequalities collapse into 1-line switcher
+  const floatHtml = html.slice(floatStart, compoundStart);
+  assert.match(floatHtml, /class="mdo-when-group mdo-when-group-multi"/);
+  assert.doesNotMatch(floatHtml, /mdo-when-group-compound/);
+  assert.match(floatHtml, /Package Weight/);
+  assert.match(floatHtml, />(?:<|&lt;|&#x3C;) 2\.5<\/button>/);
+  assert.match(floatHtml, />≥ 2\.5<\/button>/);
+
+  // 4. Genuinely multi-decision group remains .mdo-when-group-compound
+  const compoundHtml = html.slice(compoundStart, singleStart);
+  assert.match(compoundHtml, /class="mdo-when-group mdo-when-group-multi mdo-when-group-compound"/);
+  assert.match(compoundHtml, /mdo-when-branch-formula/);
+
+  // 5. Single numeric branch preserves formula chip with decision label
+  const singleHtml = html.slice(singleStart);
+  assert.match(singleHtml, /class="mdo-when-group mdo-when-group-single"/);
+  assert.match(singleHtml, /mdo-when-branch-formula/);
+  assert.match(singleHtml, /Evening Headliner \/ Cirque Show Nights/);
+});
+
+

@@ -2566,12 +2566,161 @@ function isContingentInlineWhenElement(node) {
 }
 
 /**
+ * Extracts a bare finite numeric literal from a parsed linear AST node (`number` or `-number`).
+ * @param {unknown} node
+ * @returns {number | null}
+ */
+function extractNumericLiteral(node) {
+  if (!isPlainObject(node) || isPlainObject(node.attrMeta) || isPlainObject(node.orderMeta)) {
+    return null;
+  }
+  if (node.type === "number" && typeof node.value === "number" && Number.isFinite(node.value)) {
+    return node.value;
+  }
+  if (node.type === "linear_neg" && isPlainObject(node.child)) {
+    const inner = extractNumericLiteral(node.child);
+    return inner !== null ? -inner : null;
+  }
+  return null;
+}
+
+/** @type {Record<string, string>} */
+const FLIPPED_NUMERIC_OP = {
+  "==": "==",
+  "!=": "!=",
+  "<": ">",
+  "<=": ">=",
+  ">": "<",
+  ">=": "<=",
+};
+
+/** @type {Record<string, string>} */
+const NEGATED_NUMERIC_OP = {
+  "==": "!=",
+  "!=": "==",
+  "<": ">=",
+  "<=": ">",
+  ">": "<=",
+  ">=": "<",
+};
+
+/**
+ * Extracts a single-decision numeric comparison (`d == k`, `d <= k`, `k < d`, `!(d == k)`, etc.).
+ * @param {unknown} node
+ * @param {ValidatedMdoMetadata["decisions"]} decisions
+ * @returns {{ decisionId: string, op: string, value: number } | null}
+ */
+function extractNumericComparison(node, decisions) {
+  if (!isPlainObject(node)) {
+    return null;
+  }
+  if (node.type === "not" && isPlainObject(node.child)) {
+    const inner = extractNumericComparison(node.child, decisions);
+    if (!inner) return null;
+    const negatedOp = NEGATED_NUMERIC_OP[inner.op];
+    return negatedOp ? { decisionId: inner.decisionId, op: negatedOp, value: inner.value } : null;
+  }
+  if (node.type !== "pb") {
+    return null;
+  }
+  const op = String(node.operator);
+  if (!Object.prototype.hasOwnProperty.call(FLIPPED_NUMERIC_OP, op)) {
+    return null;
+  }
+  const left = node.left;
+  const right = node.right;
+  if (
+    isPlainObject(left) &&
+    left.type === "num_var" &&
+    typeof left.decisionId === "string" &&
+    isNumericDecision(decisions[left.decisionId])
+  ) {
+    const val = extractNumericLiteral(right);
+    if (val !== null) {
+      return { decisionId: left.decisionId, op, value: val };
+    }
+  }
+  if (
+    isPlainObject(right) &&
+    right.type === "num_var" &&
+    typeof right.decisionId === "string" &&
+    isNumericDecision(decisions[right.decisionId])
+  ) {
+    const val = extractNumericLiteral(left);
+    if (val !== null) {
+      return { decisionId: right.decisionId, op: FLIPPED_NUMERIC_OP[op], value: val };
+    }
+  }
+  return null;
+}
+
+/**
+ * Formats a compact operator/value label for a single-decision numeric comparison.
+ * @param {string} op
+ * @param {number} value
+ * @returns {string}
+ */
+function formatNumericComparisonLabel(op, value) {
+  if (op === "==") return String(value);
+  if (op === "!=") return `≠ ${value}`;
+  if (op === "<=") return `≤ ${value}`;
+  if (op === ">=") return `≥ ${value}`;
+  return `${op} ${value}`;
+}
+
+/**
+ * Extracts a single-decision numeric interval (`d >= a && d <= b`, etc.).
+ * @param {unknown} node
+ * @param {ValidatedMdoMetadata["decisions"]} decisions
+ * @returns {{ decisionId: string, optionId: string, label: string } | null}
+ */
+function extractNumericRange(node, decisions) {
+  if (!isPlainObject(node) || node.type !== "and") {
+    return null;
+  }
+  const leftCmp = extractNumericComparison(node.left, decisions);
+  const rightCmp = extractNumericComparison(node.right, decisions);
+  if (!leftCmp || !rightCmp || leftCmp.decisionId !== rightCmp.decisionId) {
+    return null;
+  }
+  const isLower = (/** @type {string} */ op) => op === ">=" || op === ">";
+  const isUpper = (/** @type {string} */ op) => op === "<=" || op === "<";
+  const lo = isLower(leftCmp.op) && isUpper(rightCmp.op)
+    ? leftCmp
+    : isLower(rightCmp.op) && isUpper(leftCmp.op)
+      ? rightCmp
+      : null;
+  if (!lo) {
+    return null;
+  }
+  const hi = lo === leftCmp ? rightCmp : leftCmp;
+  if (lo.op === ">=" && hi.op === "<=") {
+    if (lo.value === hi.value) {
+      return { decisionId: lo.decisionId, optionId: String(lo.value), label: String(lo.value) };
+    }
+    const label =
+      lo.value >= 0 && hi.value >= 0
+        ? `${lo.value}\u2013${hi.value}`
+        : `${lo.value} \u2013 ${hi.value}`;
+    return { decisionId: lo.decisionId, optionId: "", label };
+  }
+  const leftBracket = lo.op === ">=" ? "[" : "(";
+  const rightBracket = hi.op === "<=" ? "]" : ")";
+  return {
+    decisionId: lo.decisionId,
+    optionId: "",
+    label: `${leftBracket}${lo.value}, ${hi.value}${rightBracket}`,
+  };
+}
+
+/**
  * Extracts a single `{ decisionId, optionId, isBoolFalse }` descriptor when `expr`
- * is a simple atom (`d == opt`, `d`) or a negated boolean atom (`!d`, `d != true`, `d != false`).
- * Returns `null` for compound or non-atomic expressions.
+ * is a simple atom (`d == opt`, `d`), a negated boolean atom (`!d`, `d != true`, `d != false`),
+ * or a single-decision numeric comparison/range (`d == k`, `d <= k`, `d >= a && d <= b`).
+ * Returns `null` for multi-decision or non-atomic expressions.
  * @param {string} expr
  * @param {ValidatedMdoMetadata["decisions"]} decisions
- * @returns {{ decisionId: string, optionId: string, isBoolFalse: boolean } | null}
+ * @returns {{ decisionId: string, optionId: string, isBoolFalse: boolean, isNumeric?: boolean, numericLabel?: string } | null}
  */
 function extractSimpleAtom(expr, decisions) {
   try {
@@ -2584,6 +2733,7 @@ function extractSimpleAtom(expr, decisions) {
         decisionId: decId,
         optionId: optId,
         isBoolFalse: isBoolean && optId === "false",
+        isNumeric: false,
       };
     }
     if (ast.type === "not" && isPlainObject(ast.child) && ast.child.type === "atom") {
@@ -2595,8 +2745,29 @@ function extractSimpleAtom(expr, decisions) {
           decisionId: decId,
           optionId: effectiveOptId,
           isBoolFalse: effectiveOptId === "false",
+          isNumeric: false,
         };
       }
+    }
+    const numCmp = extractNumericComparison(ast, decisions);
+    if (numCmp) {
+      return {
+        decisionId: numCmp.decisionId,
+        optionId: numCmp.op === "==" ? String(numCmp.value) : "",
+        isBoolFalse: false,
+        isNumeric: true,
+        numericLabel: formatNumericComparisonLabel(numCmp.op, numCmp.value),
+      };
+    }
+    const numRange = extractNumericRange(ast, decisions);
+    if (numRange) {
+      return {
+        decisionId: numRange.decisionId,
+        optionId: numRange.optionId,
+        isBoolFalse: false,
+        isNumeric: true,
+        numericLabel: numRange.label,
+      };
     }
   } catch {
     return null;
@@ -2642,6 +2813,9 @@ function formatCompactBranchLabel(expr, readable, sharedDecisionId, metadata) {
   if (sharedDecisionId) {
     const atom = extractSimpleAtom(expr, metadata.decisions);
     if (atom && atom.decisionId === sharedDecisionId) {
+      if (atom.isNumeric && atom.numericLabel) {
+        return atom.numericLabel;
+      }
       const decDef = metadata.decisions[sharedDecisionId];
       if (decDef?.type === "boolean") {
         return typeof decDef.label === "string" && decDef.label.trim()
@@ -2690,7 +2864,8 @@ function buildWhenGroupElement(group, groupId, metadata, selections) {
     const expr = expressions[0];
     const readable = String(branch.properties?.dataReadable || expr);
     const branchId = `${groupId}:0`;
-    const singleAtom = extractSimpleAtom(expr, metadata.decisions);
+    const rawSingleAtom = extractSimpleAtom(expr, metadata.decisions);
+    const singleAtom = rawSingleAtom && !rawSingleAtom.isNumeric ? rawSingleAtom : null;
     const branchDecisionIds = getExprDecisionIds(expr, metadata.decisions);
     const branchDecisionIdsAttr = branchDecisionIds.length > 0 ? branchDecisionIds.join(",") : undefined;
 
