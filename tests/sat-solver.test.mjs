@@ -16,7 +16,11 @@ import {
   explicitSelectionsFromResolved,
   canLockDecision,
   formatConstraintExpr,
-  getNumericDomainInfo
+  getNumericDomainInfo,
+  checkStrictPhiViability,
+  computeDesignSpaceCrossProduct,
+  countSatSolutions,
+  sampleSatAssignments,
 } from "../src/sat-solver.mjs";
 
 function makeBaseMetadata() {
@@ -969,5 +973,245 @@ test("permutation SAT/PB performance — N=10 idle, constrained DAG+PB, cycle UN
   assert.ok(constrainedMs < 20, `Expected constrained N=10 solve < 20ms, got ${constrainedMs.toFixed(2)}ms`);
   assert.ok(cycleMs < 20, `Expected cycle UNSAT N=10 solve < 20ms, got ${cycleMs.toFixed(2)}ms`);
   assert.ok(phpMs < 20, `Expected pigeonhole UNSAT N=10 solve < 20ms, got ${phpMs.toFixed(2)}ms`);
+});
+
+test("checkStrictPhiViability — detects dead options/booleans, singleton numerics, pinned permutations, and dead/tautological <When> guards under Phi alone (issue #66)", () => {
+  // 1. Dead select option under PB budget
+  const deadSelectMeta = {
+    decisions: {
+      tier: {
+        label: "Tier",
+        status: "open",
+        selected: null,
+        options: {
+          basic: { label: "Basic", attributes: { cost: 10 } },
+          enterprise: { label: "Enterprise", attributes: { cost: 100 } },
+        },
+      },
+      region: {
+        label: "Region",
+        status: "open",
+        selected: null,
+        options: {
+          us: { label: "US", attributes: { cost: 10 } },
+          eu: { label: "EU", attributes: { cost: 15 } },
+        },
+      },
+    },
+    constraints: ["sum(cost) <= 50"],
+  };
+  const deadSelectRes = checkStrictPhiViability(deadSelectMeta);
+  assert.equal(deadSelectRes.ok, false);
+  assert.ok(deadSelectRes.violations.some((v) => v.kind === "dead_option" && v.decisionId === "tier" && v.optionId === "enterprise"));
+  assert.match(deadSelectRes.violations[0].message, /tier\.enterprise/);
+
+  // 2. Dead boolean polarity
+  const deadBoolMeta = {
+    decisions: {
+      tls: {
+        label: "TLS",
+        type: "boolean",
+        status: "open",
+        selected: null,
+        options: { true: { label: "Enabled" }, false: { label: "Disabled" } },
+      },
+    },
+    constraints: ["tls == true"],
+  };
+  const deadBoolRes = checkStrictPhiViability(deadBoolMeta);
+  assert.equal(deadBoolRes.ok, false);
+  assert.ok(deadBoolRes.violations.some((v) => v.kind === "dead_option" && v.decisionId === "tls" && v.optionId === "false"));
+
+  // 3. Singleton one-hot & binary numeric domains
+  const singletonNumMeta = {
+    decisions: {
+      replicas: { label: "Replicas", type: "integer", status: "open", selected: null, min: 1, max: 8, step: 1 },
+      port: { label: "Port", type: "integer", status: "open", selected: null, min: 8000, max: 8100, step: 1 },
+    },
+    constraints: ["replicas >= 4", "replicas <= 4", "port == 8080"],
+  };
+  const singletonNumRes = checkStrictPhiViability(singletonNumMeta);
+  assert.equal(singletonNumRes.ok, false);
+  assert.ok(singletonNumRes.violations.some((v) => v.kind === "singleton_numeric" && v.decisionId === "replicas"));
+  assert.ok(singletonNumRes.violations.some((v) => v.kind === "singleton_numeric" && v.decisionId === "port"));
+
+  // 4. Pre-pinned permutation vs partially constrained permutation
+  const pinnedPermMeta = {
+    decisions: {
+      pipeline: {
+        label: "Pipeline",
+        type: "permutation",
+        status: "open",
+        selected: null,
+        items: { a: { label: "A" }, b: { label: "B" }, c: { label: "C" } },
+      },
+    },
+    constraints: ["pipeline.a before pipeline.b", "pipeline.b before pipeline.c"],
+  };
+  const pinnedPermRes = checkStrictPhiViability(pinnedPermMeta);
+  assert.equal(pinnedPermRes.ok, false);
+  assert.ok(pinnedPermRes.violations.some((v) => v.kind === "pinned_permutation" && v.decisionId === "pipeline"));
+
+  const partialPermMeta = {
+    ...pinnedPermMeta,
+    constraints: ["pipeline.a before pipeline.b"],
+  };
+  assert.equal(checkStrictPhiViability(partialPermMeta).ok, true);
+
+  // 5. Dead & tautological <When> guards under Phi alone
+  const whenMeta = {
+    decisions: {
+      mode: {
+        label: "Mode",
+        status: "locked",
+        selected: "fast",
+        options: { fast: { label: "Fast" }, safe: { label: "Safe" } },
+      },
+      cache: {
+        label: "Cache",
+        status: "open",
+        selected: null,
+        options: { redis: { label: "Redis" }, lru: { label: "LRU" } },
+      },
+    },
+    constraints: ["mode == fast <=> cache == redis"],
+  };
+  // Valid contingent guards pass even though `mode` is locked to `fast`!
+  assert.equal(
+    checkStrictPhiViability(whenMeta, [
+      { expression: "mode == fast", line: 10 },
+      { expression: "mode == safe", line: 12 },
+      { expression: "cache == lru", line: 14 },
+    ]).ok,
+    true
+  );
+  // Dead guard: mode == fast && cache == lru is UNSAT under Phi
+  const deadWhenRes = checkStrictPhiViability(whenMeta, [{ expression: "mode == fast && cache == lru", line: 20 }]);
+  assert.equal(deadWhenRes.ok, false);
+  assert.equal(deadWhenRes.violations[0].kind, "dead_when");
+  assert.match(deadWhenRes.violations[0].message, /line 20/);
+
+  // Tautological guard: mode == fast || cache == lru is always true under Phi
+  const tautWhenRes = checkStrictPhiViability(whenMeta, [{ expression: "mode == fast || cache == lru", line: 25 }]);
+  assert.equal(tautWhenRes.ok, false);
+  assert.equal(tautWhenRes.violations[0].kind, "tautological_when");
+  assert.match(tautWhenRes.violations[0].message, /line 25/);
+
+  // Failure paths
+  assert.throws(() => checkStrictPhiViability(/** @type {any} */ (null)), TypeError);
+  assert.throws(() => checkStrictPhiViability(whenMeta, /** @type {any} */ ("bad")), TypeError);
+});
+
+test("computeDesignSpaceCrossProduct, countSatSolutions, and sampleSatAssignments — exact counting, capping, and deterministic diverse sampling (issue #66)", () => {
+  const mixedMeta = {
+    decisions: {
+      auth: {
+        label: "Auth",
+        status: "locked",
+        selected: "jwt",
+        options: { jwt: { label: "JWT" }, mtls: { label: "mTLS" } },
+      },
+      tls: {
+        label: "TLS",
+        type: "boolean",
+        status: "open",
+        selected: null,
+        options: { true: { label: "On" }, false: { label: "Off" } },
+      },
+      replicas: {
+        label: "Replicas",
+        type: "integer",
+        status: "open",
+        selected: null,
+        min: 1,
+        max: 4,
+        step: 1,
+      },
+      stages: {
+        label: "Stages",
+        type: "permutation",
+        status: "open",
+        selected: null,
+        items: { a: { label: "A" }, b: { label: "B" }, c: { label: "C" } },
+      },
+    },
+    constraints: [
+      // Reified/disjunctive constraint to also verify aux variables don't double-count
+      "(auth == mtls) => (tls == true && replicas >= 2)",
+      "stages.a before stages.c",
+    ],
+  };
+
+  // Cross-product: 2 * 2 * 4 * 3! = 96
+  const cp = computeDesignSpaceCrossProduct(mixedMeta.decisions);
+  assert.equal(cp.crossProductSize, 96);
+  assert.equal(cp.crossProductSizeExact, "96");
+  assert.equal(cp.isSafeInteger, true);
+  assert.deepEqual(cp.decisionDomainSizes, { auth: 2, tls: 2, replicas: 4, stages: 6 });
+
+  // Exact feasible count under Phi alone:
+  // stages with a before c: 3 valid orderings out of 6
+  // auth=jwt: 2 (tls) * 4 (replicas) = 8
+  // auth=mtls: 1 (tls=true) * 3 (replicas in {2,3,4}) = 3
+  // Total = (8 + 3) * 3 = 33
+  const fullCount = countSatSolutions(mixedMeta);
+  assert.deepEqual(fullCount, { count: 33, exact: true });
+
+  // Respecting locked auth=jwt: 8 * 3 = 24
+  const lockedCount = countSatSolutions(mixedMeta, { fixedSelections: { auth: "jwt" } });
+  assert.deepEqual(lockedCount, { count: 24, exact: true });
+
+  // Capped maxCount
+  const capped = countSatSolutions(mixedMeta, { maxCount: 10 });
+  assert.deepEqual(capped, { count: 10, exact: false });
+
+  // Deterministic sampling
+  const sampleA = sampleSatAssignments(mixedMeta, { count: 10, seed: 123 });
+  const sampleB = sampleSatAssignments(mixedMeta, { count: 10, seed: 123 });
+  assert.equal(sampleA.length, 10);
+  assert.deepEqual(sampleA, sampleB);
+
+  // Exhaustive sampling when K > |S| collects all 33 distinct valid assignments
+  const allSamples = sampleSatAssignments(mixedMeta, { count: 50, seed: 7 });
+  assert.equal(allSamples.length, 33);
+  const uniqueKeys = new Set(allSamples.map((a) => JSON.stringify(a)));
+  assert.equal(uniqueKeys.size, 33);
+
+  // Verify every sampled assignment actually satisfies all compiled constraints
+  const { domainClauses, constraintRules, pbRules } = compileMdoClauses(mixedMeta);
+  const allClauses = [...domainClauses, ...constraintRules.map((r) => r.literals), ...pbRules];
+  for (const a of allSamples) {
+    assert.equal(solveSatAssignment(mixedMeta.decisions, allClauses, a).satisfiable, true);
+  }
+
+  // Unconstrained permutation + binary numeric counting and sampling
+  const freeMeta = {
+    decisions: {
+      port: { label: "Port", type: "integer", status: "open", selected: null, min: 1, max: 50, step: 1 },
+      order: {
+        label: "Order",
+        type: "permutation",
+        status: "open",
+        selected: null,
+        items: { x: { label: "X" }, y: { label: "Y" }, z: { label: "Z" } },
+      },
+    },
+    constraints: ["port <= 2"],
+  };
+  // 2 valid ports * 3! = 12
+  assert.deepEqual(countSatSolutions(freeMeta), { count: 12, exact: true });
+  const freeSamples = sampleSatAssignments(freeMeta, { count: 20, seed: 99 });
+  assert.equal(freeSamples.length, 12);
+  assert.equal(new Set(freeSamples.map((a) => JSON.stringify(a))).size, 12);
+
+  // UNSAT count and sampling
+  const unsatMeta = {
+    decisions: {
+      a: { label: "A", status: "open", selected: null, options: { x: { label: "X" }, y: { label: "Y" } } },
+    },
+    constraints: ["a == x", "a == y"],
+  };
+  assert.deepEqual(countSatSolutions(unsatMeta), { count: 0, exact: true });
+  assert.deepEqual(sampleSatAssignments(unsatMeta, { count: 5 }), []);
 });
 
