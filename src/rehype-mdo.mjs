@@ -23,6 +23,7 @@ import {
   evaluateValueExpression,
   collectExpressionDecisionIds,
 } from "./when-evaluator.mjs";
+import { renderLatexToHast } from "./remark-math-safe.mjs";
 
 /**
  * @typedef {import("mdast").Root} MdastRoot
@@ -60,6 +61,7 @@ const BLOCK_MDAST_TYPES = new Set([
   "permutationItem",
   "footnoteDefinition",
   "html",
+  "math",
 ]);
 
 /**
@@ -2449,6 +2451,31 @@ export function createMdoToHastHandlers(context) {
     return el;
   }
 
+  /**
+   * @param {MdastToHastState} state
+   * @param {import("./ast-types.d.ts").MathNode} node
+   * @returns {HastElement}
+   */
+  function handleMath(state, node) {
+    const el = renderLatexToHast(node.value, { displayMode: true, block: true });
+    state.patch(node, el);
+    return el;
+  }
+
+  /**
+   * @param {MdastToHastState} state
+   * @param {import("./ast-types.d.ts").InlineMathNode} node
+   * @returns {HastElement}
+   */
+  function handleInlineMath(state, node) {
+    const displayMode = Boolean(
+      node.data && /** @type {Record<string, unknown>} */ (node.data).mdoDisplayMath === true
+    );
+    const el = renderLatexToHast(node.value, { displayMode, block: false });
+    state.patch(node, el);
+    return el;
+  }
+
   return {
     decision: handleDecision,
     choice: handleChoice,
@@ -2457,6 +2484,8 @@ export function createMdoToHastHandlers(context) {
     value: handleValue,
     permutation: handlePermutation,
     permutationItem: handlePermutationItem,
+    math: handleMath,
+    inlineMath: handleInlineMath,
   };
 }
 

@@ -8,6 +8,7 @@
 import { unified } from "unified";
 import remarkParse from "remark-parse";
 import remarkGfm from "remark-gfm";
+import { remarkMathSafe } from "./remark-math-safe.mjs";
 import { parseMdoDocumentWithOffsets } from "./frontmatter.mjs";
 import { parseValueFormat } from "./when-evaluator.mjs";
 
@@ -46,10 +47,10 @@ const PHRASING_CONTAINERS = new Set([
   "linkReference",
   "tableCell",
 ]);
-const SKIP_NODE_TYPES = new Set(["code", "inlineCode", "yaml"]);
+const SKIP_NODE_TYPES = new Set(["code", "inlineCode", "yaml", "math", "inlineMath"]);
 const MDO_TAG_HINT_RE = /<\/?(?:Decision|Choice|When|Constraint|Value|Permutation|Item)\b/;
 
-const subMarkdownProcessor = unified().use(remarkParse).use(remarkGfm);
+const subMarkdownProcessor = unified().use(remarkParse).use(remarkGfm).use(remarkMathSafe);
 
 /**
  * Checks whether a value is a non-null plain object.
@@ -248,6 +249,58 @@ function scanSegments(value, basePoint, mode) {
       const closeIdx = value.indexOf(closer, cursor + tickCount);
       cursor = closeIdx !== -1 ? closeIdx + tickCount : cursor + tickCount;
       continue;
+    }
+
+    // Skip LaTeX math spans (`$$...$$` and currency-safe `$...$`) so MDO tags inside math are ignored.
+    if (value[cursor] === "$" && (cursor === 0 || value[cursor - 1] !== "\\")) {
+      let dollarCount = 1;
+      while (cursor + dollarCount < value.length && value[cursor + dollarCount] === "$") {
+        dollarCount += 1;
+      }
+      if (dollarCount >= 2) {
+        const closer = "$".repeat(dollarCount);
+        const closeIdx = value.indexOf(closer, cursor + dollarCount);
+        if (closeIdx !== -1) {
+          cursor = closeIdx + dollarCount;
+          continue;
+        }
+      } else {
+        const prevCh = cursor > 0 ? value[cursor - 1] : "";
+        const nextCh = cursor + 1 < value.length ? value[cursor + 1] : "";
+        const prevIsDigit = prevCh >= "0" && prevCh <= "9";
+        const nextIsSpace = !nextCh || nextCh === " " || nextCh === "\t" || nextCh === "\n" || nextCh === "\r";
+        if (!prevIsDigit && !nextIsSpace) {
+          let scan = cursor + 1;
+          let matchedEnd = -1;
+          while (scan < value.length) {
+            const ch = value[scan];
+            if (ch === "\\" && scan + 1 < value.length && (value[scan + 1] === "$" || value[scan + 1] === "\\")) {
+              scan += 2;
+              continue;
+            }
+            if (ch === "\n" && scan + 1 < value.length && value[scan + 1] === "\n") {
+              break;
+            }
+            if (ch === "$") {
+              const beforeClose = value[scan - 1];
+              const afterClose = scan + 1 < value.length ? value[scan + 1] : "";
+              const beforeIsSpace =
+                beforeClose === " " || beforeClose === "\t" || beforeClose === "\n" || beforeClose === "\r";
+              const afterIsDigit = afterClose >= "0" && afterClose <= "9";
+              const afterIsDollar = afterClose === "$";
+              if (!beforeIsSpace && !afterIsDigit && !afterIsDollar) {
+                matchedEnd = scan + 1;
+              }
+              break;
+            }
+            scan += 1;
+          }
+          if (matchedEnd !== -1) {
+            cursor = matchedEnd;
+            continue;
+          }
+        }
+      }
     }
 
     if (value[cursor] === "<") {
@@ -702,6 +755,7 @@ function toParagraphPhrasingChildren(nodes) {
       node.type === "strong" ||
       node.type === "delete" ||
       node.type === "inlineCode" ||
+      node.type === "inlineMath" ||
       node.type === "break" ||
       node.type === "html" ||
       node.type === "link" ||
