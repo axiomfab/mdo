@@ -114,7 +114,7 @@ export function discoverMdoFiles(workspaceRoot, options = {}) {
     throw new TypeError("CRITICAL: options must be a non-null plain object.");
   }
 
-  let maxDepth = 4;
+  let maxDepth = 8;
   if (options.maxDepth !== undefined) {
     if (
       typeof options.maxDepth !== "number" ||

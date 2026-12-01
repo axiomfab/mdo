@@ -52,22 +52,23 @@ export function resolveSidecarWorkspace(data, fallbackDir = process.cwd()) {
   }
 
   if (isPlainObject(data)) {
-    const rawCandidate =
-      typeof data.workspacePath === "string" && data.workspacePath.trim()
-        ? data.workspacePath.trim()
-        : typeof data.workspaceUri === "string" && data.workspaceUri.trim()
-          ? data.workspaceUri.trim()
-          : "";
-    if (rawCandidate) {
+    const candidates = [data.workspacePath, data.workspaceUri].filter(
+      (value) => typeof value === "string" && value.trim()
+    );
+    for (const rawCandidate of candidates) {
+      const trimmed = rawCandidate.trim();
       try {
-        const fsCandidate = rawCandidate.startsWith("file:")
-          ? fileURLToPath(rawCandidate)
-          : path.resolve(rawCandidate);
+        const fsCandidate = /^file:/i.test(trimmed)
+          ? fileURLToPath(trimmed)
+          : path.resolve(trimmed);
         if (existsSync(fsCandidate) && statSync(fsCandidate).isDirectory()) {
-          return path.resolve(fsCandidate);
+          const resolved = path.resolve(fsCandidate);
+          return process.platform === "win32"
+            ? resolved.replace(/^([a-z]):\\/, (_, d) => `${d.toUpperCase()}:\\`)
+            : resolved;
         }
       } catch {
-        // Malformed file:// URI falls back safely to resolvedFallback
+        // Malformed file:// URI falls through to next candidate or resolvedFallback
       }
     }
   }
@@ -125,6 +126,36 @@ export function readWorkspaceDocumentPayload(workspaceRoot, requestedRelPath) {
     rawSource,
     files: files.map((entry) => entry.relPath),
   };
+}
+
+/**
+ * Resolves a sidecar `/api/doc` request payload and HTTP status code for a workspace and optional file.
+ * @param {unknown} data
+ * @param {string} [fallbackDir=process.cwd()]
+ * @returns {{ status: number, body: Record<string, unknown> }}
+ */
+export function resolveSidecarDocResponse(data, fallbackDir = process.cwd()) {
+  const ws = resolveSidecarWorkspace(data, fallbackDir);
+  const requestedFile =
+    isPlainObject(data) && typeof data.file === "string" && data.file.trim()
+      ? data.file.trim()
+      : undefined;
+  const payload = readWorkspaceDocumentPayload(ws, requestedFile);
+  if (!payload) {
+    return { status: 404, body: { error: "No .mdo or .opt.md document found." } };
+  }
+  if (requestedFile) {
+    const normalizedRequested = path
+      .relative(ws, path.resolve(ws, requestedFile))
+      .replace(/\\/g, "/");
+    if (payload.file !== normalizedRequested) {
+      return {
+        status: 404,
+        body: { error: `Requested document not found in workspace: ${requestedFile}` },
+      };
+    }
+  }
+  return { status: 200, body: payload };
 }
 
 /**
@@ -216,6 +247,7 @@ if (isSidecar) {
       sidecarMode: true,
       activeFile: payload.file,
       sidecarFiles: payload.files,
+      sidecarWorkspace: payload.workspace,
       hostTheme,
     });
     return new Response(html, {
@@ -254,25 +286,8 @@ if (isSidecar) {
   }, "GET");
 
   app.api("/api/doc", (data) => {
-    const ws = resolveSidecarWorkspace(data);
-    const requestedFile =
-      typeof data?.file === "string" && data.file.trim() ? data.file.trim() : undefined;
-    const payload = readWorkspaceDocumentPayload(ws, requestedFile);
-    if (!payload) {
-      return jsonResponse({ error: "No .mdo or .opt.md document found." }, 404);
-    }
-    if (requestedFile) {
-      const normalizedRequested = path
-        .relative(ws, path.resolve(ws, requestedFile))
-        .replace(/\\/g, "/");
-      if (payload.file !== normalizedRequested) {
-        return jsonResponse(
-          { error: `Requested document not found in workspace: ${requestedFile}` },
-          404
-        );
-      }
-    }
-    return jsonResponse(payload);
+    const { status, body } = resolveSidecarDocResponse(data);
+    return jsonResponse(body, status);
   }, "GET");
 
   app.api("/api/poll", (data) => {

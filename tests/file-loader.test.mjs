@@ -104,21 +104,37 @@ test("discoverMdoFiles and resolveWorkspaceMdo — happy path & failure paths", 
   const outsideDir = fs.mkdtempSync(path.join(os.tmpdir(), "mdo-outside-"));
   try {
     const nestedDir = path.join(tmpDir, "docs");
+    const deepDir = path.join(tmpDir, "experiments", "authoring", "artifacts", "model-a", "task-1");
+    const ignoredDeepDir = path.join(tmpDir, "node_modules", "pkg");
     fs.mkdirSync(nestedDir, { recursive: true });
+    fs.mkdirSync(deepDir, { recursive: true });
+    fs.mkdirSync(ignoredDeepDir, { recursive: true });
     fs.writeFileSync(path.join(tmpDir, "primary.mdo"), "---\ntitle: A\n---\n", "utf8");
     fs.writeFileSync(path.join(nestedDir, "alias.opt.md"), "---\ntitle: B\n---\n", "utf8");
+    fs.writeFileSync(path.join(deepDir, "deep-decision.mdo"), "---\ntitle: Deep\n---\n", "utf8");
+    fs.writeFileSync(path.join(ignoredDeepDir, "ignored.mdo"), "---\ntitle: Ignored\n---\n", "utf8");
     fs.writeFileSync(path.join(tmpDir, "README.md"), "# Ignore plain md\n", "utf8");
     fs.writeFileSync(path.join(tmpDir, "legacy.doc.mdx"), "---\ntitle: Old\n---\n", "utf8");
     fs.writeFileSync(path.join(outsideDir, "secret.mdo"), "---\ntitle: Outside\n---\n", "utf8");
 
     const discovered = discoverMdoFiles(tmpDir);
-    assert.equal(discovered.length, 2);
+    assert.equal(discovered.length, 3);
     assert.deepEqual(
       discovered.map((d) => d.relPath).sort(),
-      ["docs/alias.opt.md", "primary.mdo"]
+      [
+        "docs/alias.opt.md",
+        "experiments/authoring/artifacts/model-a/task-1/deep-decision.mdo",
+        "primary.mdo",
+      ]
     );
     assert.equal(discovered.find((d) => d.relPath === "primary.mdo")?.extension, ".mdo");
     assert.equal(discovered.find((d) => d.relPath === "docs/alias.opt.md")?.extension, ".opt.md");
+    assert.equal(
+      discovered.find(
+        (d) => d.relPath === "experiments/authoring/artifacts/model-a/task-1/deep-decision.mdo"
+      )?.extension,
+      ".mdo"
+    );
 
     // Resolves requested .opt.md and falls back safely for unsupported or traversal paths
     const resolvedAlias = resolveWorkspaceMdo(tmpDir, "docs/alias.opt.md");

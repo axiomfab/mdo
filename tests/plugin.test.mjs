@@ -264,6 +264,85 @@ test("sidecar main.mjs helpers — happy path discovers/reads/saves .mdo & .opt.
       name: "TypeError",
       message: /fallbackDir must be a non-empty string/,
     });
+
+    // Regression (issue #67): Windows file:// URI variants, workspacePath fallback, and /api/doc switching across nested subdirectories
+    const emptyFallbackDir = path.join(tmpDir, "empty-sidecar-cwd");
+    const deepSubDir = path.join(tmpWs, "experiments", "authoring", "artifacts", "model-a", "task-1");
+    fs.mkdirSync(emptyFallbackDir, { recursive: true });
+    fs.mkdirSync(deepSubDir, { recursive: true });
+    fs.writeFileSync(path.join(deepSubDir, "deep-decision.mdo"), sampleMdo, "utf8");
+
+    // 1. file:// URI variants (including Windows percent-encoded drive colon & lowercase drive letter)
+    assert.equal(
+      sidecarMod.resolveSidecarWorkspace({ workspaceUri: wsUri }, emptyFallbackDir),
+      path.resolve(tmpWs)
+    );
+    if (process.platform === "win32") {
+      const encodedDriveUri = wsUri.replace(/^file:\/\/\/([A-Za-z]):/, (_, d) => `file:///${d.toLowerCase()}%3A`);
+      assert.equal(
+        sidecarMod.resolveSidecarWorkspace({ workspaceUri: encodedDriveUri }, emptyFallbackDir),
+        path.resolve(tmpWs)
+      );
+      const lowerDriveUri = wsUri.replace(/^file:\/\/\/([A-Za-z]):/, (_, d) => `file:///${d.toLowerCase()}:`);
+      assert.equal(
+        sidecarMod.resolveSidecarWorkspace({ workspaceUri: lowerDriveUri }, emptyFallbackDir),
+        path.resolve(tmpWs)
+      );
+    }
+
+    // 2. Malformed workspaceUri falls through to valid workspacePath (and vice versa)
+    assert.equal(
+      sidecarMod.resolveSidecarWorkspace(
+        { workspaceUri: "file:///%ZZ-invalid", workspacePath: tmpWs },
+        emptyFallbackDir
+      ),
+      path.resolve(tmpWs)
+    );
+    assert.equal(
+      sidecarMod.resolveSidecarWorkspace(
+        { workspacePath: path.join(tmpDir, "nonexistent-ws"), workspaceUri: wsUri },
+        emptyFallbackDir
+      ),
+      path.resolve(tmpWs)
+    );
+
+    // 3. /api/doc switching across subdirectories with workspacePath when fallbackDir has no .mdo files
+    const switchedDeep = sidecarMod.resolveSidecarDocResponse(
+      {
+        workspacePath: tmpWs,
+        file: "experiments/authoring/artifacts/model-a/task-1/deep-decision.mdo",
+      },
+      emptyFallbackDir
+    );
+    assert.equal(switchedDeep.status, 200);
+    assert.equal(
+      switchedDeep.body.file,
+      "experiments/authoring/artifacts/model-a/task-1/deep-decision.mdo"
+    );
+    assert.equal(switchedDeep.body.workspace, path.resolve(tmpWs));
+
+    const switchedOpt = sidecarMod.resolveSidecarDocResponse(
+      { workspacePath: tmpWs, file: "examples/starter-template.opt.md" },
+      emptyFallbackDir
+    );
+    assert.equal(switchedOpt.status, 200);
+    assert.equal(switchedOpt.body.file, "examples/starter-template.opt.md");
+
+    // Missing workspace params falls back to emptyFallbackDir and returns 404
+    const missingWsRes = sidecarMod.resolveSidecarDocResponse(
+      { file: "examples/starter-template.opt.md" },
+      emptyFallbackDir
+    );
+    assert.equal(missingWsRes.status, 404);
+    assert.equal(missingWsRes.body.error, "No .mdo or .opt.md document found.");
+
+    // Missing requested file inside a valid workspace returns 404
+    const missingFileRes = sidecarMod.resolveSidecarDocResponse(
+      { workspacePath: tmpWs, file: "examples/does-not-exist.mdo" },
+      emptyFallbackDir
+    );
+    assert.equal(missingFileRes.status, 404);
+    assert.match(String(missingFileRes.body.error), /Requested document not found in workspace/);
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }

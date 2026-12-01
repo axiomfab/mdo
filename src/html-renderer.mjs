@@ -108,6 +108,7 @@ function getDisplayFileName(filePath) {
  *   sidecarMode: boolean,
  *   activeFile: string,
  *   sidecarFiles: string[],
+ *   sidecarWorkspace: string,
  *   markdownPreviewConfig: { fontFamily: string | null, fontSize: number | null, lineHeight: number | null }
  * }}
  */
@@ -122,6 +123,7 @@ function validateRendererOptions(options) {
       key !== "sidecarMode" &&
       key !== "activeFile" &&
       key !== "sidecarFiles" &&
+      key !== "sidecarWorkspace" &&
       key !== "markdownPreviewConfig" &&
       key !== "hostTheme"
     ) {
@@ -146,6 +148,9 @@ function validateRendererOptions(options) {
   if (options.activeFile !== undefined && typeof options.activeFile !== "string") {
     throw new TypeError("CRITICAL: options.activeFile must be a string when provided.");
   }
+  if (options.sidecarWorkspace !== undefined && typeof options.sidecarWorkspace !== "string") {
+    throw new TypeError("CRITICAL: options.sidecarWorkspace must be a string when provided.");
+  }
   if (options.hostTheme !== undefined && !isPlainObject(options.hostTheme)) {
     throw new TypeError("CRITICAL: options.hostTheme must be a plain object when provided.");
   }
@@ -169,6 +174,8 @@ function validateRendererOptions(options) {
     sidecarMode: options.sidecarMode === true,
     activeFile: typeof options.activeFile === "string" ? options.activeFile : "",
     sidecarFiles,
+    sidecarWorkspace:
+      typeof options.sidecarWorkspace === "string" ? options.sidecarWorkspace.trim() : "",
     markdownPreviewConfig,
     hostTheme: options.hostTheme,
   };
@@ -360,7 +367,7 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
       return typeof fetch === "function" ? fetch : null;
     }
 
-    async function getSidecarWorkspaceUri() {
+    async function getSidecarWorkspaceUri(timeoutMs) {
       const searchStr = typeof window !== "undefined" && window.location && typeof window.location.search === "string"
         ? window.location.search
         : "";
@@ -368,15 +375,34 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
       const fromUrl = search.get("workspaceUri");
       if (fromUrl) return fromUrl;
       if (typeof window !== "undefined" && window.sidecar && typeof window.sidecar.getWorkspaceUris === "function") {
+        const waitMs = typeof timeoutMs === "number" && timeoutMs > 0 ? timeoutMs : 2500;
         try {
           const uris = await Promise.race([
             window.sidecar.getWorkspaceUris(),
-            new Promise((resolve) => setTimeout(() => resolve(null), 2500))
+            new Promise((resolve) => setTimeout(() => resolve(null), waitMs))
           ]);
-          if (uris && uris.length > 0) return uris[0];
+          if (uris && uris.length > 0 && typeof uris[0] === "string" && uris[0].trim()) {
+            return uris[0].trim();
+          }
         } catch {}
       }
       return "";
+    }
+
+    async function appendSidecarWorkspaceParams(params) {
+      const searchStr = typeof window !== "undefined" && window.location && typeof window.location.search === "string"
+        ? window.location.search
+        : "";
+      const search = new URLSearchParams(searchStr);
+      const fromUrlPath = (search.get("workspacePath") || "").trim();
+      const initialWs = typeof INITIAL.sidecarWorkspace === "string" ? INITIAL.sidecarWorkspace.trim() : "";
+      const workspacePath = fromUrlPath || initialWs;
+      const workspaceUri = await getSidecarWorkspaceUri(workspacePath ? 250 : 2500);
+      const token = search.get("token") || "";
+      if (workspaceUri) params.set("workspaceUri", workspaceUri);
+      if (workspacePath) params.set("workspacePath", workspacePath);
+      if (token) params.set("token", token);
+      return { workspaceUri, workspacePath, token };
     }
 
     function notifyHostSync(baseSource, edits) {
@@ -398,15 +424,8 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
         pendingSidecarSaves += 1;
         return (async () => {
           try {
-            const searchStr = typeof window !== "undefined" && window.location && typeof window.location.search === "string"
-              ? window.location.search
-              : "";
-            const search = new URLSearchParams(searchStr);
-            const wsUri = await getSidecarWorkspaceUri();
-            const token = search.get("token") || "";
             const saveParams = new URLSearchParams();
-            if (wsUri) saveParams.set("workspaceUri", wsUri);
-            if (token) saveParams.set("token", token);
+            const wsParams = await appendSidecarWorkspaceParams(saveParams);
             const saveUrl = "/api/save" + (saveParams.toString() ? "?" + saveParams.toString() : "");
             await fetchFn(saveUrl, {
               method: "POST",
@@ -414,7 +433,8 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
               body: JSON.stringify({
                 file: state.activeFile,
                 content: resolved.content,
-                ...(wsUri ? { workspaceUri: wsUri } : {})
+                ...(wsParams.workspaceUri ? { workspaceUri: wsParams.workspaceUri } : {}),
+                ...(wsParams.workspacePath ? { workspacePath: wsParams.workspacePath } : {})
               })
             });
           } catch (err) {
@@ -2939,15 +2959,8 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
       pendingSidecarSwitches += 1;
       syncSidecarFileUi(nextFile);
       try {
-        const searchStr = typeof window !== "undefined" && window.location && typeof window.location.search === "string"
-          ? window.location.search
-          : "";
-        const search = new URLSearchParams(searchStr);
         const params = new URLSearchParams();
-        const wsUri = await getSidecarWorkspaceUri();
-        if (wsUri) params.set("workspaceUri", wsUri);
-        const token = search.get("token") || "";
-        if (token) params.set("token", token);
+        await appendSidecarWorkspaceParams(params);
         params.set("file", nextFile);
         const res = await fetchFn("/api/doc?" + params.toString(), { cache: "no-store" });
         if (requestSeq !== sidecarSwitchSeq) return;
@@ -2967,6 +2980,9 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
         if (requestSeq !== sidecarSwitchSeq) return;
         if (!payload || typeof payload.rawSource !== "string") {
           throw new Error("Failed to load " + nextFile + ": invalid document payload.");
+        }
+        if (typeof payload.workspace === "string" && payload.workspace.trim()) {
+          INITIAL.sidecarWorkspace = payload.workspace.trim();
         }
         const loadedFile = payload.file || nextFile;
         const applied = applyLoadedViewerSource(loadedFile, payload.rawSource);
@@ -2996,20 +3012,16 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
           const fetchFn = getSidecarFetch();
           if (!fetchFn) return;
           try {
-            const searchStr = typeof window !== "undefined" && window.location && typeof window.location.search === "string"
-              ? window.location.search
-              : "";
-            const search = new URLSearchParams(searchStr);
             const params = new URLSearchParams();
-            const wsUri = await getSidecarWorkspaceUri();
-            if (wsUri) params.set("workspaceUri", wsUri);
-            const token = search.get("token") || "";
-            if (token) params.set("token", token);
+            await appendSidecarWorkspaceParams(params);
             if (state.activeFile) params.set("file", state.activeFile);
             const res = await fetchFn("/api/poll?" + params.toString(), { cache: "no-store" });
             if (!res || !res.ok) return;
             const payload = await res.json();
             if (!payload || pendingSidecarSaves > 0 || pendingSidecarSwitches > 0) return;
+            if (typeof payload.workspace === "string" && payload.workspace.trim()) {
+              INITIAL.sidecarWorkspace = payload.workspace.trim();
+            }
             if (Array.isArray(payload.files)) syncSidecarFileOptions(payload.files);
             if (
               typeof payload.rawSource === "string" &&
@@ -3090,6 +3102,7 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
  *   sidecarMode?: boolean,
  *   activeFile?: string,
  *   sidecarFiles?: string[],
+ *   sidecarWorkspace?: string,
  *   markdownPreviewConfig?: { fontFamily?: string | null, fontSize?: number | null, lineHeight?: number | null }
  * }} [options={}]
  * @returns {string}
@@ -3233,7 +3246,7 @@ export function renderInteractiveHtml(rawSource, options = {}) {
   <div id="menu-backdrop" class="hidden mdo-backdrop"></div>
   <div id="decision-menu" role="dialog" aria-modal="false" class="hidden mdo-popover-surface"></div>
   <div id="option-hover-card" class="hidden mdo-popover-surface"></div>
-  ${renderClientScript({ rawSource, highlightReactiveDefault: opts.highlightReactiveDefault, vscodeWebview: opts.vscodeWebview, sidecarMode: opts.sidecarMode, activeFile: opts.activeFile, sidecarFiles: sidecarSelectFiles }, browserRuntimeBundle)}
+  ${renderClientScript({ rawSource, highlightReactiveDefault: opts.highlightReactiveDefault, vscodeWebview: opts.vscodeWebview, sidecarMode: opts.sidecarMode, activeFile: opts.activeFile, sidecarFiles: sidecarSelectFiles, sidecarWorkspace: opts.sidecarWorkspace }, browserRuntimeBundle)}
 </body>
 </html>`;
 }
