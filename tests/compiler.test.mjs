@@ -604,6 +604,65 @@ test("renderInteractiveHtml sidecarMode VM — file-picker dropdown switches con
   assert.match(elements.get("viewer-file-error-text").textContent, /Requested document not found/);
 });
 
+test("renderInteractiveHtml sidecarMode VM — embeds sidecarWorkspace fallback for /api/doc and /api/save when getWorkspaceUris is empty (issue #67)", async () => {
+  const secondMdo = fs.readFileSync(path.resolve("examples/pcb-sensor-node.mdo"), "utf8");
+  const mockWsPath = "C:\\Users\\marty\\Projects\\demo-ws";
+  const html = renderInteractiveHtml(SAMPLE_MDO, {
+    sidecarMode: true,
+    activeFile: "examples/doc.mdo",
+    sidecarFiles: ["examples/doc.mdo", "nested/sub/pcb-sensor-node.mdo"],
+    sidecarWorkspace: mockWsPath,
+  });
+
+  // Invalid sidecarWorkspace type throws TypeError
+  assert.throws(
+    // @ts-expect-error testing runtime check
+    () => renderInteractiveHtml(SAMPLE_MDO, { sidecarMode: true, sidecarWorkspace: 123 }),
+    { name: "TypeError", message: /options\.sidecarWorkspace must be a string/ }
+  );
+
+  const { ctx } = runViewerScriptInVm(html);
+  /** @type {Array<{ url: string, body?: Record<string, unknown> }>} */
+  const calls = [];
+  ctx.window.sidecar = {
+    getWorkspaceUris: async () => [],
+    fetch: async (url, init) => {
+      calls.push({
+        url,
+        body: init && typeof init.body === "string" ? JSON.parse(init.body) : undefined,
+      });
+      if (url.startsWith("/api/doc?")) {
+        return {
+          ok: true,
+          json: async () => ({
+            workspace: mockWsPath,
+            file: "nested/sub/pcb-sensor-node.mdo",
+            rawSource: secondMdo,
+            files: ["examples/doc.mdo", "nested/sub/pcb-sensor-node.mdo"],
+          }),
+        };
+      }
+      return { ok: true, json: async () => ({ ok: true }) };
+    },
+  };
+
+  await ctx.switchSidecarFile("nested/sub/pcb-sensor-node.mdo");
+  assert.equal(calls.length, 1);
+  const docUrl = new URL("http://localhost" + calls[0].url);
+  assert.equal(docUrl.pathname, "/api/doc");
+  assert.equal(docUrl.searchParams.get("workspacePath"), mockWsPath);
+  assert.equal(docUrl.searchParams.get("file"), "nested/sub/pcb-sensor-node.mdo");
+  assert.match(ctx.document.title, /Low-Power IoT Sensor Node PCB/);
+
+  await ctx.notifyHostSync();
+  assert.equal(calls.length, 2);
+  const saveUrl = new URL("http://localhost" + calls[1].url);
+  assert.equal(saveUrl.pathname, "/api/save");
+  assert.equal(saveUrl.searchParams.get("workspacePath"), mockWsPath);
+  assert.equal(calls[1].body?.workspacePath, mockWsPath);
+  assert.equal(calls[1].body?.file, "nested/sub/pcb-sensor-node.mdo");
+});
+
 test("html-styles & native Markdown preview layout — happy path & failure paths", () => {
   // Happy path: native docked panel, full-bleed Markdown preview typography, and custom preview config
   const html = renderInteractiveHtml(SAMPLE_MDO, {
