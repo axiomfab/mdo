@@ -1926,8 +1926,8 @@ test("PB constraints & CLI solve/strict-validate end-to-end", () => {
     "",
     '<Constraint expr="lang == python => store != rocksdb" />',
     "",
-    '<When expr="10 * (lang == cpp) + 20 * (store == rocksdb) <= 30">',
-    "Within 30-point budget.",
+    '<When expr="10 * (lang == cpp) + 20 * (store == rocksdb) <= 25">',
+    "Within 25-point budget.",
     "</When>",
     "",
   ].join("\n");
@@ -5398,6 +5398,274 @@ Stationary prose paragraph between slot 1 and slot 2.
   // Raw body <Item> order remains untouched until Materialize
   const liveBody = vm.runInContext("liveSource", ctx);
   assert.ok(liveBody.indexOf('<Item id="threat_model">') < liveBody.indexOf('<Item id="rollout">'));
+});
+
+test("CLI validate --strict Phi-only viability checks, SKILL.md template, stats, solve --sample, and batch compile --sample (issue #66)", () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "mdo-issue-66-"));
+  try {
+    // 1. SKILL.md locked-decision template passes `validate --strict` (options pruned by locked auth_mode are still viable under Phi)
+    const skillContent = fs.readFileSync(path.resolve("plugin", "skills", "mdo", "SKILL.md"), "utf8");
+    const mdoBlockMatch = skillContent.match(/```mdo\r?\n([\s\S]*?)\r?\n```/);
+    assert.ok(mdoBlockMatch, "Expected minimal .mdo template block in SKILL.md");
+    const skillTemplatePath = path.join(tmpDir, "skill-template.mdo");
+    fs.writeFileSync(skillTemplatePath, mdoBlockMatch[1], "utf8");
+
+    /** @type {string[]} */
+    const skillLogs = [];
+    const skillVal = runCli(["validate", skillTemplatePath, "--strict"], {
+      stdout: (m) => skillLogs.push(m),
+    });
+    assert.equal(skillVal.command, "validate");
+    assert.match(skillLogs[0], /VALID: 'Service Cache & Auth Decisions'/);
+
+    // 2. Dead option fails `validate --strict` but passes plain `validate`
+    const deadOptPath = path.join(tmpDir, "dead-opt.mdo");
+    fs.writeFileSync(
+      deadOptPath,
+      [
+        "---",
+        'title: "Dead Option Spec"',
+        "decisions:",
+        "  tier:",
+        '    label: "Tier"',
+        "    status: open",
+        "    selected: null",
+        "    options:",
+        "      basic:",
+        '        label: "Basic"',
+        "        attributes: { cost: 10 }",
+        "      enterprise:",
+        '        label: "Enterprise"',
+        "        attributes: { cost: 100 }",
+        "constraints:",
+        '  - "tier.cost <= 50"',
+        "---",
+        'Tier: <Decision id="tier" />',
+        "",
+      ].join("\n"),
+      "utf8"
+    );
+    assert.doesNotThrow(() => runCli(["validate", deadOptPath], { stdout: () => {} }));
+    assert.throws(
+      () => runCli(["validate", deadOptPath, "--strict"], { stdout: () => {} }),
+      /CRITICAL: Strict validation failed.*tier\.enterprise/
+    );
+
+    // 3. Dead boolean polarity, singleton numeric, pinned permutation, dead <When>, tautological <When>
+    const deadBoolPath = path.join(tmpDir, "dead-bool.mdo");
+    fs.writeFileSync(
+      deadBoolPath,
+      [
+        "---",
+        'title: "Dead Bool"',
+        "decisions:",
+        "  tls:",
+        '    label: "TLS"',
+        "    type: boolean",
+        "    status: open",
+        "    selected: null",
+        "constraints:",
+        '  - "tls == true"',
+        "---",
+        'TLS: <Decision id="tls" />',
+        "",
+      ].join("\n"),
+      "utf8"
+    );
+    assert.throws(
+      () => runCli(["validate", deadBoolPath, "--strict"], { stdout: () => {} }),
+      /CRITICAL: Strict validation failed.*tls\.false/
+    );
+
+    const singletonNumPath = path.join(tmpDir, "singleton-num.mdo");
+    fs.writeFileSync(
+      singletonNumPath,
+      [
+        "---",
+        'title: "Singleton Numeric"',
+        "decisions:",
+        "  workers:",
+        '    label: "Workers"',
+        "    type: integer",
+        "    status: open",
+        "    selected: null",
+        "    min: 1",
+        "    max: 16",
+        "constraints:",
+        '  - "workers == 8"',
+        "---",
+        'Workers: <Decision id="workers" />',
+        "",
+      ].join("\n"),
+      "utf8"
+    );
+    assert.throws(
+      () => runCli(["validate", singletonNumPath, "--strict"], { stdout: () => {} }),
+      /CRITICAL: Strict validation failed.*Numeric decision 'workers'/
+    );
+
+    const pinnedPermPath = path.join(tmpDir, "pinned-perm.mdo");
+    fs.writeFileSync(
+      pinnedPermPath,
+      [
+        "---",
+        'title: "Pinned Perm"',
+        "decisions:",
+        "  steps:",
+        '    label: "Steps"',
+        "    type: permutation",
+        "    status: open",
+        "    selected: null",
+        "    items:",
+        "      a: { label: A }",
+        "      b: { label: B }",
+        "      c: { label: C }",
+        "constraints:",
+        '  - "steps.a before steps.b"',
+        '  - "steps.b before steps.c"',
+        "---",
+        'Steps: <Decision id="steps" />',
+        "",
+      ].join("\n"),
+      "utf8"
+    );
+    assert.throws(
+      () => runCli(["validate", pinnedPermPath, "--strict"], { stdout: () => {} }),
+      /CRITICAL: Strict validation failed.*Permutation decision 'steps'/
+    );
+
+    const deadWhenPath = path.join(tmpDir, "dead-when.mdo");
+    fs.writeFileSync(
+      deadWhenPath,
+      [
+        "---",
+        'title: "Dead When"',
+        "decisions:",
+        "  a:",
+        '    label: "A"',
+        "    status: open",
+        "    selected: null",
+        "    options:",
+        "      x: { label: X }",
+        "      y: { label: Y }",
+        "  b:",
+        '    label: "B"',
+        "    status: open",
+        "    selected: null",
+        "    options:",
+        "      p: { label: P }",
+        "      q: { label: Q }",
+        "constraints:",
+        '  - "a == x => b == p"',
+        "---",
+        'Choices: <Decision id="a" /> <Decision id="b" />',
+        '<When expr="a == x && b == q">Dead branch</When>',
+        "",
+      ].join("\n"),
+      "utf8"
+    );
+    assert.throws(
+      () => runCli(["validate", deadWhenPath, "--strict"], { stdout: () => {} }),
+      /CRITICAL: Strict validation failed.*unconditionally dead/
+    );
+
+    const tautWhenPath = path.join(tmpDir, "taut-when.mdo");
+    fs.writeFileSync(
+      tautWhenPath,
+      [
+        "---",
+        'title: "Taut When"',
+        "decisions:",
+        "  a:",
+        '    label: "A"',
+        "    status: open",
+        "    selected: null",
+        "    options:",
+        "      x: { label: X }",
+        "      y: { label: Y }",
+        "  b:",
+        '    label: "B"',
+        "    status: open",
+        "    selected: null",
+        "    options:",
+        "      p: { label: P }",
+        "      q: { label: Q }",
+        "constraints:",
+        '  - "a == x => b == p"',
+        "---",
+        'Choices: <Decision id="a" /> <Decision id="b" />',
+        '<When expr="a == y || b == p">Always true branch</When>',
+        "",
+      ].join("\n"),
+      "utf8"
+    );
+    assert.throws(
+      () => runCli(["validate", tautWhenPath, "--strict"], { stdout: () => {} }),
+      /CRITICAL: Strict validation failed.*unconditionally tautological/
+    );
+
+    // 4. `stats --json` and `--respect-locked` on SKILL.md template (crossProduct=4, feasible=2, lockedFeasible=1)
+    /** @type {string[]} */
+    const statsLogs = [];
+    runCli(["stats", skillTemplatePath, "--json", "--respect-locked"], {
+      stdout: (m) => statsLogs.push(m),
+    });
+    const statsObj = JSON.parse(statsLogs[0]);
+    assert.equal(statsObj.crossProductSize, 4);
+    assert.deepEqual(statsObj.feasibleCount, { count: 2, exact: true });
+    assert.equal(statsObj.pruningRatio, 0.5);
+    assert.deepEqual(statsObj.lockedFeasibleCount, { count: 1, exact: true });
+
+    // 5. `solve --sample=K --json` and batch `compile --sample=K <outDir>`
+    const sampleDocPath = path.resolve("examples", "telemetry-engine.mdo");
+    /** @type {string[]} */
+    const solveSampleLogs = [];
+    runCli(["solve", sampleDocPath, "--sample=5", "--ignore-locked", "--seed=11", "--json"], {
+      stdout: (m) => solveSampleLogs.push(m),
+    });
+    const samplePayload = JSON.parse(solveSampleLogs[0]);
+    assert.equal(samplePayload.satisfiable, true);
+    assert.equal(samplePayload.requested, 5);
+    assert.equal(samplePayload.count, 5);
+    assert.equal(samplePayload.exhaustive, false);
+    assert.equal(new Set(samplePayload.assignments.map((a) => JSON.stringify(a))).size, 5);
+
+    const outDir = path.join(tmpDir, "compiled-variants");
+    /** @type {string[]} */
+    const compileLogs = [];
+    runCli(["compile", sampleDocPath, outDir, "--sample=4", "--ignore-locked", "--seed=11"], {
+      stdout: (m) => compileLogs.push(m),
+    });
+    assert.match(compileLogs[0], /Compiled 4 distinct Markdown variants/);
+    const writtenFiles = fs.readdirSync(outDir).sort();
+    assert.deepEqual(writtenFiles, [
+      "telemetry-engine-001.md",
+      "telemetry-engine-002.md",
+      "telemetry-engine-003.md",
+      "telemetry-engine-004.md",
+    ]);
+    const contents = writtenFiles.map((f) => fs.readFileSync(path.join(outDir, f), "utf8"));
+    for (const md of contents) {
+      assert.doesNotMatch(md, /<Decision\b|<When\b/);
+    }
+    assert.equal(new Set(contents).size, 4);
+
+    // 6. CLI flag failure paths
+    assert.throws(
+      () => runCli(["solve", sampleDocPath, "--sample=0"], { stdout: () => {} }),
+      /CRITICAL: Flag '--sample' must be >= 1/
+    );
+    assert.throws(
+      () => runCli(["stats", sampleDocPath, "--max-count=abc"], { stdout: () => {} }),
+      /CRITICAL: Invalid integer value/
+    );
+    assert.throws(
+      () => runCli(["compile", sampleDocPath, "--sample=2"], { stdout: () => {} }),
+      /CRITICAL: 'compile --sample=<K>' requires an explicit <outputDir>/
+    );
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
 });
 
 

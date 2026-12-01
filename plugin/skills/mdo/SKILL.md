@@ -183,16 +183,21 @@ Always run `validate` immediately after creating or editing any `.mdo` or `.opt.
 
 - **Validate documents (POSIX/bash):**
   ```bash
-  node "$HOME/.gemini/config/plugins/mdo/skills/mdo/scripts/mdo-cli.mjs" validate <doc.mdo|doc.opt.md|dir>
+  node "$HOME/.gemini/config/plugins/mdo/skills/mdo/scripts/mdo-cli.mjs" validate <doc.mdo|doc.opt.md|dir> [--strict]
   ```
 - **Validate documents (Windows PowerShell):**
   ```powershell
-  node "$env:USERPROFILE/.gemini/config/plugins/mdo/skills/mdo/scripts/mdo-cli.mjs" validate <doc.mdo|doc.opt.md|dir>
+  node "$env:USERPROFILE/.gemini/config/plugins/mdo/skills/mdo/scripts/mdo-cli.mjs" validate <doc.mdo|doc.opt.md|dir> [--strict]
   ```
+  - Use `--strict` to enforce both active satisfiability ($\Phi \land \sigma$, zero conflicts) and unconditional ($\Phi$-only, ignoring `selected`/`locked`) viability: every `select`/`boolean` option is satisfiable, every numeric decision has $\ge 2$ feasible values, no `permutation` is pre-pinned to 1 ordering, and no `<When>` guard is always false or always true.
+- **Inspect design-space cardinality & feasible count:**
+  `node "<SKILL_DIR>/scripts/mdo-cli.mjs" stats <doc.mdo|doc.opt.md> [--json] [--max-count=100000] [--respect-locked]`
+- **Solve or sample $K$ distinct valid configurations:**
+  `node "<SKILL_DIR>/scripts/mdo-cli.mjs" solve <doc.mdo|doc.opt.md> [--keep-selected] [--ignore-locked] [--sample=<K>] [--seed=<N>] [--json]`
 - **Materialize locked or specified decisions via exact source offsets:**
   `node "<SKILL_DIR>/scripts/mdo-cli.mjs" materialize <doc.mdo|doc.opt.md> [output] [--ids=id1,id2]`
-- **Compile resolved document + Decision Records to plain `.md`:**
-  `node "<SKILL_DIR>/scripts/mdo-cli.mjs" compile <doc.mdo|doc.opt.md> [output.md] [--allow-open]`
+- **Compile resolved document (or batch-compile $K$ sampled variants) to plain `.md`:**
+  `node "<SKILL_DIR>/scripts/mdo-cli.mjs" compile <doc.mdo|doc.opt.md> [output.md|outputDir] [--allow-open] [--sample=<K>] [--seed=<N>] [--ignore-locked]`
 - **Render standalone interactive HTML explorer:**
   `node "<SKILL_DIR>/scripts/mdo-cli.mjs" render-html <doc.mdo|doc.opt.md> <output.html>`
 

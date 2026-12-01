@@ -4994,3 +4994,1078 @@ export function canLockDecision(metadata, decisionId, candidateOptionId) {
   }
   return { canLock: true, reason: null };
 }
+
+/**
+ * Computes exact factorial `n!` as a `BigInt` for non-negative integer `n`.
+ * @param {number} n
+ * @returns {bigint}
+ */
+function factorialBigInt(n) {
+  let acc = 1n;
+  for (let i = 2; i <= n; i += 1) {
+    acc *= BigInt(i);
+  }
+  return acc;
+}
+
+/**
+ * Deterministic 32-bit PRNG (Mulberry32) for reproducible design-space sampling.
+ * @param {number} seed
+ * @returns {() => number}
+ */
+function createSeededRng(seed) {
+  let state = (seed | 0) >>> 0;
+  return () => {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(state ^ (state >>> 15), 1 | state);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/**
+ * Returns a deterministically shuffled copy of `items` using `rng`.
+ * @template T
+ * @param {readonly T[]} items
+ * @param {() => number} rng
+ * @returns {T[]}
+ */
+function shuffleWithRng(items, rng) {
+  const copy = [...items];
+  for (let i = copy.length - 1; i > 0; i -= 1) {
+    const j = Math.floor(rng() * (i + 1));
+    const tmp = copy[i];
+    copy[i] = copy[j];
+    copy[j] = tmp;
+  }
+  return copy;
+}
+
+/**
+ * Advances an index array `perm` (`0..N-1`) in place to its next lexicographic permutation.
+ * @param {number[]} perm
+ * @returns {boolean} `false` when already at the final permutation
+ */
+function nextLexPermutation(perm) {
+  let i = perm.length - 2;
+  while (i >= 0 && perm[i] >= perm[i + 1]) {
+    i -= 1;
+  }
+  if (i < 0) return false;
+  let j = perm.length - 1;
+  while (perm[j] <= perm[i]) {
+    j -= 1;
+  }
+  const tmp = perm[i];
+  perm[i] = perm[j];
+  perm[j] = tmp;
+  let left = i + 1;
+  let right = perm.length - 1;
+  while (left < right) {
+    const t = perm[left];
+    perm[left] = perm[right];
+    perm[right] = t;
+    left += 1;
+    right -= 1;
+  }
+  return true;
+}
+
+/**
+ * Computes the canonical deduplication key for a complete decision assignment.
+ * @param {Record<string, string | number | string[]>} assignment
+ * @param {string[]} decisionIds
+ * @returns {string}
+ */
+function buildAssignmentKey(assignment, decisionIds) {
+  return decisionIds
+    .map((id) => {
+      const val = assignment[id];
+      return Array.isArray(val) ? `${id}=[${val.join(",")}]` : `${id}=${String(val)}`;
+    })
+    .join("|");
+}
+
+/**
+ * Normalizes a partial `fixedSelections` map for `countSatSolutions` / `sampleSatAssignments`,
+ * returning `null` if any fixed value is outside its decision's domain.
+ * @param {Record<string, any>} decisions
+ * @param {Record<string, string | number | boolean | string[] | null> | undefined} fixedSelections
+ * @returns {Record<string, string | number | string[] | null> | null}
+ */
+function normalizeFixedSelectionsForSolver(decisions, fixedSelections) {
+  if (fixedSelections !== undefined && !satIsPlainObject(fixedSelections)) {
+    throw new TypeError("CRITICAL: fixedSelections must be a plain object when provided.");
+  }
+  /** @type {Record<string, string | number | string[] | null>} */
+  const normalized = {};
+  if (fixedSelections) {
+    for (const key of Object.keys(fixedSelections)) {
+      if (!Object.prototype.hasOwnProperty.call(decisions, key)) {
+        throw new Error(`CRITICAL: fixedSelections references unknown decision '${key}'.`);
+      }
+    }
+  }
+  for (const [id, dec] of Object.entries(decisions)) {
+    const raw = fixedSelections && Object.prototype.hasOwnProperty.call(fixedSelections, id)
+      ? fixedSelections[id]
+      : null;
+    if (raw === null || raw === undefined) {
+      normalized[id] = null;
+      continue;
+    }
+    if (isPermutationDecision(dec)) {
+      if (!isValidPermutationSelection(dec, raw)) {
+        return null;
+      }
+      normalized[id] = [...raw];
+      continue;
+    }
+    if (isNumericDecision(dec)) {
+      const numVal = typeof raw === "number" ? raw : typeof raw === "string" && raw.trim() !== "" ? Number(raw) : NaN;
+      if (!isNumericDecisionValueValid(dec, numVal)) {
+        return null;
+      }
+      normalized[id] = cleanNumericScalar(numVal);
+      continue;
+    }
+    if (dec.type === "boolean" && typeof raw === "boolean") {
+      normalized[id] = raw ? "true" : "false";
+      continue;
+    }
+    if (
+      typeof raw !== "string" ||
+      !satIsPlainObject(dec.options) ||
+      !Object.prototype.hasOwnProperty.call(dec.options, raw)
+    ) {
+      return null;
+    }
+    normalized[id] = raw;
+  }
+  return normalized;
+}
+
+/**
+ * Checks unconditional (Phi-only, sigma = empty) viability of every decision option, numeric range,
+ * permutation ordering, and `<When>` guard expression under global constraints alone.
+ * Ignores `selected` and `status: locked` so human-locked pruning never triggers false positives.
+ * @param {{ decisions: Record<string, any>, constraints?: string[] }} metadata
+ * @param {Array<{ expression: string, line?: number }>} [whenGuards=[]]
+ * @param {{ failFast?: boolean }} [options={}]
+ * @returns {{
+ *   ok: boolean,
+ *   violations: Array<{
+ *     kind: "unsatisfiable" | "dead_option" | "singleton_numeric" | "pinned_permutation" | "dead_when" | "tautological_when",
+ *     decisionId?: string,
+ *     optionId?: string,
+ *     expression?: string,
+ *     line?: number,
+ *     message: string
+ *   }>
+ * }}
+ */
+export function checkStrictPhiViability(metadata, whenGuards = [], options = {}) {
+  if (!satIsPlainObject(metadata) || !satIsPlainObject(metadata.decisions)) {
+    throw new TypeError("CRITICAL: checkStrictPhiViability requires metadata with a decisions object.");
+  }
+  if (!Array.isArray(whenGuards)) {
+    throw new TypeError("CRITICAL: checkStrictPhiViability requires whenGuards to be an array.");
+  }
+  if (!satIsPlainObject(options)) {
+    throw new TypeError("CRITICAL: checkStrictPhiViability options must be a plain object.");
+  }
+  const failFast = options.failFast === true;
+
+  const decisions = metadata.decisions;
+  const decisionIds = Object.keys(decisions);
+  const { domainClauses, constraintRules, pbRules } = compileMdoClauses(metadata);
+  const allConstraints = [
+    ...domainClauses,
+    ...constraintRules.map((r) => r.literals),
+    ...pbRules,
+  ];
+
+  /** @type {Record<string, null>} */
+  const emptySelections = {};
+  for (const id of decisionIds) {
+    emptySelections[id] = null;
+  }
+
+  /** @type {Array<{ kind: "unsatisfiable" | "dead_option" | "singleton_numeric" | "pinned_permutation" | "dead_when" | "tautological_when", decisionId?: string, optionId?: string, expression?: string, line?: number, message: string }>} */
+  const violations = [];
+
+  const baseSat = solveSatAssignment(decisions, allConstraints, emptySelections);
+  if (!baseSat.satisfiable || !baseSat.assignment) {
+    violations.push({
+      kind: "unsatisfiable",
+      message: "Global constraints are unsatisfiable (no valid configuration exists under Phi alone).",
+    });
+    return { ok: false, violations };
+  }
+
+  // 1. Categorical `select` / `choice` & `boolean` — no unconditionally dead options
+  /** @type {Map<string, Set<string>>} */
+  const confirmedOptions = new Map();
+  for (const id of decisionIds) {
+    if (!isNumericDecision(decisions[id]) && !isPermutationDecision(decisions[id])) {
+      confirmedOptions.set(id, new Set());
+    }
+  }
+
+  const recordCategoricalWitness = (/** @type {Record<string, string | number | string[]> | null} */ witness) => {
+    if (!witness) return;
+    for (const [id, confirmed] of confirmedOptions.entries()) {
+      const val = witness[id];
+      if (typeof val === "string") {
+        confirmed.add(val);
+      }
+    }
+  };
+  recordCategoricalWitness(baseSat.assignment);
+
+  for (const id of decisionIds) {
+    const dec = decisions[id];
+    if (isNumericDecision(dec) || isPermutationDecision(dec)) {
+      continue;
+    }
+    const optIds = satIsPlainObject(dec.options)
+      ? Object.keys(dec.options)
+      : dec.type === "boolean"
+        ? ["true", "false"]
+        : [];
+    const confirmed = /** @type {Set<string>} */ (confirmedOptions.get(id));
+    for (const optId of optIds) {
+      if (confirmed.has(optId)) {
+        continue;
+      }
+      const probe = solveSatAssignment(decisions, allConstraints, {
+        ...emptySelections,
+        [id]: optId,
+      });
+      if (probe.satisfiable) {
+        recordCategoricalWitness(probe.assignment);
+        confirmed.add(optId);
+      } else {
+        violations.push({
+          kind: "dead_option",
+          decisionId: id,
+          optionId: optId,
+          message: `Option '${id}.${optId}' is unconditionally dead under global constraints; check constraints referencing '${id}'.`,
+        });
+        if (failFast) {
+          return { ok: false, violations };
+        }
+      }
+    }
+  }
+
+  // 2. Bounded `integer` / `number` — non-singleton feasible domain (>= 2 values)
+  for (const id of decisionIds) {
+    if (!isNumericDecision(decisions[id])) {
+      continue;
+    }
+    const bounds = computeFeasibleNumericBounds(decisions, allConstraints, id, emptySelections);
+    if (!bounds || bounds.min === bounds.max) {
+      const detail = bounds ? String(bounds.min) : "none";
+      violations.push({
+        kind: "singleton_numeric",
+        decisionId: id,
+        message: `Numeric decision '${id}' collapses to a single feasible value (${detail}) under global constraints; check constraints referencing '${id}'.`,
+      });
+      if (failFast) {
+        return { ok: false, violations };
+      }
+    }
+  }
+
+  // 3. `permutation` — not unconditionally pre-pinned to 1 fixed ordering
+  /** @type {Set<string>} */
+  const referencedPermDecisionSet = new Set();
+  for (const r of constraintRules) {
+    for (const lit of r.literals) {
+      const p = parsePermRowId(lit.decisionId);
+      if (p) referencedPermDecisionSet.add(p.decisionId);
+    }
+  }
+  for (const pbRule of pbRules) {
+    for (const id of pbRule.involvedDecisions) {
+      if (isPermutationDecision(decisions[id])) {
+        referencedPermDecisionSet.add(id);
+      }
+    }
+  }
+
+  for (const id of decisionIds) {
+    if (!isPermutationDecision(decisions[id])) {
+      continue;
+    }
+    const dec = decisions[id];
+    const items = satIsPlainObject(dec.items) ? dec.items : {};
+    const itemIds = Object.keys(items);
+    const permBounds = computeFeasiblePermutationBounds(
+      decisions,
+      allConstraints,
+      id,
+      emptySelections,
+      referencedPermDecisionSet.has(id)
+    );
+    if (!permBounds || Object.keys(permBounds.pinnedPositions).length === itemIds.length) {
+      const forcedDetail = permBounds ? ` ([${permBounds.suggestedOrder.join(", ")}])` : "";
+      violations.push({
+        kind: "pinned_permutation",
+        decisionId: id,
+        message: `Permutation decision '${id}' is unconditionally pinned to a single ordering${forcedDetail} under global constraints; check constraints referencing '${id}'.`,
+      });
+      if (failFast) {
+        return { ok: false, violations };
+      }
+    }
+  }
+
+  // 4. `<When expr=g>` regions — no unconditionally dead (always false) or tautological (always true) guards
+  /** @type {Set<string>} */
+  const seenWhenExprs = new Set();
+  for (const entry of whenGuards) {
+    if (!satIsPlainObject(entry) || typeof entry.expression !== "string" || !entry.expression.trim()) {
+      throw new TypeError("CRITICAL: Each whenGuards entry must have a non-empty string 'expression'.");
+    }
+    const expr = entry.expression.trim();
+    if (seenWhenExprs.has(expr)) {
+      continue;
+    }
+    seenWhenExprs.add(expr);
+    const line = typeof entry.line === "number" ? entry.line : undefined;
+    const lineTag = line !== undefined ? ` (line ${line})` : "";
+
+    const ast = parseConstraintExpr(expr, decisions);
+    const posCompiled = compileAstConstraints(ast, "__strict_when_pos", decisions);
+    const canBeTrue = solveSatAssignment(
+      decisions,
+      [...allConstraints, posCompiled],
+      emptySelections
+    ).satisfiable;
+    if (!canBeTrue) {
+      violations.push({
+        kind: "dead_when",
+        expression: expr,
+        ...(line !== undefined ? { line } : {}),
+        message: `<When expr="${expr}">${lineTag} is unconditionally dead (always false under global constraints).`,
+      });
+      if (failFast) {
+        return { ok: false, violations };
+      }
+      continue;
+    }
+
+    const negCompiled = compileAstConstraints({ type: "not", child: ast }, "__strict_when_neg", decisions);
+    const canBeFalse = solveSatAssignment(
+      decisions,
+      [...allConstraints, negCompiled],
+      emptySelections
+    ).satisfiable;
+    if (!canBeFalse) {
+      violations.push({
+        kind: "tautological_when",
+        expression: expr,
+        ...(line !== undefined ? { line } : {}),
+        message: `<When expr="${expr}">${lineTag} is unconditionally tautological (always true under global constraints); move content to plain prose.`,
+      });
+      if (failFast) {
+        return { ok: false, violations };
+      }
+    }
+  }
+
+  return {
+    ok: violations.length === 0,
+    violations,
+  };
+}
+
+/**
+ * Computes the exact unconstrained design-space cross-product size `|Omega_x| = prod_v |Omega_v|`
+ * across `select`/`choice` (m), `boolean` (2), `integer`/`number` (m), and `permutation` (N!) decisions.
+ * @param {Record<string, any>} decisions
+ * @returns {{
+ *   crossProductSize: number,
+ *   crossProductSizeExact: string,
+ *   isSafeInteger: boolean,
+ *   decisionDomainSizes: Record<string, number>
+ * }}
+ */
+export function computeDesignSpaceCrossProduct(decisions) {
+  if (!satIsPlainObject(decisions)) {
+    throw new TypeError("CRITICAL: computeDesignSpaceCrossProduct requires a decisions object.");
+  }
+  /** @type {Record<string, number>} */
+  const decisionDomainSizes = {};
+  let productBig = 1n;
+
+  for (const [id, dec] of Object.entries(decisions)) {
+    if (!satIsPlainObject(dec)) {
+      throw new TypeError(`CRITICAL: Invalid decision definition for '${id}'.`);
+    }
+    let size;
+    if (isPermutationDecision(dec)) {
+      const count = satIsPlainObject(dec.items) ? Object.keys(dec.items).length : 0;
+      size = Number(factorialBigInt(count));
+    } else if (isNumericDecision(dec)) {
+      size = getNumericDomainInfo(dec).count;
+    } else if (dec.type === "boolean") {
+      size = 2;
+    } else {
+      size = satIsPlainObject(dec.options) ? Object.keys(dec.options).length : 0;
+    }
+    decisionDomainSizes[id] = size;
+    productBig *= BigInt(size);
+  }
+
+  return {
+    crossProductSize: Number(productBig),
+    crossProductSizeExact: productBig.toString(),
+    isSafeInteger: productBig <= BigInt(Number.MAX_SAFE_INTEGER),
+    decisionDomainSizes,
+  };
+}
+
+/**
+ * Counts exact SAT+PB feasible configurations `|S(Phi)|` (or `|S(Phi /\ fixedSelections)|`)
+ * up to `maxCount` (default `100_000`), factoring out unconstrained decisions in O(1) and
+ * projecting out auxiliary Tseitin variables so each distinct decision assignment is counted once.
+ * @param {{ decisions: Record<string, any>, constraints?: string[] }} metadata
+ * @param {{
+ *   fixedSelections?: Record<string, string | number | boolean | string[] | null>,
+ *   maxCount?: number
+ * }} [options={}]
+ * @returns {{ count: number, exact: boolean }}
+ */
+export function countSatSolutions(metadata, options = {}) {
+  if (!satIsPlainObject(metadata) || !satIsPlainObject(metadata.decisions)) {
+    throw new TypeError("CRITICAL: countSatSolutions requires metadata with a decisions object.");
+  }
+  if (!satIsPlainObject(options)) {
+    throw new TypeError("CRITICAL: countSatSolutions options must be a plain object.");
+  }
+  const maxCount = options.maxCount !== undefined ? options.maxCount : 100_000;
+  if (!Number.isSafeInteger(maxCount) || maxCount < 1) {
+    throw new TypeError("CRITICAL: options.maxCount must be a positive safe integer.");
+  }
+
+  const decisions = metadata.decisions;
+  const decisionIds = Object.keys(decisions);
+  const normalizedFixed = normalizeFixedSelectionsForSolver(decisions, options.fixedSelections);
+  if (!normalizedFixed) {
+    return { count: 0, exact: true };
+  }
+
+  const { decisionDomainSizes } = computeDesignSpaceCrossProduct(decisions);
+  const { constraintRules, pbRules } = compileMdoClauses(metadata);
+
+  /** @type {Set<string>} */
+  const constrainedIds = new Set();
+  for (const r of constraintRules) {
+    for (const lit of r.literals) {
+      if (typeof lit.decisionId === "string") {
+        const p = parsePermRowId(lit.decisionId);
+        constrainedIds.add(p ? p.decisionId : lit.decisionId);
+      }
+      if (typeof lit.auxVar === "string") {
+        const b = parseBitAuxVar(lit.auxVar);
+        if (b) constrainedIds.add(b.decisionId);
+      }
+    }
+  }
+  for (const pbRule of pbRules) {
+    for (const id of pbRule.involvedDecisions) {
+      constrainedIds.add(id);
+    }
+  }
+
+  let freeMultiplier = 1n;
+  /** @type {Record<string, any>} */
+  const constrainedDecisions = {};
+  /** @type {Record<string, string | number | string[] | null>} */
+  const constrainedFixed = {};
+
+  for (const id of decisionIds) {
+    if (constrainedIds.has(id)) {
+      constrainedDecisions[id] = decisions[id];
+      constrainedFixed[id] = normalizedFixed[id];
+    } else if (normalizedFixed[id] === null) {
+      freeMultiplier *= BigInt(decisionDomainSizes[id]);
+    }
+  }
+
+  if (freeMultiplier === 0n) {
+    return { count: 0, exact: true };
+  }
+
+  if (Object.keys(constrainedDecisions).length === 0) {
+    if (freeMultiplier > BigInt(maxCount)) {
+      return { count: maxCount, exact: false };
+    }
+    return { count: Number(freeMultiplier), exact: true };
+  }
+
+  const subCompiled = compileMdoClauses({
+    decisions: constrainedDecisions,
+    constraints: metadata.constraints || [],
+  });
+  const subConstraints = [
+    ...subCompiled.domainClauses,
+    ...subCompiled.constraintRules.map((r) => r.literals),
+    ...subCompiled.pbRules,
+  ];
+
+  const prepared = preparePbSolverState(constrainedDecisions, subConstraints, constrainedFixed);
+  if (!prepared) {
+    return { count: 0, exact: true };
+  }
+
+  const {
+    solverVarIds,
+    numericDomains,
+    binaryDecisionIds,
+    auxVars,
+    propagate,
+  } = prepared;
+
+  const maxCountBig = BigInt(maxCount);
+  const stopThreshold = Number(maxCountBig / freeMultiplier) + 1;
+  let constrainedCount = 0;
+
+  /**
+   * Existential projection check over remaining unassigned auxiliary Tseitin variables so
+   * a single decision assignment is never double-counted.
+   * @param {Record<string, string | null>} assigned
+   * @param {Record<string, string[]>} viable
+   * @param {Record<string, boolean | null>} aux
+   * @param {Record<string, { loIdx: number, hiIdx: number }>} numBounds
+   * @returns {boolean}
+   */
+  function hasAuxCompletion(assigned, viable, aux, numBounds) {
+    const localAssigned = { ...assigned };
+    /** @type {Record<string, string[]>} */
+    const localViable = {};
+    for (const id of solverVarIds) {
+      localViable[id] = [...viable[id]];
+    }
+    /** @type {Record<string, { loIdx: number, hiIdx: number }>} */
+    const localBounds = {};
+    for (const id of binaryDecisionIds) {
+      localBounds[id] = { loIdx: numBounds[id].loIdx, hiIdx: numBounds[id].hiIdx };
+    }
+    const localAux = { ...aux };
+
+    if (!propagate(localAssigned, localViable, localAux, localBounds)) {
+      return false;
+    }
+    const nextAux = auxVars.find((v) => localAux[v] === null);
+    if (!nextAux) {
+      return true;
+    }
+    for (const val of [false, true]) {
+      localAux[nextAux] = val;
+      if (hasAuxCompletion(localAssigned, localViable, localAux, localBounds)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * @param {Record<string, string | null>} assigned
+   * @param {Record<string, string[]>} viable
+   * @param {Record<string, boolean | null>} aux
+   * @param {Record<string, { loIdx: number, hiIdx: number }>} numBounds
+   * @returns {void}
+   */
+  function countSearch(assigned, viable, aux, numBounds) {
+    if (constrainedCount >= stopThreshold) {
+      return;
+    }
+    const localAssigned = { ...assigned };
+    /** @type {Record<string, string[]>} */
+    const localViable = {};
+    for (const id of solverVarIds) {
+      localViable[id] = [...viable[id]];
+    }
+    /** @type {Record<string, { loIdx: number, hiIdx: number }>} */
+    const localBounds = {};
+    for (const id of binaryDecisionIds) {
+      localBounds[id] = { loIdx: numBounds[id].loIdx, hiIdx: numBounds[id].hiIdx };
+    }
+    const localAux = { ...aux };
+
+    if (!propagate(localAssigned, localViable, localAux, localBounds)) {
+      return;
+    }
+
+    let nextId = null;
+    let bestDomainSize = Infinity;
+    for (const id of solverVarIds) {
+      if (localAssigned[id] === null) {
+        const dom = numericDomains[id];
+        const len =
+          dom && dom.encoding === "binary"
+            ? localBounds[id].hiIdx - localBounds[id].loIdx + 1
+            : localViable[id].length;
+        if (len < bestDomainSize) {
+          bestDomainSize = len;
+          nextId = id;
+          if (len <= 1) break;
+        }
+      }
+    }
+
+    if (nextId === null) {
+      const nextAux = auxVars.find((v) => localAux[v] === null);
+      if (!nextAux || hasAuxCompletion(localAssigned, localViable, localAux, localBounds)) {
+        constrainedCount += 1;
+      }
+      return;
+    }
+
+    const nextDom = numericDomains[nextId];
+    if (nextDom && nextDom.encoding === "binary") {
+      let splitBit = -1;
+      for (let k = nextDom.bitCount - 1; k >= 0; k -= 1) {
+        if (localAux[makeBitAuxVar(nextId, k)] === null) {
+          splitBit = k;
+          break;
+        }
+      }
+      if (splitBit >= 0) {
+        const bitVar = makeBitAuxVar(nextId, splitBit);
+        for (const bitVal of [false, true]) {
+          if (constrainedCount >= stopThreshold) return;
+          countSearch(localAssigned, localViable, { ...localAux, [bitVar]: bitVal }, localBounds);
+        }
+        return;
+      }
+    }
+
+    for (const optId of localViable[nextId]) {
+      if (constrainedCount >= stopThreshold) return;
+      countSearch(
+        { ...localAssigned, [nextId]: optId },
+        { ...localViable, [nextId]: [optId] },
+        localAux,
+        localBounds
+      );
+    }
+  }
+
+  countSearch(prepared.initAssigned, prepared.initViable, prepared.initAux, prepared.initNumBounds);
+
+  if (constrainedCount >= stopThreshold) {
+    return { count: maxCount, exact: false };
+  }
+  const totalBig = BigInt(constrainedCount) * freeMultiplier;
+  if (totalBig > maxCountBig) {
+    return { count: maxCount, exact: false };
+  }
+  return { count: Number(totalBig), exact: true };
+}
+
+/**
+ * Samples up to `count` distinct valid configurations from `S(Phi)` (or `S(Phi /\ fixedSelections)`)
+ * using deterministic seeded diverse DPLL probing with systematic enumeration fallback so small spaces
+ * always return all `min(count, |S|)` distinct solutions.
+ * @param {{ decisions: Record<string, any>, constraints?: string[] }} metadata
+ * @param {{
+ *   count: number,
+ *   fixedSelections?: Record<string, string | number | boolean | string[] | null>,
+ *   seed?: number
+ * }} options
+ * @returns {Array<Record<string, string | number | string[]>>}
+ */
+export function sampleSatAssignments(metadata, options) {
+  if (!satIsPlainObject(metadata) || !satIsPlainObject(metadata.decisions)) {
+    throw new TypeError("CRITICAL: sampleSatAssignments requires metadata with a decisions object.");
+  }
+  if (!satIsPlainObject(options)) {
+    throw new TypeError("CRITICAL: sampleSatAssignments requires an options object.");
+  }
+  const targetCount = options.count;
+  if (!Number.isSafeInteger(targetCount) || targetCount < 1) {
+    throw new TypeError("CRITICAL: options.count must be a positive safe integer.");
+  }
+  const seed = options.seed !== undefined ? options.seed : 42;
+  if (typeof seed !== "number" || !Number.isFinite(seed)) {
+    throw new TypeError("CRITICAL: options.seed must be a finite number.");
+  }
+
+  const decisions = metadata.decisions;
+  const decisionIds = Object.keys(decisions);
+  const normalizedFixed = normalizeFixedSelectionsForSolver(decisions, options.fixedSelections);
+  if (!normalizedFixed) {
+    return [];
+  }
+
+  const { domainClauses, constraintRules, pbRules } = compileMdoClauses(metadata);
+  const allConstraints = [
+    ...domainClauses,
+    ...constraintRules.map((r) => r.literals),
+    ...pbRules,
+  ];
+
+  const prepared = preparePbSolverState(decisions, allConstraints, normalizedFixed);
+  if (!prepared) {
+    return [];
+  }
+
+  const {
+    solverVarIds,
+    numericDomains,
+    binaryDecisionIds,
+    inactivePermutations,
+    activePermutations,
+    auxVars,
+    propagate,
+  } = prepared;
+
+  /** @type {Map<string, { itemIds: string[], rowIds: string[], count: number }>} */
+  const activePermMap = new Map();
+  for (const p of activePermutations) {
+    activePermMap.set(p.decisionId, p);
+  }
+
+  const freeInactivePermIds = Object.keys(inactivePermutations).filter(
+    (id) => normalizedFixed[id] === null
+  );
+
+  /** @type {Array<Record<string, string | number | string[]>>} */
+  const results = [];
+  /** @type {Set<string>} */
+  const seen = new Set();
+
+  /**
+   * Builds a complete assignment object from solver leaf state and an inactive-permutation map.
+   * @param {Record<string, string | null>} localAssigned
+   * @param {Record<string, string[]>} inactivePermValues
+   * @returns {Record<string, string | number | string[]>}
+   */
+  const materializeLeaf = (localAssigned, inactivePermValues) => {
+    /** @type {Record<string, string | number | string[]>} */
+    const complete = {};
+    for (const id of decisionIds) {
+      if (isPermutationDecision(decisions[id])) {
+        if (Object.prototype.hasOwnProperty.call(inactivePermValues, id)) {
+          complete[id] = [...inactivePermValues[id]];
+        } else {
+          const permInfo = /** @type {{ itemIds: string[], rowIds: string[], count: number }} */ (
+            activePermMap.get(id)
+          );
+          /** @type {string[]} */
+          const permOrder = new Array(permInfo.count);
+          for (let i = 0; i < permInfo.count; i += 1) {
+            const slotIdx = Number(localAssigned[permInfo.rowIds[i]]) - 1;
+            permOrder[slotIdx] = permInfo.itemIds[i];
+          }
+          complete[id] = permOrder;
+        }
+        continue;
+      }
+      const rawVal = /** @type {string} */ (localAssigned[id]);
+      complete[id] = numericDomains[id] ? cleanNumericScalar(Number(rawVal)) : rawVal;
+    }
+    return complete;
+  };
+
+  /**
+   * Phase 1: Single randomized DPLL probe using `rng` to diversify value/bit/permutation choices.
+   * @param {() => number} rng
+   * @returns {Record<string, string | number | string[]> | null}
+   */
+  function randomizedProbe(rng) {
+    /** @type {Record<string, string | number | string[]> | null} */
+    let found = null;
+
+    /**
+     * @param {Record<string, string | null>} assigned
+     * @param {Record<string, string[]>} viable
+     * @param {Record<string, boolean | null>} aux
+     * @param {Record<string, { loIdx: number, hiIdx: number }>} numBounds
+     * @returns {boolean}
+     */
+    function search(assigned, viable, aux, numBounds) {
+      const localAssigned = { ...assigned };
+      /** @type {Record<string, string[]>} */
+      const localViable = {};
+      for (const id of solverVarIds) {
+        localViable[id] = [...viable[id]];
+      }
+      /** @type {Record<string, { loIdx: number, hiIdx: number }>} */
+      const localBounds = {};
+      for (const id of binaryDecisionIds) {
+        localBounds[id] = { loIdx: numBounds[id].loIdx, hiIdx: numBounds[id].hiIdx };
+      }
+      const localAux = { ...aux };
+
+      if (!propagate(localAssigned, localViable, localAux, localBounds)) {
+        return false;
+      }
+
+      let nextId = null;
+      let bestDomainSize = Infinity;
+      for (const id of solverVarIds) {
+        if (localAssigned[id] === null) {
+          const dom = numericDomains[id];
+          const len =
+            dom && dom.encoding === "binary"
+              ? localBounds[id].hiIdx - localBounds[id].loIdx + 1
+              : localViable[id].length;
+          if (len < bestDomainSize) {
+            bestDomainSize = len;
+            nextId = id;
+            if (len <= 1) break;
+          }
+        }
+      }
+
+      if (nextId === null) {
+        const nextAuxVar = auxVars.find((v) => localAux[v] === null);
+        if (nextAuxVar) {
+          const bitOrder = rng() < 0.5 ? [false, true] : [true, false];
+          for (const val of bitOrder) {
+            localAux[nextAuxVar] = val;
+            if (search(localAssigned, localViable, localAux, localBounds)) {
+              return true;
+            }
+          }
+          return false;
+        }
+        /** @type {Record<string, string[]>} */
+        const inactiveVals = {};
+        for (const [id, defOrder] of Object.entries(inactivePermutations)) {
+          inactiveVals[id] = normalizedFixed[id] === null ? shuffleWithRng(defOrder, rng) : [...defOrder];
+        }
+        found = materializeLeaf(localAssigned, inactiveVals);
+        return true;
+      }
+
+      const nextDom = numericDomains[nextId];
+      if (nextDom && nextDom.encoding === "binary") {
+        let splitBit = -1;
+        for (let k = nextDom.bitCount - 1; k >= 0; k -= 1) {
+          if (localAux[makeBitAuxVar(nextId, k)] === null) {
+            splitBit = k;
+            break;
+          }
+        }
+        if (splitBit >= 0) {
+          const bitVar = makeBitAuxVar(nextId, splitBit);
+          const bitOrder = rng() < 0.5 ? [false, true] : [true, false];
+          for (const bitVal of bitOrder) {
+            if (search(localAssigned, localViable, { ...localAux, [bitVar]: bitVal }, localBounds)) {
+              return true;
+            }
+          }
+          return false;
+        }
+      }
+
+      const candidates =
+        localViable[nextId].length > 1 ? shuffleWithRng(localViable[nextId], rng) : localViable[nextId];
+      for (const optId of candidates) {
+        if (
+          search(
+            { ...localAssigned, [nextId]: optId },
+            { ...localViable, [nextId]: [optId] },
+            localAux,
+            localBounds
+          )
+        ) {
+          return true;
+        }
+      }
+      return false;
+    }
+
+    search(prepared.initAssigned, prepared.initViable, prepared.initAux, prepared.initNumBounds);
+    return found;
+  }
+
+  const rng = createSeededRng(seed);
+  const maxDupStreak = Math.min(8, Math.max(4, targetCount));
+  let dupStreak = 0;
+  let probeAttempts = 0;
+  const maxProbeAttempts = targetCount * 4 + 8;
+
+  while (results.length < targetCount && dupStreak < maxDupStreak && probeAttempts < maxProbeAttempts) {
+    probeAttempts += 1;
+    const candidate = randomizedProbe(rng);
+    if (!candidate) {
+      // Problem is UNSAT
+      return [];
+    }
+    const key = buildAssignmentKey(candidate, decisionIds);
+    if (seen.has(key)) {
+      dupStreak += 1;
+    } else {
+      seen.add(key);
+      results.push(candidate);
+      dupStreak = 0;
+    }
+  }
+
+  if (results.length >= targetCount) {
+    return results;
+  }
+
+  // Phase 2: Systematic DPLL enumeration fallback to collect remaining distinct solutions up to targetCount
+  /**
+   * @param {Record<string, string | null>} assigned
+   * @param {Record<string, string[]>} viable
+   * @param {Record<string, boolean | null>} aux
+   * @param {Record<string, { loIdx: number, hiIdx: number }>} numBounds
+   * @returns {boolean}
+   */
+  function hasAuxCompletion(assigned, viable, aux, numBounds) {
+    const localAssigned = { ...assigned };
+    /** @type {Record<string, string[]>} */
+    const localViable = {};
+    for (const id of solverVarIds) {
+      localViable[id] = [...viable[id]];
+    }
+    /** @type {Record<string, { loIdx: number, hiIdx: number }>} */
+    const localBounds = {};
+    for (const id of binaryDecisionIds) {
+      localBounds[id] = { loIdx: numBounds[id].loIdx, hiIdx: numBounds[id].hiIdx };
+    }
+    const localAux = { ...aux };
+    if (!propagate(localAssigned, localViable, localAux, localBounds)) {
+      return false;
+    }
+    const nextAux = auxVars.find((v) => localAux[v] === null);
+    if (!nextAux) {
+      return true;
+    }
+    for (const val of [false, true]) {
+      localAux[nextAux] = val;
+      if (hasAuxCompletion(localAssigned, localViable, localAux, localBounds)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Expands any unconstrained `inactivePermutations` lexicographically at a solver leaf.
+   * @param {Record<string, string | null>} localAssigned
+   * @param {number} idx
+   * @param {Record<string, string[]>} curInactive
+   * @returns {void}
+   */
+  function emitInactivePermCombinations(localAssigned, idx, curInactive) {
+    if (results.length >= targetCount) return;
+    if (idx >= freeInactivePermIds.length) {
+      const complete = materializeLeaf(localAssigned, curInactive);
+      const key = buildAssignmentKey(complete, decisionIds);
+      if (!seen.has(key)) {
+        seen.add(key);
+        results.push(complete);
+      }
+      return;
+    }
+    const permId = freeInactivePermIds[idx];
+    const baseItems = Object.keys(decisions[permId].items || {});
+    const permIndices = Array.from({ length: baseItems.length }, (_, k) => k);
+    do {
+      curInactive[permId] = permIndices.map((k) => baseItems[k]);
+      emitInactivePermCombinations(localAssigned, idx + 1, curInactive);
+      if (results.length >= targetCount) return;
+    } while (nextLexPermutation(permIndices));
+  }
+
+  /**
+   * @param {Record<string, string | null>} assigned
+   * @param {Record<string, string[]>} viable
+   * @param {Record<string, boolean | null>} aux
+   * @param {Record<string, { loIdx: number, hiIdx: number }>} numBounds
+   * @returns {void}
+   */
+  function enumerateRemaining(assigned, viable, aux, numBounds) {
+    if (results.length >= targetCount) return;
+    const localAssigned = { ...assigned };
+    /** @type {Record<string, string[]>} */
+    const localViable = {};
+    for (const id of solverVarIds) {
+      localViable[id] = [...viable[id]];
+    }
+    /** @type {Record<string, { loIdx: number, hiIdx: number }>} */
+    const localBounds = {};
+    for (const id of binaryDecisionIds) {
+      localBounds[id] = { loIdx: numBounds[id].loIdx, hiIdx: numBounds[id].hiIdx };
+    }
+    const localAux = { ...aux };
+
+    if (!propagate(localAssigned, localViable, localAux, localBounds)) {
+      return;
+    }
+
+    let nextId = null;
+    let bestDomainSize = Infinity;
+    for (const id of solverVarIds) {
+      if (localAssigned[id] === null) {
+        const dom = numericDomains[id];
+        const len =
+          dom && dom.encoding === "binary"
+            ? localBounds[id].hiIdx - localBounds[id].loIdx + 1
+            : localViable[id].length;
+        if (len < bestDomainSize) {
+          bestDomainSize = len;
+          nextId = id;
+          if (len <= 1) break;
+        }
+      }
+    }
+
+    if (nextId === null) {
+      const nextAux = auxVars.find((v) => localAux[v] === null);
+      if (nextAux && !hasAuxCompletion(localAssigned, localViable, localAux, localBounds)) {
+        return;
+      }
+      /** @type {Record<string, string[]>} */
+      const curInactive = {};
+      for (const [id, defOrder] of Object.entries(inactivePermutations)) {
+        curInactive[id] = [...defOrder];
+      }
+      emitInactivePermCombinations(localAssigned, 0, curInactive);
+      return;
+    }
+
+    const nextDom = numericDomains[nextId];
+    if (nextDom && nextDom.encoding === "binary") {
+      let splitBit = -1;
+      for (let k = nextDom.bitCount - 1; k >= 0; k -= 1) {
+        if (localAux[makeBitAuxVar(nextId, k)] === null) {
+          splitBit = k;
+          break;
+        }
+      }
+      if (splitBit >= 0) {
+        const bitVar = makeBitAuxVar(nextId, splitBit);
+        for (const bitVal of [false, true]) {
+          if (results.length >= targetCount) return;
+          enumerateRemaining(localAssigned, localViable, { ...localAux, [bitVar]: bitVal }, localBounds);
+        }
+        return;
+      }
+    }
+
+    for (const optId of localViable[nextId]) {
+      if (results.length >= targetCount) return;
+      enumerateRemaining(
+        { ...localAssigned, [nextId]: optId },
+        { ...localViable, [nextId]: [optId] },
+        localAux,
+        localBounds
+      );
+    }
+  }
+
+  enumerateRemaining(prepared.initAssigned, prepared.initViable, prepared.initAux, prepared.initNumBounds);
+  return results;
+}

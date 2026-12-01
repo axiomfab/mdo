@@ -1,10 +1,11 @@
 #!/usr/bin/env node
 /**
- * CLI entrypoint for validating, materializing, compiling, and rendering `.mdo` and `.opt.md` documents.
+ * CLI entrypoint for validating, inspecting, solving, materializing, compiling, and rendering `.mdo` and `.opt.md` documents.
  * Commands:
  *   validate <input.mdo|input.opt.md|dir> [--strict]
- *   solve <input.mdo|input.opt.md> [--keep-selected] [--json]
- *   compile <input.mdo|input.opt.md> [output.md] [--allow-open]
+ *   stats <input.mdo|input.opt.md> [--json] [--max-count=100000] [--respect-locked]
+ *   solve <input.mdo|input.opt.md> [--keep-selected] [--ignore-locked] [--sample=<K>] [--seed=<N>] [--json]
+ *   compile <input.mdo|input.opt.md> [output.md|outputDir] [--allow-open] [--sample=<K>] [--seed=<N>] [--ignore-locked] [--keep-selected]
  *   materialize <input.mdo|input.opt.md> [output.mdo|output.opt.md|output.md] [--ids=id1,id2]
  *   render-html <input.mdo|input.opt.md> <output.html>
  */
@@ -12,6 +13,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { visit } from "unist-util-visit";
 import {
   parseMdoAst,
   materializeDecisions,
@@ -21,6 +23,10 @@ import { renderInteractiveHtml } from "../src/html-renderer.mjs";
 import {
   compileMdoClauses,
   solveSatAssignment,
+  checkStrictPhiViability,
+  computeDesignSpaceCrossProduct,
+  countSatSolutions,
+  sampleSatAssignments,
 } from "../src/sat-solver.mjs";
 import {
   assertSupportedMdoPath,
@@ -29,7 +35,84 @@ import {
   loadMdoFile,
 } from "../src/file-loader.mjs";
 
-const VALID_COMMANDS = new Set(["validate", "compile", "materialize", "render-html", "solve"]);
+const VALID_COMMANDS = new Set(["validate", "stats", "compile", "materialize", "render-html", "solve"]);
+
+/**
+ * Collects all `<When expr="...">` guard entries with 1-based line numbers from a parsed mdast tree.
+ * @param {import("mdast").Root} tree
+ * @returns {Array<{ expression: string, line?: number }>}
+ */
+function collectWhenGuardsFromTree(tree) {
+  /** @type {Array<{ expression: string, line?: number }>} */
+  const guards = [];
+  visit(tree, "when", (node) => {
+    const whenNode = /** @type {import("../src/ast-types.d.ts").WhenNode} */ (node);
+    const line = whenNode.position?.start?.line;
+    guards.push({
+      expression: whenNode.expression,
+      ...(typeof line === "number" ? { line } : {}),
+    });
+  });
+  return guards;
+}
+
+/**
+ * Parses an optional `--<name>=<int>` flag, validating integer range bounds.
+ * @param {string[]} flags
+ * @param {string} prefix
+ * @param {{ min?: number, defaultValue?: number }} [opts={}]
+ * @returns {number | undefined}
+ */
+function parseIntFlag(flags, prefix, opts = {}) {
+  const raw = flags.find((f) => f.startsWith(prefix));
+  if (raw === undefined) {
+    return opts.defaultValue;
+  }
+  const valueStr = raw.slice(prefix.length).trim();
+  if (!/^-?\d+$/.test(valueStr)) {
+    throw new Error(`CRITICAL: Invalid integer value '${valueStr}' for flag '${prefix.slice(0, -1)}'.`);
+  }
+  const parsed = Number(valueStr);
+  if (!Number.isSafeInteger(parsed)) {
+    throw new Error(`CRITICAL: Integer value '${valueStr}' out of safe range for flag '${prefix.slice(0, -1)}'.`);
+  }
+  if (opts.min !== undefined && parsed < opts.min) {
+    throw new Error(`CRITICAL: Flag '${prefix.slice(0, -1)}' must be >= ${opts.min} (got ${parsed}).`);
+  }
+  return parsed;
+}
+
+/**
+ * Formats a complete assignment record as a compact `k=v` string.
+ * @param {Record<string, string | number | string[]>} assignment
+ * @returns {string}
+ */
+function formatAssignment(assignment) {
+  return Object.entries(assignment)
+    .map(([k, v]) => `${k}=${Array.isArray(v) ? `[${v.join(",")}]` : v}`)
+    .join(", ");
+}
+
+/**
+ * Builds the `fixedSelections` map for `solve` / batch `compile` according to `--ignore-locked` and `--keep-selected`.
+ * @param {Record<string, any>} decisions
+ * @param {{ ignoreLocked?: boolean, keepSelected?: boolean }} opts
+ * @returns {Record<string, string | number | string[] | null>}
+ */
+function buildFixedSelections(decisions, opts) {
+  /** @type {Record<string, string | number | string[] | null>} */
+  const fixed = {};
+  for (const [id, d] of Object.entries(decisions)) {
+    if (!opts.ignoreLocked && d.status === "locked" && d.selected !== null && d.selected !== undefined) {
+      fixed[id] = d.selected;
+    } else if (opts.keepSelected && d.selected !== null && d.selected !== undefined) {
+      fixed[id] = d.selected;
+    } else {
+      fixed[id] = null;
+    }
+  }
+  return fixed;
+}
 
 /**
  * Validates a single parsed MDO document string via the unified AST pipeline and returns a human-readable summary.
@@ -39,13 +122,22 @@ const VALID_COMMANDS = new Set(["validate", "compile", "materialize", "render-ht
  * @returns {string}
  */
 function formatValidationSummary(rawSource, label, opts = {}) {
-  const { metadata, constraintGraph } = parseMdoAst(rawSource);
+  const { tree, metadata, constraintGraph } = parseMdoAst(rawSource);
   const resolved = constraintGraph.resolved;
   if (opts.strict && (!resolved.isSatisfiable || resolved.conflicts.length > 0)) {
     const detail = resolved.conflicts.length > 0
       ? resolved.conflicts.join("; ")
       : "No valid completion exists for current selections.";
     throw new Error(`CRITICAL: Strict validation failed for '${metadata.title}': ${detail}`);
+  }
+  if (opts.strict) {
+    const whenGuards = collectWhenGuardsFromTree(tree);
+    const viability = checkStrictPhiViability(metadata, whenGuards, { failFast: true });
+    if (!viability.ok && viability.violations.length > 0) {
+      throw new Error(
+        `CRITICAL: Strict validation failed for '${metadata.title}': ${viability.violations[0].message}`
+      );
+    }
   }
   const total = Object.keys(metadata.decisions).length;
   const locked = Object.values(metadata.decisions).filter((d) => d.status === "locked").length;
@@ -62,7 +154,7 @@ function formatValidationSummary(rawSource, label, opts = {}) {
 export function runCli(argv, io = {}) {
   if (!Array.isArray(argv) || argv.length < 2) {
     throw new Error(
-      "CRITICAL: Usage: mdo-cli <validate|compile|materialize|render-html|solve> <input.mdo|input.opt.md> [output] [flags]"
+      "CRITICAL: Usage: mdo-cli <validate|stats|compile|materialize|render-html|solve> <input.mdo|input.opt.md> [output] [flags]"
     );
   }
   if (typeof io !== "object" || io === null || Array.isArray(io)) {
@@ -79,7 +171,7 @@ export function runCli(argv, io = {}) {
   }
   if (!VALID_COMMANDS.has(command)) {
     throw new Error(
-      `CRITICAL: Unknown CLI command '${command}' (expected: validate, compile, materialize, render-html, solve).`
+      `CRITICAL: Unknown CLI command '${command}' (expected: validate, stats, compile, materialize, render-html, solve).`
     );
   }
   if (typeof inputPath !== "string" || !inputPath.trim()) {
@@ -114,22 +206,96 @@ export function runCli(argv, io = {}) {
 
   const { rawSource } = loadMdoFile(inputPath);
 
+  if (command === "stats") {
+    const { metadata, constraintGraph } = parseMdoAst(rawSource);
+    const asJson = flags.includes("--json");
+    const respectLocked = flags.includes("--respect-locked");
+    const maxCount = /** @type {number} */ (
+      parseIntFlag(flags, "--max-count=", { min: 1, defaultValue: 100_000 })
+    );
+
+    const crossProduct = computeDesignSpaceCrossProduct(metadata.decisions);
+    const feasibleCount = countSatSolutions(metadata, { maxCount });
+    const pruningRatio =
+      crossProduct.crossProductSize > 0
+        ? feasibleCount.count / crossProduct.crossProductSize
+        : 0;
+
+    /** @type {{ count: number, exact: boolean } | undefined} */
+    let lockedFeasibleCount;
+    /** @type {number | undefined} */
+    let lockedPruningRatio;
+    if (respectLocked) {
+      const lockedFixed = buildFixedSelections(metadata.decisions, {
+        ignoreLocked: false,
+        keepSelected: false,
+      });
+      lockedFeasibleCount = countSatSolutions(metadata, {
+        fixedSelections: lockedFixed,
+        maxCount,
+      });
+      lockedPruningRatio =
+        crossProduct.crossProductSize > 0
+          ? lockedFeasibleCount.count / crossProduct.crossProductSize
+          : 0;
+    }
+
+    const decisionCount = Object.keys(metadata.decisions).length;
+    const lockedCount = Object.values(metadata.decisions).filter((d) => d.status === "locked").length;
+    const payload = {
+      title: metadata.title,
+      decisionCount,
+      lockedCount,
+      constraintCount: constraintGraph.expressions.length,
+      crossProductSize: crossProduct.crossProductSize,
+      crossProductSizeExact: crossProduct.crossProductSizeExact,
+      isSafeInteger: crossProduct.isSafeInteger,
+      decisionDomainSizes: crossProduct.decisionDomainSizes,
+      feasibleCount,
+      pruningRatio,
+      ...(respectLocked ? { lockedFeasibleCount, lockedPruningRatio } : {}),
+    };
+
+    const summary = asJson
+      ? JSON.stringify(payload)
+      : `STATS: '${metadata.title}' (decisions=${decisionCount}, crossProduct=${crossProduct.crossProductSizeExact}, feasible=${feasibleCount.count}${feasibleCount.exact ? "" : "+"}, pruningRatio=${pruningRatio.toFixed(6)}${respectLocked && lockedFeasibleCount ? `, lockedFeasible=${lockedFeasibleCount.count}${lockedFeasibleCount.exact ? "" : "+"}` : ""})`;
+    writeOut(summary);
+    return { command, summary };
+  }
+
   if (command === "solve") {
     const { metadata } = parseMdoAst(rawSource);
     const keepSelected = flags.includes("--keep-selected");
-    /** @type {Record<string, string | number | string[] | null>} */
-    const fixed = {};
-    for (const [id, d] of Object.entries(metadata.decisions)) {
-      if (d.status === "locked" && d.selected !== null && d.selected !== undefined) {
-        fixed[id] = d.selected;
-      } else if (keepSelected && d.selected !== null && d.selected !== undefined) {
-        fixed[id] = d.selected;
-      } else {
-        fixed[id] = null;
+    const ignoreLocked = flags.includes("--ignore-locked");
+    const asJson = flags.includes("--json");
+    const sampleCount = parseIntFlag(flags, "--sample=", { min: 1 });
+    const seed = parseIntFlag(flags, "--seed=", { defaultValue: 42 });
+    const fixed = buildFixedSelections(metadata.decisions, { ignoreLocked, keepSelected });
+
+    if (sampleCount !== undefined) {
+      const assignments = sampleSatAssignments(metadata, {
+        count: sampleCount,
+        fixedSelections: fixed,
+        seed,
+      });
+      if (assignments.length === 0) {
+        throw new Error("CRITICAL: No valid assignment satisfies all constraints.");
       }
+      const summary = asJson
+        ? JSON.stringify({
+            satisfiable: true,
+            requested: sampleCount,
+            count: assignments.length,
+            exhaustive: assignments.length < sampleCount,
+            assignments,
+          })
+        : assignments
+            .map((a, idx) => `SOLVED [${idx + 1}/${assignments.length}]: ${formatAssignment(a)}`)
+            .join("\n");
+      writeOut(summary);
+      return { command, summary };
     }
 
-    const asJson = flags.includes("--json");
     const { domainClauses, constraintRules, pbRules } = compileMdoClauses(metadata);
     const sat = solveSatAssignment(
       metadata.decisions,
@@ -141,12 +307,59 @@ export function runCli(argv, io = {}) {
     }
     const summary = asJson
       ? JSON.stringify(sat)
-      : `SOLVED: ${Object.entries(sat.assignment).map(([k, v]) => `${k}=${Array.isArray(v) ? `[${v.join(",")}]` : v}`).join(", ")}`;
+      : `SOLVED: ${formatAssignment(sat.assignment)}`;
     writeOut(summary);
     return { command, summary };
   }
 
   if (command === "compile") {
+    const sampleCount = parseIntFlag(flags, "--sample=", { min: 1 });
+    if (sampleCount !== undefined) {
+      if (!positional[0]) {
+        throw new Error(
+          "CRITICAL: 'compile --sample=<K>' requires an explicit <outputDir> directory path."
+        );
+      }
+      const outDir = path.resolve(positional[0]);
+      if (fs.existsSync(outDir) && !fs.statSync(outDir).isDirectory()) {
+        throw new Error(
+          `CRITICAL: Output path '${positional[0]}' must be a directory when using --sample.`
+        );
+      }
+      const { metadata } = parseMdoAst(rawSource);
+      const keepSelected = flags.includes("--keep-selected");
+      const ignoreLocked = flags.includes("--ignore-locked");
+      const seed = parseIntFlag(flags, "--seed=", { defaultValue: 42 });
+      const fixed = buildFixedSelections(metadata.decisions, { ignoreLocked, keepSelected });
+
+      const assignments = sampleSatAssignments(metadata, {
+        count: sampleCount,
+        fixedSelections: fixed,
+        seed,
+      });
+      if (assignments.length === 0) {
+        throw new Error("CRITICAL: No valid assignment satisfies all constraints.");
+      }
+
+      fs.mkdirSync(outDir, { recursive: true });
+      const baseName = path.basename(inputPath.trim());
+      const stem = baseName.replace(/(\.opt\.md|\.mdo)$/i, "") || "variant";
+      const padWidth = Math.max(3, String(assignments.length).length);
+
+      for (let i = 0; i < assignments.length; i += 1) {
+        const markdown = compileToMarkdown(rawSource, {
+          overrides: assignments[i],
+          requireAllSelected: true,
+        });
+        const idxStr = String(i + 1).padStart(padWidth, "0");
+        fs.writeFileSync(path.join(outDir, `${stem}-${idxStr}.md`), markdown, "utf8");
+      }
+
+      const summary = `Compiled ${assignments.length} distinct Markdown variants to ${outDir}`;
+      writeOut(summary);
+      return { command, summary };
+    }
+
     const allowOpen = flags.includes("--allow-open");
     const markdown = compileToMarkdown(rawSource, { requireAllSelected: !allowOpen });
     if (positional[0]) {
