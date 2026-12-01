@@ -5734,6 +5734,170 @@ test("CLI validate --strict Phi-only viability checks, SKILL.md template, stats,
   }
 });
 
+test("CLI validate --strict & Interactive HTML VM — explicit pinned permutation items, undeclared pin rejection, conditional pin, and skip-over drag/move (issue #70)", () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "mdo-issue70-"));
+  try {
+    // 1. Valid explicit pinned: 3 on a 5-item permutation passes validate --strict
+    const validPinDoc = [
+      "---",
+      'title: "Explicit Pin Pipeline"',
+      "decisions:",
+      "  strict_mode:",
+      '    label: "Strict Mode"',
+      "    type: boolean",
+      "    status: open",
+      "    selected: null",
+      "  pipeline:",
+      '    label: "Pipeline"',
+      "    type: permutation",
+      "    status: open",
+      "    selected: null",
+      "    items:",
+      '      prep: { label: "Prep" }',
+      '      build: { label: "Build" }',
+      '      checkpoint: { label: "Checkpoint", pinned: 3 }',
+      '      verify: { label: "Verify" }',
+      '      audit: { label: "Audit" }',
+      "constraints:",
+      '  - "strict_mode == true => pipeline.prep.pos == 1"',
+      "---",
+      "",
+      '<Decision id="strict_mode" />',
+      "",
+      '<Decision id="pipeline" />',
+      "",
+    ].join("\n");
+    const validPinPath = path.join(tmpDir, "valid-pin.mdo");
+    fs.writeFileSync(validPinPath, validPinDoc, "utf8");
+    const validLogs = [];
+    runCli(["validate", validPinPath, "--strict"], { stdout: (m) => validLogs.push(m) });
+    assert.ok(validLogs.some((l) => /VALID/i.test(l)));
+
+    // 2. Undeclared unconditional pin fails validate --strict
+    const undeclaredPinPath = path.join(tmpDir, "undeclared-pin.mdo");
+    fs.writeFileSync(
+      undeclaredPinPath,
+      [
+        "---",
+        'title: "Undeclared Pin"',
+        "decisions:",
+        "  p:",
+        '    label: "Order"',
+        "    type: permutation",
+        "    status: open",
+        "    selected: null",
+        "    items:",
+        '      a: { label: "A" }',
+        '      b: { label: "B" }',
+        '      c: { label: "C" }',
+        "constraints:",
+        '  - "p.a.pos == 1"',
+        "---",
+        '<Decision id="p" />',
+        "",
+      ].join("\n"),
+      "utf8"
+    );
+    assert.throws(
+      () => runCli(["validate", undeclaredPinPath, "--strict"], { stdout: () => {} }),
+      /CRITICAL: Strict validation failed.*unconditionally pinned to position 1.*pinned: 1/
+    );
+
+    // 3. Interactive HTML VM: clicking Down on item #2 (build) skips over pinned item #3 (checkpoint)
+    //    and swaps with item #4 (verify), keeping checkpoint pinned at slot 3
+    const html = renderInteractiveHtml(validPinDoc, { vscodeWebview: true });
+    const scriptMatch = html.match(/<script>([\s\S]*?)<\/script>/);
+    assert.ok(scriptMatch);
+
+    const makeClassList = (initial = []) => {
+      const set = new Set(initial);
+      return {
+        add: (...names) => names.forEach((n) => set.add(n)),
+        remove: (...names) => names.forEach((n) => set.delete(n)),
+        toggle: (name, force) => {
+          const next = force === undefined ? !set.has(name) : Boolean(force);
+          if (next) set.add(name);
+          else set.delete(name);
+          return next;
+        },
+        contains: (name) => set.has(name),
+      };
+    };
+    const makeNode = (attrs = {}, classes = []) => {
+      const map = new Map(Object.entries(attrs));
+      return {
+        classList: makeClassList(classes),
+        textContent: "",
+        innerHTML: "",
+        value: "",
+        style: {},
+        disabled: false,
+        getAttribute: (k) => (map.has(k) ? map.get(k) : null),
+        setAttribute: (k, v) => map.set(k, String(v)),
+        hasAttribute: (k) => map.has(k),
+        removeAttribute: (k) => map.delete(k),
+        closest: () => null,
+        addEventListener: () => {},
+        querySelector: () => null,
+        querySelectorAll: () => [],
+      };
+    };
+
+    const elements = new Map();
+    const getEl = (id) => {
+      if (!elements.has(id)) elements.set(id, makeNode({ id }));
+      return elements.get(id);
+    };
+    const documentListeners = {};
+    const ctx = vm.createContext({
+      console,
+      setTimeout,
+      clearTimeout,
+      acquireVsCodeApi: () => ({ postMessage: () => {} }),
+      document: {
+        getElementById: getEl,
+        querySelector: () => null,
+        querySelectorAll: () => [],
+        addEventListener: (type, fn) => {
+          documentListeners[type] = documentListeners[type] || [];
+          documentListeners[type].push(fn);
+        },
+      },
+      window: { innerWidth: 1024, innerHeight: 768, location: { search: "" }, addEventListener: () => {} },
+    });
+
+    vm.runInContext(scriptMatch[1], ctx);
+
+    // Click Down on index 1 ("build") — should skip pinned index 2 ("checkpoint") and swap with index 3 ("verify")
+    const downBtn = makeNode({
+      "data-decision-id": "pipeline",
+      "data-perm-move": "down",
+      "data-perm-index": "1",
+    });
+    downBtn.closest = (sel) => (sel === "[data-perm-move]" ? downBtn : null);
+    for (const fn of documentListeners.click || []) fn({ target: downBtn });
+
+    const renderedAfterMove = getEl("pane-interactive").innerHTML;
+    assert.match(renderedAfterMove, /data-displayed-order="prep,verify,checkpoint,build,audit"/);
+
+    // Attempting dragstart on pinned checkpoint row is blocked (preventDefault called, no drag state started)
+    let prevented = false;
+    const pinnedRow = makeNode({
+      "data-perm-row": "pipeline",
+      "data-perm-item": "checkpoint",
+      "data-perm-pinned": "true",
+      draggable: "false",
+    });
+    pinnedRow.closest = (sel) => (sel === "[data-perm-row]" ? pinnedRow : null);
+    for (const fn of documentListeners.dragstart || []) {
+      fn({ target: pinnedRow, preventDefault: () => { prevented = true; } });
+    }
+    assert.equal(prevented, true);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
 
 
 

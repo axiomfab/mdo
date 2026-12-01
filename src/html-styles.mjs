@@ -1528,11 +1528,25 @@ export function renderViewerStylesheet(options) {
     .mdo-perm-row[draggable="true"]:active {
       cursor: grabbing;
     }
+    .mdo-perm-row[draggable="false"],
+    .mdo-perm-row-pinned {
+      cursor: default;
+    }
     .mdo-perm-row:hover {
       background: var(--mdo-hover);
     }
     .mdo-perm-row-pinned {
       background: color-mix(in srgb, var(--success) 7%, transparent);
+    }
+    .mdo-perm-pin-icon {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--mdo-muted-fg);
+      opacity: 0.8;
+      user-select: none;
+      align-self: center;
+      flex-shrink: 0;
     }
     .mdo-perm-row-conflict {
       background: color-mix(in srgb, var(--error) 10%, transparent);

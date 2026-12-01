@@ -28,6 +28,7 @@ export const MAX_PERMUTATION_ITEMS = 10;
  * @property {string[]} pros
  * @property {string[]} cons
  * @property {Record<string, MdoAttributeValue>} [attributes]
+ * @property {number} [pinned]
  */
 
 /**
@@ -264,13 +265,37 @@ function validatePermutationOrderArray(rawOrder, itemIds, contextLabel) {
 }
 
 /**
+ * Validates that every explicitly pinned permutation item appears at its declared 1-based slot.
+ * @param {string[]} order
+ * @param {Record<string, MdoOptionConfig> | Record<string, unknown>} items
+ * @param {string} contextLabel
+ */
+function validatePermutationPinnedOrder(order, items, contextLabel) {
+  if (!isPlainObject(items)) {
+    return;
+  }
+  for (const [itemId, itemCfg] of Object.entries(items)) {
+    if (isPlainObject(itemCfg) && Number.isInteger(itemCfg.pinned)) {
+      const expectedSlot = /** @type {number} */ (itemCfg.pinned);
+      const actualItem = order[expectedSlot - 1];
+      if (actualItem !== itemId) {
+        throw new Error(
+          `CRITICAL: ${contextLabel} must place pinned item '${itemId}' at position ${expectedSlot} (found '${String(actualItem)}' at position ${expectedSlot}).`
+        );
+      }
+    }
+  }
+}
+
+/**
  * Validates an optional `confidence` candidate preset list on a `permutation` decision.
  * @param {unknown} rawConfidence
  * @param {string[]} itemIds
  * @param {string} decisionId
+ * @param {Record<string, MdoOptionConfig> | Record<string, unknown>} [items]
  * @returns {PermutationConfidenceEntry[] | undefined}
  */
-function validatePermutationConfidence(rawConfidence, itemIds, decisionId) {
+function validatePermutationConfidence(rawConfidence, itemIds, decisionId, items) {
   if (rawConfidence === undefined) {
     return undefined;
   }
@@ -297,6 +322,9 @@ function validatePermutationConfidence(rawConfidence, itemIds, decisionId) {
       }
     }
     const order = validatePermutationOrderArray(entry.order, itemIds, `${ctx}.order`);
+    if (items) {
+      validatePermutationPinnedOrder(order, items, `${ctx}.order`);
+    }
     const sig = order.join(",");
     if (seenOrders.has(sig)) {
       throw new Error(`CRITICAL: ${ctx}.order duplicates an earlier candidate permutation [${order.join(", ")}].`);
@@ -334,7 +362,7 @@ export function computePermutationConfidence(decision) {
     throw new TypeError("CRITICAL: computePermutationConfidence requires a permutation decision with 'items'.");
   }
   const itemIds = Object.keys(decision.items);
-  const validated = validatePermutationConfidence(decision.confidence, itemIds, "permutation");
+  const validated = validatePermutationConfidence(decision.confidence, itemIds, "permutation", decision.items);
   if (!validated) {
     return null;
   }
@@ -468,6 +496,22 @@ function parseOptionConfig(rawOption, decisionId, optionId, defaultLabel, collec
     );
   }
 
+  /** @type {number | undefined} */
+  let pinned;
+  if (rawOption.pinned !== undefined) {
+    if (collectionKey !== "items") {
+      throw new Error(
+        `CRITICAL: ${baseCtx}.pinned is only supported on permutation 'items'.`
+      );
+    }
+    if (typeof rawOption.pinned !== "number" || !Number.isInteger(rawOption.pinned)) {
+      throw new TypeError(
+        `CRITICAL: ${baseCtx}.pinned must be a positive integer.`
+      );
+    }
+    pinned = rawOption.pinned;
+  }
+
   return {
     label,
     summary,
@@ -475,6 +519,7 @@ function parseOptionConfig(rawOption, decisionId, optionId, defaultLabel, collec
     pros,
     cons,
     ...(attributes !== undefined ? { attributes } : {}),
+    ...(pinned !== undefined ? { pinned } : {}),
   };
 }
 
@@ -644,7 +689,32 @@ export function validateMdoMetadata(rawMetadata) {
         );
       }
       const itemIds = Object.keys(items);
-      const confidence = validatePermutationConfidence(rawDecision.confidence, itemIds, decisionId);
+      const itemCount = itemIds.length;
+      /** @type {Map<number, string>} */
+      const pinnedSlots = new Map();
+      for (const [itemId, itemCfg] of Object.entries(items)) {
+        if (itemCfg.pinned !== undefined) {
+          if (itemCfg.pinned < 1 || itemCfg.pinned > itemCount) {
+            throw new RangeError(
+              `CRITICAL: decisions.${decisionId}.items.${itemId}.pinned must be an integer between 1 and ${itemCount} (got ${itemCfg.pinned}).`
+            );
+          }
+          if (pinnedSlots.has(itemCfg.pinned)) {
+            throw new Error(
+              `CRITICAL: decisions.${decisionId}.items.${itemId}.pinned duplicates position ${itemCfg.pinned} already pinned by '${pinnedSlots.get(itemCfg.pinned)}'.`
+            );
+          }
+          pinnedSlots.set(itemCfg.pinned, itemId);
+        }
+      }
+      const unpinnedCount = itemCount - pinnedSlots.size;
+      if (unpinnedCount < MIN_PERMUTATION_ITEMS) {
+        throw new Error(
+          `CRITICAL: decisions.${decisionId}.items must leave at least ${MIN_PERMUTATION_ITEMS} unpinned items (found ${unpinnedCount} unpinned out of ${itemCount}).`
+        );
+      }
+
+      const confidence = validatePermutationConfidence(rawDecision.confidence, itemIds, decisionId, items);
 
       /** @type {string[] | null} */
       let selectedOrder = null;
@@ -652,6 +722,11 @@ export function validateMdoMetadata(rawMetadata) {
         selectedOrder = validatePermutationOrderArray(
           rawDecision.selected,
           itemIds,
+          `decisions.${decisionId}.selected`
+        );
+        validatePermutationPinnedOrder(
+          selectedOrder,
+          items,
           `decisions.${decisionId}.selected`
         );
       }
@@ -1020,7 +1095,8 @@ export function resolveDecisionState(metadata, overrides = {}) {
       }
       if (!isValidPermutationSelection(decision, overrideOption)) {
         const itemIds = Object.keys(decision.items || {});
-        validatePermutationOrderArray(overrideOption, itemIds, `Override for '${decisionId}'`);
+        const checkedOrder = validatePermutationOrderArray(overrideOption, itemIds, `Override for '${decisionId}'`);
+        validatePermutationPinnedOrder(checkedOrder, decision.items || {}, `Override for '${decisionId}'`);
       }
       normalizedOverrides[decisionId] = /** @type {string[]} */ (overrideOption).map((s) => s.trim());
       continue;

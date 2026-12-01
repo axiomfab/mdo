@@ -964,3 +964,192 @@ test("validateMdoMetadata & resolveDecisionState — supports Mode B array-short
   );
 });
 
+test("validateMdoMetadata & resolveDecisionState — supports explicit pinned slots on permutation items and rejects invalid pin configs (issue #70)", () => {
+  const validMeta = validateMdoMetadata({
+    title: "Pinned Midpoint Pipeline",
+    decisions: {
+      pipeline: {
+        label: "Pipeline",
+        type: "permutation",
+        status: "open",
+        selected: null,
+        items: {
+          prep: { label: "Prep" },
+          build: { label: "Build" },
+          checkpoint: { label: "Checkpoint", pinned: 3 },
+          verify: { label: "Verify" },
+          audit: { label: "Audit" },
+        },
+      },
+    },
+    constraints: [
+      "pipeline.prep before pipeline.checkpoint",
+      "pipeline.audit after pipeline.checkpoint",
+    ],
+  });
+
+  assert.equal(validMeta.decisions.pipeline.items.checkpoint.pinned, 3);
+  const resolved = resolveDecisionState(validMeta);
+  assert.equal(resolved.isSatisfiable, true);
+  assert.deepEqual(resolved.permutationBounds.pipeline.pinnedPositions, { checkpoint: 3 });
+  assert.deepEqual(resolved.permutationBounds.pipeline.viablePositions.checkpoint, [3]);
+  assert.equal(resolved.permutationBounds.pipeline.suggestedOrder[2], "checkpoint");
+
+  // Valid selected order matching pinned slot
+  const withSelected = validateMdoMetadata({
+    title: "Pinned Selected OK",
+    decisions: {
+      pipeline: {
+        label: "Pipeline",
+        type: "permutation",
+        status: "locked",
+        selected: ["prep", "build", "checkpoint", "verify", "audit"],
+        items: {
+          prep: { label: "Prep" },
+          build: { label: "Build" },
+          checkpoint: { label: "Checkpoint", pinned: 3 },
+          verify: { label: "Verify" },
+          audit: { label: "Audit" },
+        },
+      },
+    },
+  });
+  assert.deepEqual(withSelected.decisions.pipeline.selected, ["prep", "build", "checkpoint", "verify", "audit"]);
+
+  // Rejects duplicate pinned slots
+  assert.throws(
+    () =>
+      validateMdoMetadata({
+        title: "Duplicate Pin",
+        decisions: {
+          p: {
+            label: "P",
+            type: "permutation",
+            status: "open",
+            selected: null,
+            items: {
+              a: { label: "A", pinned: 2 },
+              b: { label: "B", pinned: 2 },
+              c: { label: "C" },
+              d: { label: "D" },
+            },
+          },
+        },
+      }),
+    /duplicates position 2/
+  );
+
+  // Rejects < 2 unpinned items
+  assert.throws(
+    () =>
+      validateMdoMetadata({
+        title: "Too Few Unpinned",
+        decisions: {
+          p: {
+            label: "P",
+            type: "permutation",
+            status: "open",
+            selected: null,
+            items: {
+              a: { label: "A", pinned: 1 },
+              b: { label: "B", pinned: 2 },
+              c: { label: "C" },
+            },
+          },
+        },
+      }),
+    /at least 2 unpinned items/
+  );
+
+  // Rejects out-of-range or non-integer pinned
+  assert.throws(
+    () =>
+      validateMdoMetadata({
+        title: "Out of Range Pin",
+        decisions: {
+          p: {
+            label: "P",
+            type: "permutation",
+            status: "open",
+            selected: null,
+            items: {
+              a: { label: "A", pinned: 4 },
+              b: { label: "B" },
+              c: { label: "C" },
+            },
+          },
+        },
+      }),
+    /between 1 and 3/
+  );
+  assert.throws(
+    () =>
+      validateMdoMetadata({
+        title: "Non-Integer Pin",
+        decisions: {
+          p: {
+            label: "P",
+            type: "permutation",
+            status: "open",
+            selected: null,
+            items: {
+              a: { label: "A", pinned: 1.5 },
+              b: { label: "B" },
+              c: { label: "C" },
+            },
+          },
+        },
+      }),
+    { name: "TypeError", message: /positive integer/ }
+  );
+
+  // Rejects pinned on non-permutation select option
+  assert.throws(
+    () =>
+      validateMdoMetadata({
+        title: "Pin on Select",
+        decisions: {
+          s: {
+            label: "S",
+            status: "open",
+            selected: null,
+            options: {
+              a: { label: "A", pinned: 1 },
+              b: { label: "B" },
+            },
+          },
+        },
+      }),
+    /only supported on permutation 'items'/
+  );
+
+  // Rejects selected order or override violating pinned slot
+  assert.throws(
+    () =>
+      validateMdoMetadata({
+        title: "Selected Violates Pin",
+        decisions: {
+          p: {
+            label: "P",
+            type: "permutation",
+            status: "open",
+            selected: ["a", "b", "c"],
+            items: {
+              a: { label: "A" },
+              b: { label: "B" },
+              c: { label: "C", pinned: 1 },
+            },
+          },
+        },
+      }),
+    /must place pinned item 'c' at position 1/
+  );
+  assert.throws(
+    () =>
+      resolveDecisionState(validMeta, {
+        pipeline: ["checkpoint", "prep", "build", "verify", "audit"],
+      }),
+    /must place pinned item 'checkpoint' at position 3/
+  );
+});
+

@@ -1129,13 +1129,14 @@ Inline paragraph <Decision id="pipeline" /> and summary <Choice id="pipeline" />
   // Undecided <Choice> shows pending chip
   assert.match(html, /<mdo-choice[^>]*data-choice-id="pipeline"[^>]*data-resolved="false"/);
 
-  // Non-reactive resting render omits slot badges completely for pure label-only look
+  // Non-reactive resting render omits range slot badges while keeping pinned item indicator & non-draggable lock (issue #70)
   const calmHtml = renderMdastToHtml(parsed.tree, {
     metadata: parsed.metadata,
     resolved: parsed.constraintGraph.resolved,
     highlightReactive: false,
   });
-  assert.doesNotMatch(calmHtml, /mdo-perm-pin-badge/);
+  assert.match(calmHtml, /mdo-perm-pin-badge/);
+  assert.match(calmHtml, /draggable="false"[^>]*data-perm-pinned="true"[^>]*data-perm-row="pipeline"[^>]*data-perm-item="tls"/);
   assert.doesNotMatch(calmHtml, /mdo-perm-bounds-badge/);
 
   // Selected / conflict states
@@ -1430,6 +1431,99 @@ Includes multi-night discount.
   assert.match(singleHtml, /class="mdo-when-group mdo-when-group-single"/);
   assert.match(singleHtml, /mdo-when-branch-formula/);
   assert.match(singleHtml, /Evening Headliner \/ Cirque Show Nights/);
+});
+
+test("renderMdastToHtml — marks explicitly pinned and conditionally pinned permutation items non-draggable in Mode A and Mode B (issue #70)", () => {
+  const modeADoc = `---
+title: "Pinned Mode A & Conditional Pin"
+decisions:
+  strict_mode:
+    label: "Strict Mode"
+    type: boolean
+    status: open
+    selected: null
+  pipeline:
+    label: "Pipeline"
+    type: permutation
+    status: open
+    selected: null
+    items:
+      prep: { label: "Prep" }
+      build: { label: "Build" }
+      checkpoint: { label: "Checkpoint", pinned: 3 }
+      verify: { label: "Verify" }
+      audit: { label: "Audit" }
+constraints:
+  - "strict_mode == true => pipeline.prep.pos == 1"
+---
+
+<Decision id="strict_mode" />
+
+<Decision id="pipeline" />
+`;
+
+  const parsedOpen = parseMdoAst(modeADoc);
+  const htmlOpen = renderMdastToHtml(parsedOpen.tree, {
+    metadata: parsedOpen.metadata,
+    resolved: parsedOpen.constraintGraph.resolved,
+    highlightReactive: false,
+  });
+  // Explicit pinned: 3 is non-draggable with pin badge, no grip, no move buttons
+  assert.match(htmlOpen, /class="mdo-perm-row mdo-perm-row-pinned"[^>]*draggable="false"[^>]*data-perm-pinned="true"[^>]*data-perm-row="pipeline"[^>]*data-perm-item="checkpoint"/);
+  assert.match(htmlOpen, /title="Pinned to position #3"/);
+  // Prep is still draggable when strict_mode is undecided
+  assert.match(htmlOpen, /draggable="true"[^>]*data-perm-row="pipeline"[^>]*data-perm-item="prep"/);
+
+  // Once strict_mode = true is selected, prep becomes dynamically pinned & non-draggable too
+  const parsedStrict = parseMdoAst(modeADoc, { overrides: { strict_mode: true } });
+  const htmlStrict = renderMdastToHtml(parsedStrict.tree, {
+    metadata: parsedStrict.metadata,
+    resolved: parsedStrict.constraintGraph.resolved,
+    highlightReactive: false,
+  });
+  assert.match(htmlStrict, /class="mdo-perm-row mdo-perm-row-pinned"[^>]*draggable="false"[^>]*data-perm-pinned="true"[^>]*data-perm-row="pipeline"[^>]*data-perm-item="prep"/);
+  assert.match(htmlStrict, /title="Forced to position #1 by constraints"/);
+
+  // Mode B <Permutation>/<Item> also locks pinned items with draggable="false", data-perm-pinned="true", persistent pin badge, and omits drag handle
+  const modeBDoc = `---
+title: "Pinned Mode B"
+decisions:
+  sections:
+    label: "Sections"
+    type: permutation
+    status: open
+    selected: null
+    items:
+      intro: { label: "Intro" }
+      anchor: { label: "Anchor", pinned: 2 }
+      outro: { label: "Outro" }
+---
+
+<Permutation id="sections">
+<Item id="intro">
+Intro prose.
+</Item>
+<Item id="anchor">
+Anchor prose.
+</Item>
+<Item id="outro">
+Outro prose.
+</Item>
+</Permutation>
+`;
+  const parsedB = parseMdoAst(modeBDoc);
+  const htmlB = renderMdastToHtml(parsedB.tree, {
+    metadata: parsedB.metadata,
+    resolved: parsedB.constraintGraph.resolved,
+    highlightReactive: false,
+  });
+  const anchorMatch = htmlB.match(/<mdo-perm-item[^>]*data-perm-item="anchor"[^>]*>[\s\S]*?<\/mdo-perm-item>/);
+  assert.ok(anchorMatch, "Expected anchor <mdo-perm-item>");
+  assert.match(anchorMatch[0], /draggable="false"/);
+  assert.match(anchorMatch[0], /data-perm-pinned="true"/);
+  assert.match(anchorMatch[0], /mdo-perm-pin-badge/);
+  assert.doesNotMatch(anchorMatch[0], /mdo-perm-block-handle/);
+  assert.doesNotMatch(anchorMatch[0], /data-perm-move=/);
 });
 
 
