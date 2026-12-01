@@ -76,12 +76,13 @@ function isPureNumericAst(node) {
 }
 
 /**
- * Checks whether an AST subtree contains any non-linear division (a `linear_div`
- * whose denominator is not a pure numeric expression).
+ * Checks whether an AST subtree contains any non-linear operation (a `linear_div`
+ * whose denominator is not a pure numeric expression, or a `linear_mul` where
+ * neither operand is a pure numeric expression).
  * @param {Record<string, unknown>} node
  * @returns {boolean}
  */
-export function hasNonLinearDivisionAst(node) {
+export function hasNonLinearValueAst(node) {
   if (!satIsPlainObject(node)) {
     return false;
   }
@@ -90,15 +91,23 @@ export function hasNonLinearDivisionAst(node) {
     if (!isPureNumericAst(rNode)) {
       return true;
     }
-    return hasNonLinearDivisionAst(/** @type {Record<string, unknown>} */ (node.left));
+    return hasNonLinearValueAst(/** @type {Record<string, unknown>} */ (node.left));
+  }
+  if (node.type === "linear_mul") {
+    const lNode = /** @type {Record<string, unknown>} */ (node.left);
+    const rNode = /** @type {Record<string, unknown>} */ (node.right);
+    if (!isPureNumericAst(lNode) && !isPureNumericAst(rNode)) {
+      return true;
+    }
+    return hasNonLinearValueAst(lNode) || hasNonLinearValueAst(rNode);
   }
   if (node.type === "linear_neg" || node.type === "not") {
-    return hasNonLinearDivisionAst(/** @type {Record<string, unknown>} */ (node.child));
+    return hasNonLinearValueAst(/** @type {Record<string, unknown>} */ (node.child));
   }
-  if (satIsPlainObject(node.left) && hasNonLinearDivisionAst(node.left)) {
+  if (satIsPlainObject(node.left) && hasNonLinearValueAst(node.left)) {
     return true;
   }
-  if (satIsPlainObject(node.right) && hasNonLinearDivisionAst(node.right)) {
+  if (satIsPlainObject(node.right) && hasNonLinearValueAst(node.right)) {
     return true;
   }
   return false;
@@ -1231,7 +1240,7 @@ function parseExprInternal(expr, decisions, mode) {
       const right = parseUnary();
       assertNotBarePermItem(right);
       if (opTok.type === "STAR") {
-        if (!isPureNumericAst(left) && !isPureNumericAst(right)) {
+        if (!isPureNumericAst(left) && !isPureNumericAst(right) && mode.requireBoolean) {
           throw new Error(
             `CRITICAL: Non-linear multiplication is not supported in constraint '${expr}' (use '&&' for conjunctions).`
           );
@@ -1547,14 +1556,14 @@ export function parseLinearExpr(expr, decisions) {
 /**
  * Parses a `<Value>` arithmetic/attribute expression (supporting `+`, `-`, `*`, and `/`)
  * and returns its AST along with its normalized linear form when linear (or `null` when
- * non-linear division is present).
+ * non-linear multiplication or division is present).
  * @param {string} expr
  * @param {Record<string, any>} decisions
  * @returns {{ ast: Record<string, unknown>, linear: { constant: number, terms: Array<{ coeff: number, expr: Record<string, unknown> }> } | null }}
  */
 export function parseValueExpr(expr, decisions) {
   const ast = parseExprInternal(expr, decisions, { requireBoolean: false });
-  const linear = hasNonLinearDivisionAst(ast) ? null : normalizeLinearAst(ast);
+  const linear = hasNonLinearValueAst(ast) ? null : normalizeLinearAst(ast);
   return { ast, linear };
 }
 

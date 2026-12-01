@@ -741,6 +741,131 @@ test("evaluateValueExpression — supports division (/) in <Value> expressions (
   );
 });
 
+test("evaluateValueExpression — supports non-linear multiplication (var * var) in <Value> expressions", () => {
+  const meta = validateMdoMetadata({
+    version: "0.1",
+    id: "mul-test",
+    title: "Non-linear Multiplication Test",
+    decisions: {
+      main_dish: {
+        label: "Main Dish",
+        type: "select",
+        status: "open",
+        selected: null,
+        options: {
+          salad: { label: "Salad", attributes: { kcal: 400 } },
+          pasta: { label: "Pasta", attributes: { kcal: 1200 } },
+        },
+      },
+      dessert: {
+        label: "Dessert",
+        type: "select",
+        status: "open",
+        selected: null,
+        options: {
+          none: { label: "None", attributes: { kcal: 0 } },
+          cake: { label: "Cake", attributes: { kcal: 600 } },
+        },
+      },
+      cadence: {
+        label: "Cadence",
+        type: "integer",
+        status: "open",
+        min: 1,
+        max: 4,
+        selected: null,
+      },
+      signed_a: {
+        label: "Signed A",
+        type: "integer",
+        status: "open",
+        min: -2,
+        max: 3,
+        selected: null,
+      },
+      signed_b: {
+        label: "Signed B",
+        type: "integer",
+        status: "open",
+        min: -4,
+        max: 5,
+        selected: null,
+      },
+    },
+  });
+
+  // Open: (sum(kcal) * cadence) / 4 -> min (400 * 1) / 4 = 100, max (1800 * 4) / 4 = 1800
+  const openRes = evaluateValueExpression("(sum(kcal) * cadence) / 4", meta, undefined, { format: "0" });
+  assert.equal(openRes.status, "range");
+  assert.equal(openRes.min, 100);
+  assert.equal(openRes.max, 1800);
+  assert.equal(openRes.formatted, "100 – 1800");
+  assert.deepEqual(openRes.referencedDecisions, ["main_dish", "dessert", "cadence"]);
+  assert.deepEqual(openRes.pendingDecisions, ["main_dish", "dessert", "cadence"]);
+
+  // Partially resolved: pasta (1200) + dessert open (0..600), cadence = 2 -> [600, 900]
+  const partialRes = evaluateValueExpression(
+    "(sum(kcal) * cadence) / 4",
+    meta,
+    { main_dish: "pasta", cadence: 2 },
+    { format: "0.0" }
+  );
+  assert.equal(partialRes.status, "range");
+  assert.equal(partialRes.min, 600);
+  assert.equal(partialRes.max, 900);
+  assert.equal(partialRes.formatted, "600.0 – 900.0");
+
+  // Fully resolved: pasta (1200) + cake (600) = 1800, cadence = 3 -> 1800 * 3 / 4 = 1350
+  const resolvedRes = evaluateValueExpression(
+    "(sum(kcal) * cadence) / 4",
+    meta,
+    { main_dish: "pasta", dessert: "cake", cadence: 3 },
+    { format: "0.00" }
+  );
+  assert.equal(resolvedRes.status, "resolved");
+  assert.equal(resolvedRes.value, 1350);
+  assert.equal(resolvedRes.formatted, "1350.00");
+
+  // Negative bounds: signed_a in [-2, 3], signed_b in [-4, 5] -> [-12, 15]
+  const signedOpen = evaluateValueExpression("signed_a * signed_b", meta);
+  assert.equal(signedOpen.status, "range");
+  assert.equal(signedOpen.min, -12);
+  assert.equal(signedOpen.max, 15);
+
+  const signedResolved = evaluateValueExpression("signed_a * signed_b", meta, {
+    signed_a: -2,
+    signed_b: -4,
+  });
+  assert.equal(signedResolved.status, "resolved");
+  assert.equal(signedResolved.value, 8);
+
+  // Shared pending decision: cadence * (5 - cadence) for cadence in [1..4] -> exact [4, 6]
+  const sharedMul = evaluateValueExpression("cadence * (5 - cadence)", meta);
+  assert.equal(sharedMul.status, "range");
+  assert.equal(sharedMul.min, 4);
+  assert.equal(sharedMul.max, 6);
+
+  // Non-linear multiplication remains rejected in constraints and <When> guards
+  assert.throws(
+    () => evaluateWhenExpression("signed_a * signed_b > 0", meta),
+    /Non-linear multiplication/
+  );
+  assert.throws(
+    () =>
+      validateMdoMetadata({
+        version: "0.1",
+        id: "bad-constraint",
+        title: "Bad Constraint",
+        decisions: {
+          a: { label: "A", type: "integer", status: "open", min: 1, max: 3, selected: null },
+          b: { label: "B", type: "integer", status: "open", min: 1, max: 3, selected: null },
+        },
+        constraints: ["a * b <= 4"],
+      }),
+    /Non-linear multiplication/
+  );
+});
+
 test("analyzeWhenBranchGroup falls back to domainClauses when selections are in an infeasible conflict state", () => {
   // Global conflict: lang == cpp requires state_store == rocksdb, so selecting duckdb is UNSAT
   const conflictSelections = { lang: "cpp", state_store: "duckdb" };

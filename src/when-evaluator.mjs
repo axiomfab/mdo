@@ -7,7 +7,7 @@
 import {
   parseConstraintExpr,
   parseValueExpr,
-  hasNonLinearDivisionAst,
+  hasNonLinearValueAst,
   formatConstraintExpr,
   collectConstraintDecisionIds,
   normalizeLinearAst,
@@ -1912,7 +1912,7 @@ function getDecisionCandidateValues(decId, validMeta, effective, satResolved, ma
 const MAX_NONLINEAR_ENUM_COMBINATIONS = 4096;
 
 /**
- * Evaluates a non-linear `<Value>` AST (containing non-constant division) into `{ min, max }`
+ * Evaluates a non-linear `<Value>` AST (containing non-linear multiplication or division) into `{ min, max }`
  * using exact linear evaluation on linear subtrees, exact enumeration on small shared/zero-spanning
  * domains, and interval arithmetic on disjoint subtrees.
  * @param {Record<string, unknown>} rootNode
@@ -2017,7 +2017,7 @@ function evaluateNonLinearValueBounds(
    * @returns {{ min: number, max: number }}
    */
   function evalInterval(n) {
-    if (!hasNonLinearDivisionAst(n)) {
+    if (!hasNonLinearValueAst(n)) {
       return evaluateLinearBounds(normalizeLinearAst(n), validMeta, effective, satResolved);
     }
     if (n.type === "linear_neg") {
