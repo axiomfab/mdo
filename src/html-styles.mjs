@@ -1962,7 +1962,11 @@ export function renderViewerStylesheet(options) {
     .mdo-when-branch-btn.mdo-when-branch-btn-neg {
       text-decoration: line-through;
       text-decoration-thickness: 1.5px;
-      color: color-mix(in srgb, var(--warning) 80%, var(--vscode-foreground, var(--foreground)));
+      color: var(--vscode-descriptionForeground, var(--muted-foreground));
+    }
+    .mdo-when-branch-btn.mdo-when-branch-btn-neg:hover,
+    .mdo-when-branch-btn.mdo-when-branch-btn-neg.mdo-when-branch-btn-preview {
+      color: var(--vscode-foreground, var(--foreground));
     }
     .mdo-when-group-compound .mdo-when-group-bar {
       flex-direction: column;
@@ -2029,7 +2033,7 @@ export function renderViewerStylesheet(options) {
       line-height: 1.4;
     }
     .mdo-formula-atom-neg {
-      border-color: color-mix(in srgb, var(--warning) 48%, var(--vscode-widget-border, var(--mdo-border)));
+      border-color: var(--vscode-widget-border, var(--mdo-border));
     }
     .mdo-formula-val {
       color: var(--vscode-foreground, var(--foreground));
@@ -2038,7 +2042,11 @@ export function renderViewerStylesheet(options) {
     .mdo-formula-atom-neg .mdo-formula-val {
       text-decoration: line-through;
       text-decoration-thickness: 1.5px;
-      color: color-mix(in srgb, var(--warning) 80%, var(--vscode-foreground, var(--foreground)));
+      color: var(--vscode-descriptionForeground, var(--muted-foreground));
+    }
+    .mdo-when-branch-btn:hover .mdo-formula-atom-neg .mdo-formula-val,
+    .mdo-when-branch-btn.mdo-when-branch-btn-preview .mdo-formula-atom-neg .mdo-formula-val {
+      color: var(--vscode-foreground, var(--foreground));
     }
     .mdo-formula-op {
       font-family: var(--mdo-font-mono);
@@ -2453,8 +2461,8 @@ export function renderViewerStylesheet(options) {
       background: var(--mdo-sunken);
     }
     #option-hover-card .mdo-formula-atom-neg {
-      background: color-mix(in srgb, var(--warning) 10%, var(--mdo-sunken));
-      border-color: color-mix(in srgb, var(--warning) 35%, var(--mdo-border));
+      background: color-mix(in srgb, var(--foreground) 4%, var(--mdo-sunken));
+      border-color: var(--mdo-border);
     }
 
     /* Standalone Drag-and-Drop Overlay */
