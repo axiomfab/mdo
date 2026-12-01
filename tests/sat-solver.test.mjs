@@ -337,6 +337,13 @@ test("tokenizeConstraintExpr & parseConstraintExpr support Pseudo-Boolean weight
   assert.equal(valDiv.ast.type, "linear_div");
   assert.deepEqual(collectConstraintDecisionIds(valDiv.ast), ["lang", "people"]);
 
+  const valMul = parseValueExpr("(10 * (lang == cpp) + 6) * people / 4", numericMeta.decisions);
+  assert.equal(valMul.linear, null);
+  assert.equal(valMul.ast.type, "linear_div");
+  assert.deepEqual(collectConstraintDecisionIds(valMul.ast), ["lang", "people"]);
+
+  assert.throws(() => parseConstraintExpr("people * (lang == cpp) <= 5", numericMeta.decisions), /Non-linear multiplication/);
+  assert.throws(() => parseLinearExpr("people * (lang == cpp)", numericMeta.decisions), /Non-linear multiplication/);
   assert.throws(() => parseConstraintExpr("10 / people <= 5", numericMeta.decisions), /Non-linear division/);
   assert.throws(() => parseValueExpr("10 / 0", numericMeta.decisions), /Division by zero/);
   assert.throws(() => parseValueExpr("10 / (2 - 2)", numericMeta.decisions), /Division by zero/);
