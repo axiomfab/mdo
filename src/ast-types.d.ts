@@ -114,6 +114,21 @@ export interface ValueEvaluationResult {
   pendingDecisions: string[];
 }
 
+export interface MathNode extends UnistNode {
+  type: "math";
+  value: string;
+  meta?: string | null;
+  position?: Position;
+  data?: MdoHastData;
+}
+
+export interface InlineMathNode extends UnistNode {
+  type: "inlineMath";
+  value: string;
+  position?: Position;
+  data?: MdoHastData;
+}
+
 export type MdoMdastNode =
   | DecisionNode
   | ChoiceNode
@@ -331,6 +346,8 @@ declare module "mdast" {
     value: ValueNode;
     permutationItem: PermutationItemNode;
     permutation: PermutationNode;
+    math: MathNode;
+    inlineMath: InlineMathNode;
   }
 
   interface PhrasingContentMap {
@@ -339,6 +356,7 @@ declare module "mdast" {
     when: WhenNode;
     constraint: ConstraintNode;
     value: ValueNode;
+    inlineMath: InlineMathNode;
   }
 
   interface BlockContentMap {
@@ -346,6 +364,7 @@ declare module "mdast" {
     constraint: ConstraintNode;
     permutationItem: PermutationItemNode;
     permutation: PermutationNode;
+    math: MathNode;
   }
 }
 

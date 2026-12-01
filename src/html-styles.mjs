@@ -2565,6 +2565,50 @@ export function renderViewerStylesheet(options) {
       background: color-mix(in srgb, var(--foreground) 10%, transparent);
       animation: mdoHaloGray 1.66s ease-in-out 3;
     }
+    /* LaTeX MathML rendering (offline KaTeX MathML output) */
+    .mdo-math {
+      color: inherit;
+    }
+    .mdo-math math {
+      font-size: 1.05em;
+      color: inherit;
+    }
+    .mdo-math-inline {
+      display: inline;
+    }
+    .mdo-math-display {
+      display: block;
+      margin: 0.9em 0;
+      padding: 0.25em 0;
+      overflow-x: auto;
+      overflow-y: hidden;
+      text-align: center;
+    }
+    .mdo-math-display math,
+    .mdo-math-display-inline math {
+      font-size: 1.12em;
+    }
+    .mdo-math-display-inline {
+      display: inline-block;
+      max-width: 100%;
+      overflow-x: auto;
+      vertical-align: middle;
+    }
+    p > .mdo-math-display-inline:only-child {
+      display: block;
+      margin: 0.9em 0;
+      padding: 0.25em 0;
+      text-align: center;
+    }
+    td .mdo-math,
+    th .mdo-math {
+      vertical-align: middle;
+    }
+    .mdo-math .katex-error {
+      color: var(--error, #f85149);
+      font-family: var(--vscode-editor-font-family, ui-monospace, SFMono-Regular, Menlo, monospace);
+      font-size: 0.9em;
+    }
     @media (prefers-reduced-motion: reduce) {
       .mdo-halo-green,
       .mdo-halo-amber,

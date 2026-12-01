@@ -11,6 +11,7 @@ import { unified } from "unified";
 import remarkParse from "remark-parse";
 import remarkFrontmatter from "remark-frontmatter";
 import remarkGfm from "remark-gfm";
+import { remarkMathSafe } from "./remark-math-safe.mjs";
 import { remarkDecisions } from "./remark-decisions.mjs";
 import { remarkConstraintGraph } from "./remark-constraint-graph.mjs";
 import { serializeMdoDocument } from "./frontmatter.mjs";
@@ -70,6 +71,7 @@ export function parseMdoAst(rawSource, options = {}) {
     .use(remarkParse)
     .use(remarkFrontmatter, ["yaml"])
     .use(remarkGfm)
+    .use(remarkMathSafe)
     .use(remarkDecisions)
     .use(remarkConstraintGraph, {
       ...(options.overrides !== undefined ? { overrides: options.overrides } : {}),
@@ -123,6 +125,7 @@ export function validateMdoBody(body, metadata, options = {}) {
   const processor = unified()
     .use(remarkParse)
     .use(remarkGfm)
+    .use(remarkMathSafe)
     .use(remarkDecisions)
     .use(remarkConstraintGraph, {
       metadata: validatedMeta,

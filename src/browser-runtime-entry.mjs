@@ -62,6 +62,11 @@ export {
 } from "./when-evaluator.mjs";
 
 export {
+  remarkMathSafe,
+  renderLatexToHast,
+} from "./remark-math-safe.mjs";
+
+export {
   remarkDecisions,
   isSupportedContainerType,
 } from "./remark-decisions.mjs";
