@@ -421,6 +421,9 @@ test("SKILL.md self-containment, embedded .mdo example, and standalone installed
   assert.match(skillText, /<When\b/);
   assert.match(skillText, /\.\/scripts\/mdo-cli\.mjs/);
   assert.doesNotMatch(skillText, /(?:^|[^/])node\s+scripts\/mdo-cli\.mjs/);
+  assert.match(skillText, /bare `true:`\/`false:` metadata overrides/i);
+  assert.match(skillText, /blank line before `<\/When>`/i);
+  assert.match(skillText, /blank line before `<\/Item>`/i);
 
   const mdoExampleMatch = /```mdo\r?\n([\s\S]*?)\r?\n```/.exec(skillText);
   assert.ok(mdoExampleMatch, "SKILL.md must embed a fenced ```mdo copy-pasteable example");
