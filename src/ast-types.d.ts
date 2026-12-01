@@ -169,6 +169,7 @@ export interface MdoOptionConfig {
   pros: string[];
   cons: string[];
   attributes?: Record<string, MdoAttributeValue>;
+  pinned?: number;
 }
 
 export interface PermutationConfidenceEntry {

@@ -1215,3 +1215,97 @@ test("computeDesignSpaceCrossProduct, countSatSolutions, and sampleSatAssignment
   assert.deepEqual(sampleSatAssignments(unsatMeta, { count: 5 }), []);
 });
 
+test("checkStrictPhiViability & resolveMdoSatState — explicit pinned items pass, undeclared pins fail with pinned_permutation_item, conditional pins pass (issue #70)", () => {
+  // 1. Explicit pinned: 3 on a 5-item permutation passes --strict, solver respects slot 3, cross-product is 4! = 24
+  const explicitPinMeta = {
+    decisions: {
+      pipeline: {
+        label: "Pipeline",
+        type: "permutation",
+        status: "open",
+        selected: null,
+        items: {
+          prep: { label: "Prep" },
+          build: { label: "Build" },
+          checkpoint: { label: "Checkpoint", pinned: 3 },
+          verify: { label: "Verify" },
+          audit: { label: "Audit" },
+        },
+      },
+    },
+    constraints: [
+      "pipeline.prep before pipeline.checkpoint",
+      "pipeline.audit after pipeline.checkpoint",
+    ],
+  };
+
+  assert.deepEqual(checkStrictPhiViability(explicitPinMeta), { ok: true, violations: [] });
+  const cp = computeDesignSpaceCrossProduct(explicitPinMeta.decisions);
+  assert.equal(cp.crossProductSize, 24);
+  // 2 choices for prep (1 or 2) * 2 choices for audit (4 or 5) * 2! for {build, verify} = 8 valid orders
+  assert.deepEqual(countSatSolutions(explicitPinMeta), { count: 8, exact: true });
+
+  const resolvedExplicit = resolveMdoSatState(explicitPinMeta);
+  assert.equal(resolvedExplicit.isSatisfiable, true);
+  assert.deepEqual(resolvedExplicit.permutationBounds.pipeline.pinnedPositions, { checkpoint: 3 });
+  assert.equal(resolvedExplicit.permutationBounds.pipeline.suggestedOrder[2], "checkpoint");
+
+  // 2. Undeclared unconditional pin (p.a.pos == 1 without pinned: 1) fails --strict with pinned_permutation_item
+  const undeclaredPinMeta = {
+    decisions: {
+      p: {
+        label: "Visit Order",
+        type: "permutation",
+        status: "open",
+        selected: null,
+        items: {
+          a: { label: "Arrival" },
+          b: { label: "Museum" },
+          c: { label: "Dinner" },
+          d: { label: "Checkout" },
+        },
+      },
+    },
+    constraints: ["p.a.pos == 1"],
+  };
+  const undeclaredCheck = checkStrictPhiViability(undeclaredPinMeta);
+  assert.equal(undeclaredCheck.ok, false);
+  assert.equal(undeclaredCheck.violations.length, 1);
+  assert.equal(undeclaredCheck.violations[0].kind, "pinned_permutation_item");
+  assert.equal(undeclaredCheck.violations[0].decisionId, "p");
+  assert.equal(undeclaredCheck.violations[0].itemId, "a");
+  assert.match(undeclaredCheck.violations[0].message, /pinned: 1/);
+
+  // 3. Conditional pin (flag == true => p.a.pos == 1) passes --strict under Phi alone,
+  //    and dynamically pins `a` to slot 1 once flag=true is selected
+  const conditionalPinMeta = {
+    decisions: {
+      flag: {
+        label: "Strict Ordering",
+        type: "boolean",
+        status: "open",
+        selected: null,
+        options: { true: { label: "Yes" }, false: { label: "No" } },
+      },
+      p: {
+        label: "Order",
+        type: "permutation",
+        status: "open",
+        selected: null,
+        items: {
+          a: { label: "Alpha" },
+          b: { label: "Beta" },
+          c: { label: "Gamma" },
+        },
+      },
+    },
+    constraints: ["flag == true => p.a.pos == 1"],
+  };
+
+  assert.deepEqual(checkStrictPhiViability(conditionalPinMeta), { ok: true, violations: [] });
+  const beforeFlag = resolveMdoSatState(conditionalPinMeta);
+  assert.deepEqual(beforeFlag.permutationBounds.p.pinnedPositions, {});
+  const afterFlag = resolveMdoSatState(conditionalPinMeta, { flag: "true" });
+  assert.deepEqual(afterFlag.permutationBounds.p.pinnedPositions, { a: 1 });
+});
+

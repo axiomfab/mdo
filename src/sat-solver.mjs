@@ -333,12 +333,20 @@ export function isValidPermutationSelection(decisionDef, rawVal) {
     }
     seen.add(entry);
   }
+  for (const [itemId, itemCfg] of Object.entries(dObj.items)) {
+    if (satIsPlainObject(itemCfg) && Number.isInteger(itemCfg.pinned)) {
+      const expectedSlot = /** @type {number} */ (itemCfg.pinned);
+      if (rawVal[expectedSlot - 1] !== itemId) {
+        return false;
+      }
+    }
+  }
   return true;
 }
 
 /**
  * Returns the highest-weight candidate order from `decisionDef.confidence` if defined,
- * otherwise the declaration order of `Object.keys(decisionDef.items)`.
+ * otherwise a pin-respecting declaration order of `Object.keys(decisionDef.items)`.
  * @param {unknown} decisionDef
  * @returns {string[]}
  */
@@ -364,7 +372,34 @@ export function getDefaultSuggestedPermutation(decisionDef) {
       return bestOrder;
     }
   }
-  return itemIds;
+  /** @type {Array<string | null>} */
+  const ordered = new Array(itemIds.length).fill(null);
+  /** @type {Set<string>} */
+  const placed = new Set();
+  for (const itemId of itemIds) {
+    const itemCfg = items[itemId];
+    if (satIsPlainObject(itemCfg) && Number.isInteger(itemCfg.pinned)) {
+      const idx = /** @type {number} */ (itemCfg.pinned) - 1;
+      if (idx >= 0 && idx < ordered.length && ordered[idx] === null) {
+        ordered[idx] = itemId;
+        placed.add(itemId);
+      }
+    }
+  }
+  let cursor = 0;
+  for (const itemId of itemIds) {
+    if (placed.has(itemId)) {
+      continue;
+    }
+    while (cursor < ordered.length && ordered[cursor] !== null) {
+      cursor += 1;
+    }
+    if (cursor < ordered.length) {
+      ordered[cursor] = itemId;
+      cursor += 1;
+    }
+  }
+  return /** @type {string[]} */ (ordered);
 }
 
 /**
@@ -2602,7 +2637,21 @@ export function compileMdoClauses(metadata) {
 
   for (const [decisionId, decision] of Object.entries(decisions)) {
     if (isPermutationDecision(decision)) {
-      // Handled lazily with native 32-bit bitmask + Hall-subset AllDifferent propagation in preparePbSolverState
+      // AllDifferent is handled lazily with native 32-bit bitmask + Hall-subset propagation in preparePbSolverState;
+      // compile any explicitly declared `items.<itemId>.pinned = k` directly into domain unit clauses.
+      if (satIsPlainObject(decision.items)) {
+        for (const [itemId, itemCfg] of Object.entries(decision.items)) {
+          if (satIsPlainObject(itemCfg) && Number.isInteger(itemCfg.pinned)) {
+            domainClauses.push([
+              {
+                decisionId: makePermRowId(decisionId, itemId),
+                optionId: String(itemCfg.pinned),
+                negated: false,
+              },
+            ]);
+          }
+        }
+      }
       continue;
     }
     if (isNumericDecision(decision)) {
@@ -4427,6 +4476,12 @@ export function resolveMdoSatState(metadata, overrides = {}) {
 
   /** @type {Set<string>} */
   const referencedPermDecisionSet = new Set();
+  for (const clause of domainClauses) {
+    for (const lit of clause) {
+      const p = parsePermRowId(lit.decisionId);
+      if (p) referencedPermDecisionSet.add(p.decisionId);
+    }
+  }
   for (const r of constraintRules) {
     for (const lit of r.literals) {
       const p = parsePermRowId(lit.decisionId);
@@ -4801,14 +4856,25 @@ export function resolveMdoSatState(metadata, overrides = {}) {
       const fallbackMin = {};
       /** @type {Record<string, number>} */
       const fallbackMax = {};
+      /** @type {Record<string, number>} */
+      const fallbackPinned = {};
       for (const itemId of itemIds) {
-        fallbackViable[itemId] = [...allPos];
-        fallbackMin[itemId] = 1;
-        fallbackMax[itemId] = itemIds.length;
+        const itemCfg = items[itemId];
+        if (satIsPlainObject(itemCfg) && Number.isInteger(itemCfg.pinned)) {
+          const pinSlot = /** @type {number} */ (itemCfg.pinned);
+          fallbackViable[itemId] = [pinSlot];
+          fallbackPinned[itemId] = pinSlot;
+          fallbackMin[itemId] = pinSlot;
+          fallbackMax[itemId] = pinSlot;
+        } else {
+          fallbackViable[itemId] = [...allPos];
+          fallbackMin[itemId] = 1;
+          fallbackMax[itemId] = itemIds.length;
+        }
       }
       permutationBounds[id] = {
         viablePositions: fallbackViable,
-        pinnedPositions: {},
+        pinnedPositions: fallbackPinned,
         minPos: fallbackMin,
         maxPos: fallbackMax,
         suggestedOrder: getDefaultSuggestedPermutation(dec),
@@ -5155,9 +5221,10 @@ function normalizeFixedSelectionsForSolver(decisions, fixedSelections) {
  * @returns {{
  *   ok: boolean,
  *   violations: Array<{
- *     kind: "unsatisfiable" | "dead_option" | "singleton_numeric" | "pinned_permutation" | "dead_when" | "tautological_when",
+ *     kind: "unsatisfiable" | "dead_option" | "singleton_numeric" | "pinned_permutation" | "pinned_permutation_item" | "dead_when" | "tautological_when",
  *     decisionId?: string,
  *     optionId?: string,
+ *     itemId?: string,
  *     expression?: string,
  *     line?: number,
  *     message: string
@@ -5191,7 +5258,7 @@ export function checkStrictPhiViability(metadata, whenGuards = [], options = {})
     emptySelections[id] = null;
   }
 
-  /** @type {Array<{ kind: "unsatisfiable" | "dead_option" | "singleton_numeric" | "pinned_permutation" | "dead_when" | "tautological_when", decisionId?: string, optionId?: string, expression?: string, line?: number, message: string }>} */
+  /** @type {Array<{ kind: "unsatisfiable" | "dead_option" | "singleton_numeric" | "pinned_permutation" | "pinned_permutation_item" | "dead_when" | "tautological_when", decisionId?: string, optionId?: string, itemId?: string, expression?: string, line?: number, message: string }>} */
   const violations = [];
 
   const baseSat = solveSatAssignment(decisions, allConstraints, emptySelections);
@@ -5281,6 +5348,12 @@ export function checkStrictPhiViability(metadata, whenGuards = [], options = {})
   // 3. `permutation` — not unconditionally pre-pinned to 1 fixed ordering
   /** @type {Set<string>} */
   const referencedPermDecisionSet = new Set();
+  for (const clause of domainClauses) {
+    for (const lit of clause) {
+      const p = parsePermRowId(lit.decisionId);
+      if (p) referencedPermDecisionSet.add(p.decisionId);
+    }
+  }
   for (const r of constraintRules) {
     for (const lit of r.literals) {
       const p = parsePermRowId(lit.decisionId);
@@ -5318,6 +5391,26 @@ export function checkStrictPhiViability(metadata, whenGuards = [], options = {})
       });
       if (failFast) {
         return { ok: false, violations };
+      }
+    } else {
+      for (const [itemId, forcedPos] of Object.entries(permBounds.pinnedPositions)) {
+        const itemCfg = items[itemId];
+        const declaredPin =
+          satIsPlainObject(itemCfg) && Number.isInteger(itemCfg.pinned)
+            ? /** @type {number} */ (itemCfg.pinned)
+            : null;
+        if (declaredPin === forcedPos) {
+          continue;
+        }
+        violations.push({
+          kind: "pinned_permutation_item",
+          decisionId: id,
+          itemId,
+          message: `Permutation item '${id}.${itemId}' is unconditionally pinned to position ${forcedPos} under global constraints; either declare 'pinned: ${forcedPos}' if it is an intentional anchor, move fixed prose outside <Permutation>, or relax constraints referencing '${id}'.`,
+        });
+        if (failFast) {
+          return { ok: false, violations };
+        }
       }
     }
   }
@@ -5407,8 +5500,11 @@ export function computeDesignSpaceCrossProduct(decisions) {
     }
     let size;
     if (isPermutationDecision(dec)) {
-      const count = satIsPlainObject(dec.items) ? Object.keys(dec.items).length : 0;
-      size = Number(factorialBigInt(count));
+      const itemEntries = satIsPlainObject(dec.items) ? Object.values(dec.items) : [];
+      const unpinnedCount = itemEntries.filter(
+        (item) => !(satIsPlainObject(item) && Number.isInteger(item.pinned))
+      ).length;
+      size = Number(factorialBigInt(unpinnedCount));
     } else if (isNumericDecision(dec)) {
       size = getNumericDomainInfo(dec).count;
     } else if (dec.type === "boolean") {

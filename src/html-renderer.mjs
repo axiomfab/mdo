@@ -2246,6 +2246,7 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
       if (!handle) return;
       const rowEl = typeof handle.closest === "function" ? handle.closest("[data-perm-block-row]") : null;
       if (!rowEl) return;
+      if (rowEl.getAttribute("data-perm-pinned") === "true") return;
       const decId = rowEl.getAttribute("data-perm-block-row");
       const d = decId ? parsedAst.metadata.decisions[decId] : null;
       if (!d || d.status === "locked") return;
@@ -2267,6 +2268,13 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
         ? e.target.closest("[data-perm-row]")
         : null;
       if (!rowEl) return;
+      if (
+        rowEl.getAttribute("data-perm-pinned") === "true" ||
+        rowEl.getAttribute("draggable") === "false"
+      ) {
+        if (typeof e.preventDefault === "function") e.preventDefault();
+        return;
+      }
       if (
         typeof rowEl.hasAttribute === "function" &&
         rowEl.hasAttribute("data-perm-block-row") &&
@@ -2307,21 +2315,45 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
         const rect = typeof targetRow.getBoundingClientRect === "function" ? targetRow.getBoundingClientRect() : null;
         const insertAfter = rect ? (e.clientY > rect.top + rect.height / 2) : false;
         const targetChildren = Array.from(targetList.children || []);
-        const slotMask = targetChildren.map((ch) =>
-          typeof ch.getAttribute === "function" && ch.getAttribute("data-perm-row") === dragPermState.decisionId
+        const movableSlotMask = targetChildren.map((ch) =>
+          typeof ch.getAttribute === "function" &&
+          ch.getAttribute("data-perm-row") === dragPermState.decisionId &&
+          ch.getAttribute("data-perm-pinned") !== "true"
         );
-        const currentRows = targetChildren.filter((_, idx) => slotMask[idx]);
-        const withoutDragged = currentRows.filter((el) => el !== draggedEl);
-        let insertIdx = withoutDragged.indexOf(targetRow);
-        if (insertIdx === -1) return;
-        if (insertAfter) insertIdx += 1;
-        const nextRows = withoutDragged.slice();
-        nextRows.splice(insertIdx, 0, draggedEl);
-        const isSameOrder = nextRows.length === currentRows.length && nextRows.every((el, idx) => el === currentRows[idx]);
+        const currentMovable = targetChildren.filter((_, idx) => movableSlotMask[idx]);
+        const withoutDragged = currentMovable.filter((el) => el !== draggedEl);
+        let insertIdx;
+        if (targetRow.getAttribute("data-perm-pinned") === "true") {
+          const targetChildIdx = targetChildren.indexOf(targetRow);
+          const draggedChildIdx = targetChildren.indexOf(draggedEl);
+          if (targetChildIdx === -1 || draggedChildIdx === -1) return;
+          let movableBefore = 0;
+          for (let i = 0; i < targetChildIdx; i += 1) {
+            if (movableSlotMask[i] && targetChildren[i] !== draggedEl) {
+              movableBefore += 1;
+            }
+          }
+          if (draggedChildIdx < targetChildIdx) {
+            insertIdx = insertAfter
+              ? Math.min(withoutDragged.length, movableBefore + 1)
+              : movableBefore;
+          } else {
+            insertIdx = insertAfter
+              ? movableBefore
+              : Math.max(0, movableBefore - 1);
+          }
+        } else {
+          insertIdx = withoutDragged.indexOf(targetRow);
+          if (insertIdx === -1) return;
+          if (insertAfter) insertIdx += 1;
+        }
+        const nextMovable = withoutDragged.slice();
+        nextMovable.splice(insertIdx, 0, draggedEl);
+        const isSameOrder = nextMovable.length === currentMovable.length && nextMovable.every((el, idx) => el === currentMovable[idx]);
         if (!isSameOrder) {
           let rowCursor = 0;
           const desiredChildren = targetChildren.map((origChild, idx) =>
-            slotMask[idx] ? nextRows[rowCursor++] : origChild
+            movableSlotMask[idx] ? nextMovable[rowCursor++] : origChild
           );
           const prevTops = capturePermRowRects(dragPermState.decisionId, targetList);
           for (let i = 0; i < desiredChildren.length; i += 1) {
@@ -2384,15 +2416,29 @@ function renderClientScript(initialPayload, browserRuntimeBundle) {
           const resolved = parsedAst.constraintGraph.resolved;
           const eff = resolved.effectiveSelections[decId];
           const permB = resolved.permutationBounds ? resolved.permutationBounds[decId] : null;
+          const pinnedPositions = permB && permB.pinnedPositions ? permB.pinnedPositions : {};
           const currentOrder = Array.isArray(eff)
             ? eff.slice()
             : (permB && Array.isArray(permB.suggestedOrder) ? permB.suggestedOrder.slice() : getDefaultSuggestedPermutation(d));
-          const targetIdx = idx + delta;
-          if (idx >= 0 && idx < currentOrder.length && targetIdx >= 0 && targetIdx < currentOrder.length) {
-            const tmp = currentOrder[idx];
-            currentOrder[idx] = currentOrder[targetIdx];
-            currentOrder[targetIdx] = tmp;
-            applyDecisionSelectionChange(decId, currentOrder, false);
+          if (
+            idx >= 0 &&
+            idx < currentOrder.length &&
+            pinnedPositions[currentOrder[idx]] !== idx + 1
+          ) {
+            let targetIdx = idx + delta;
+            while (
+              targetIdx >= 0 &&
+              targetIdx < currentOrder.length &&
+              pinnedPositions[currentOrder[targetIdx]] === targetIdx + 1
+            ) {
+              targetIdx += delta;
+            }
+            if (targetIdx >= 0 && targetIdx < currentOrder.length) {
+              const tmp = currentOrder[idx];
+              currentOrder[idx] = currentOrder[targetIdx];
+              currentOrder[targetIdx] = tmp;
+              applyDecisionSelectionChange(decId, currentOrder, false);
+            }
           }
         }
         return;

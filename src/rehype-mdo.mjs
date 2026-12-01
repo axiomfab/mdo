@@ -1099,6 +1099,14 @@ export function createMdoToHastHandlers(context) {
         children: [{ type: "text", value: "⋯" }],
       });
 
+      const rowPinnedFlags = displayOrder.map((id, i) => {
+        const p = i + 1;
+        const pSlot = permBounds?.pinnedPositions?.[id];
+        const vSlots = permBounds?.viablePositions?.[id];
+        const inf = !isUndecided && Array.isArray(vSlots) && !vSlots.includes(p);
+        return !inf && typeof pSlot === "number" && pSlot === p;
+      });
+
       /** @type {HastElementContent[]} */
       const rowElements = displayOrder.map((itemId, idx) => {
         const pos = idx + 1;
@@ -1107,19 +1115,22 @@ export function createMdoToHastHandlers(context) {
         const viableSlots = permBounds?.viablePositions?.[itemId];
         const isRowInfeasible =
           !isUndecided && Array.isArray(viableSlots) && !viableSlots.includes(pos);
-        const isRowPinned = typeof pinnedSlot === "number" && pinnedSlot === pos;
+        const isRowPinned = !isRowInfeasible && typeof pinnedSlot === "number" && pinnedSlot === pos;
+        const isDeclaredPin = Number.isInteger(itemDef.pinned) && itemDef.pinned === pos;
+        const hasMovableAbove = rowPinnedFlags.slice(0, idx).some((f) => !f);
+        const hasMovableBelow = rowPinnedFlags.slice(idx + 1).some((f) => !f);
 
         /** @type {string[]} */
         const rowClasses = ["mdo-perm-row"];
         if (isRowInfeasible) {
           rowClasses.push("mdo-perm-row-conflict");
-        } else if (isRowPinned && highlightReactive) {
+        } else if (isRowPinned) {
           rowClasses.push("mdo-perm-row-pinned");
         }
 
         /** @type {HastElementContent[]} */
         const rowLeft = [];
-        if (!isLocked) {
+        if (!isLocked && !isRowPinned) {
           rowLeft.push({
             type: "element",
             tagName: "span",
@@ -1129,6 +1140,19 @@ export function createMdoToHastHandlers(context) {
               title: "Drag to reorder",
             },
             children: [{ type: "text", value: "⋮⋮" }],
+          });
+        } else if (!isLocked && isRowPinned) {
+          rowLeft.push({
+            type: "element",
+            tagName: "span",
+            properties: {
+              className: ["mdo-perm-pin-icon"],
+              ariaHidden: "true",
+              title: isDeclaredPin
+                ? `Pinned to position #${pos}`
+                : `Forced to position #${pos} by constraints`,
+            },
+            children: [buildLockIconElement()],
           });
         }
         rowLeft.push({
@@ -1148,15 +1172,20 @@ export function createMdoToHastHandlers(context) {
         const rowRight = [];
         if (isRowInfeasible) {
           rowRight.push(buildConflictIconElement());
-        } else if (highlightReactive && isRowPinned) {
+        } else if (isRowPinned && !isLocked) {
           rowRight.push({
             type: "element",
             tagName: "span",
             properties: {
               className: ["mdo-perm-pin-badge"],
-              title: `Forced to position #${pos} by constraints`,
+              title: isDeclaredPin
+                ? `Pinned to position #${pos}`
+                : `Forced to position #${pos} by constraints`,
             },
-            children: [buildImpliedIconElement(), { type: "text", value: `#${pos}` }],
+            children: [
+              isDeclaredPin ? buildLockIconElement() : buildImpliedIconElement(),
+              { type: "text", value: `#${pos}` },
+            ],
           });
         } else if (
           highlightReactive &&
@@ -1176,7 +1205,7 @@ export function createMdoToHastHandlers(context) {
             children: [{ type: "text", value: lo === hi ? `#${lo}` : `#${lo}–${hi}` }],
           });
         }
-        if (!isLocked) {
+        if (!isLocked && !isRowPinned) {
           rowRight.push({
             type: "element",
             tagName: "span",
@@ -1192,8 +1221,8 @@ export function createMdoToHastHandlers(context) {
                   dataPermMove: "up",
                   dataPermIndex: String(idx),
                   ariaLabel: `Move ${itemDef.label} up`,
-                  title: idx === 0 ? "Already first" : `Move ${itemDef.label} up`,
-                  ...(idx === 0 ? { disabled: true } : {}),
+                  title: !hasMovableAbove ? "Already first" : `Move ${itemDef.label} up`,
+                  ...(!hasMovableAbove ? { disabled: true } : {}),
                 },
                 children: [buildStrokeSvg16(["m4.5 9.5 3.5-3.5 3.5 3.5"], "10", "1.8")],
               },
@@ -1207,11 +1236,8 @@ export function createMdoToHastHandlers(context) {
                   dataPermMove: "down",
                   dataPermIndex: String(idx),
                   ariaLabel: `Move ${itemDef.label} down`,
-                  title:
-                    idx === displayOrder.length - 1
-                      ? "Already last"
-                      : `Move ${itemDef.label} down`,
-                  ...(idx === displayOrder.length - 1 ? { disabled: true } : {}),
+                  title: !hasMovableBelow ? "Already last" : `Move ${itemDef.label} down`,
+                  ...(!hasMovableBelow ? { disabled: true } : {}),
                 },
                 children: [buildStrokeSvg16(["m4.5 6.5 3.5 3.5 3.5-3.5"], "10", "1.8")],
               },
@@ -1225,7 +1251,8 @@ export function createMdoToHastHandlers(context) {
           properties: {
             className: rowClasses,
             role: "listitem",
-            ...(isLocked ? {} : { draggable: "true" }),
+            draggable: isLocked || isRowPinned ? "false" : "true",
+            ...(isRowPinned ? { dataPermPinned: "true" } : {}),
             dataPermRow: node.id,
             dataPermItem: itemId,
             dataPermIndex: String(idx),
@@ -2061,6 +2088,13 @@ export function createMdoToHastHandlers(context) {
     let pendingSepHast = [];
     let sepSeq = 0;
     let slotIdx = 0;
+    const blockPinnedFlags = displayOrder.map((id, i) => {
+      const p = i + 1;
+      const pSlot = permBounds?.pinnedPositions?.[id];
+      const vSlots = permBounds?.viablePositions?.[id];
+      const inf = !isUndecided && Array.isArray(vSlots) && !vSlots.includes(p);
+      return !inf && typeof pSlot === "number" && pSlot === p;
+    });
 
     const flushSep = () => {
       if (pendingSepHast.length === 0) {
@@ -2100,17 +2134,20 @@ export function createMdoToHastHandlers(context) {
       const viableSlots = permBounds?.viablePositions?.[itemId];
       const isRowInfeasible =
         !isUndecided && Array.isArray(viableSlots) && !viableSlots.includes(pos);
-      const isRowPinned = typeof pinnedSlot === "number" && pinnedSlot === pos;
+      const isRowPinned = !isRowInfeasible && typeof pinnedSlot === "number" && pinnedSlot === pos;
+      const isDeclaredPin = Number.isInteger(itemDef.pinned) && itemDef.pinned === pos;
+      const hasMovableAbove = blockPinnedFlags.slice(0, curIdx).some((f) => !f);
+      const hasMovableBelow = blockPinnedFlags.slice(curIdx + 1).some((f) => !f);
       const hasReactiveBadge =
         highlightReactive &&
         permBounds &&
         Array.isArray(viableSlots) &&
-        (isRowPinned || viableSlots.length < displayOrder.length);
-      const hasPersistentBadge = isRowInfeasible || hasReactiveBadge;
+        viableSlots.length < displayOrder.length;
+      const hasPersistentBadge = isRowInfeasible || (isRowPinned && !isLocked) || hasReactiveBadge;
 
       /** @type {HastElementContent[]} */
       const controlsChildren = [];
-      if (!isLocked) {
+      if (!isLocked && !isRowPinned) {
         controlsChildren.push({
           type: "element",
           tagName: "span",
@@ -2144,16 +2181,18 @@ export function createMdoToHastHandlers(context) {
             },
           ],
         });
-      } else if (highlightReactive && isRowPinned) {
+      } else if (isRowPinned && !isLocked) {
         controlsChildren.push({
           type: "element",
           tagName: "span",
           properties: {
             className: ["mdo-perm-pin-badge"],
-            title: `Forced to position #${pos} by constraints`,
+            title: isDeclaredPin
+              ? `Pinned to position #${pos}`
+              : `Forced to position #${pos} by constraints`,
           },
           children: [
-            buildImpliedIconElement(),
+            isDeclaredPin ? buildLockIconElement() : buildImpliedIconElement(),
             {
               type: "element",
               tagName: "span",
@@ -2196,7 +2235,7 @@ export function createMdoToHastHandlers(context) {
         }
       }
 
-      if (!isLocked) {
+      if (!isLocked && !isRowPinned) {
         controlsChildren.push({
           type: "element",
           tagName: "span",
@@ -2217,8 +2256,8 @@ export function createMdoToHastHandlers(context) {
                 dataPermMove: "up",
                 dataPermIndex: String(curIdx),
                 ariaLabel: `Move ${itemDef.label} up`,
-                title: curIdx === 0 ? "Already first" : `Move ${itemDef.label} up`,
-                ...(curIdx === 0 ? { disabled: true } : {}),
+                title: !hasMovableAbove ? "Already first" : `Move ${itemDef.label} up`,
+                ...(!hasMovableAbove ? { disabled: true } : {}),
               },
               children: [buildStrokeSvg16(["m4.5 9.5 3.5-3.5 3.5 3.5"], "10", "1.8")],
             },
@@ -2232,11 +2271,8 @@ export function createMdoToHastHandlers(context) {
                 dataPermMove: "down",
                 dataPermIndex: String(curIdx),
                 ariaLabel: `Move ${itemDef.label} down`,
-                title:
-                  curIdx === displayOrder.length - 1
-                    ? "Already last"
-                    : `Move ${itemDef.label} down`,
-                ...(curIdx === displayOrder.length - 1 ? { disabled: true } : {}),
+                title: !hasMovableBelow ? "Already last" : `Move ${itemDef.label} down`,
+                ...(!hasMovableBelow ? { disabled: true } : {}),
               },
               children: [buildStrokeSvg16(["m4.5 6.5 3.5 3.5 3.5-3.5"], "10", "1.8")],
             },
@@ -2329,7 +2365,7 @@ export function createMdoToHastHandlers(context) {
       const itemClasses = ["mdo-perm-block-item", railStateClass];
       if (isRowInfeasible) {
         itemClasses.push("mdo-perm-block-item-row-conflict");
-      } else if (isRowPinned && highlightReactive) {
+      } else if (isRowPinned) {
         itemClasses.push("mdo-perm-row-pinned");
       }
       if (hasPersistentBadge) {
@@ -2342,6 +2378,8 @@ export function createMdoToHastHandlers(context) {
         properties: {
           className: itemClasses,
           role: "listitem",
+          ...(isLocked || isRowPinned ? { draggable: "false" } : {}),
+          ...(isRowPinned ? { dataPermPinned: "true" } : {}),
           dataPermRow: node.id,
           dataPermBlockRow: node.id,
           dataPermItem: itemId,
