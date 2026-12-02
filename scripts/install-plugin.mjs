@@ -4,6 +4,8 @@ import os from "node:os";
 import { fileURLToPath } from "node:url";
 import {
   buildBrowserRuntimeBundleCode,
+  buildMcpAppRuntimeBundleCode,
+  bundleMcpServerToDir,
   bundleSkillCliToDir,
   bundleSourcesToDir,
   clearDirectoryEntries,
@@ -208,7 +210,29 @@ export function validatePluginBundle(pluginDir) {
     throw new Error(`CRITICAL: Missing sidecar server entrypoint at ${sidecarMainPath}`);
   }
 
-  return { pluginDir: resolvedPluginDir, manifest, sidecarConfig };
+  const mcpConfigPath = path.join(resolvedPluginDir, "mcp_config.json");
+  if (!fs.existsSync(mcpConfigPath) || !fs.statSync(mcpConfigPath).isFile()) {
+    throw new Error(`CRITICAL: Missing MCP server config at ${mcpConfigPath}`);
+  }
+  /** @type {unknown} */
+  let mcpConfig;
+  try {
+    mcpConfig = JSON.parse(fs.readFileSync(mcpConfigPath, "utf8"));
+  } catch (err) {
+    throw new Error(
+      `CRITICAL: Invalid JSON in MCP config ${mcpConfigPath}: ${err instanceof Error ? err.message : String(err)}`
+    );
+  }
+  if (!isPlainObject(mcpConfig) || !isPlainObject(mcpConfig.mcpServers) || !isPlainObject(mcpConfig.mcpServers.mdo)) {
+    throw new Error(`CRITICAL: MCP config must declare mcpServers.mdo: ${mcpConfigPath}`);
+  }
+
+  const mcpServerPath = path.join(resolvedPluginDir, "mcp", "server.mjs");
+  if (!fs.existsSync(mcpServerPath) || !fs.statSync(mcpServerPath).isFile()) {
+    throw new Error(`CRITICAL: Missing MCP server entrypoint at ${mcpServerPath}`);
+  }
+
+  return { pluginDir: resolvedPluginDir, manifest, sidecarConfig, mcpConfig };
 }
 
 /**
@@ -294,11 +318,15 @@ export function installAntigravityPlugin(targetOrOptions = {}) {
   syncDirectoryInPlace(resolvedPluginDir, resolvedTargetDir);
 
   const runtimeBundleCode = buildBrowserRuntimeBundleCode();
+  const mcpAppRuntimeBundleCode = buildMcpAppRuntimeBundleCode();
   const targetSidecarSrc = path.join(resolvedTargetDir, "sidecars", "panel", "src");
   bundleSourcesToDir(targetSidecarSrc, { runtimeBundleCode });
 
   const targetSkillScripts = path.join(resolvedTargetDir, "skills", "mdo", "scripts");
   bundleSkillCliToDir(targetSkillScripts, { runtimeBundleCode });
+
+  const targetMcpDir = path.join(resolvedTargetDir, "mcp");
+  bundleMcpServerToDir(targetMcpDir, { runtimeBundleCode, mcpAppRuntimeBundleCode });
 
   return resolvedTargetDir;
 }

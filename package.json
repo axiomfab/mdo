@@ -19,6 +19,8 @@
     "node": ">=20.0.0"
   },
   "dependencies": {
+    "@modelcontextprotocol/ext-apps": "^2.0.4",
+    "@modelcontextprotocol/sdk": "^1.32.2",
     "katex": "^0.19.1",
     "rehype-stringify": "^10.0.1",
     "remark-frontmatter": "^5.0.0",
@@ -28,7 +30,8 @@
     "remark-rehype": "^11.1.2",
     "unified": "^11.0.5",
     "unist-util-visit": "^5.2.0",
-    "vfile": "^6.0.3"
+    "vfile": "^6.0.3",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/hast": "^3.0.5",

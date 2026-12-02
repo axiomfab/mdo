@@ -9,6 +9,7 @@ const ALLOWED_CONFIG_KEYS = new Set(["fontFamily", "fontSize", "lineHeight"]);
 const ALLOWED_STYLE_OPTIONS = new Set([
   "vscodeWebview",
   "sidecarMode",
+  "mcpAppMode",
   "markdownPreviewConfig",
   "hostTheme",
 ]);
@@ -89,6 +90,7 @@ export function validateMarkdownPreviewConfig(config) {
  * @param {{
  *   vscodeWebview: boolean,
  *   sidecarMode: boolean,
+ *   mcpAppMode?: boolean,
  *   markdownPreviewConfig?: { fontFamily?: string | null, fontSize?: number | null, lineHeight?: number | null },
  *   hostTheme?: { mode?: "light" | "dark", contrast?: "normal" | "high", cssVariables?: Record<string, string> }
  * }} options
@@ -109,8 +111,13 @@ export function renderViewerStylesheet(options) {
   if (typeof options.sidecarMode !== "boolean") {
     throw new TypeError("CRITICAL: renderViewerStylesheet requires a boolean sidecarMode.");
   }
-  if (options.vscodeWebview && options.sidecarMode) {
-    throw new Error("CRITICAL: options.vscodeWebview and options.sidecarMode cannot both be true.");
+  if (options.mcpAppMode !== undefined && typeof options.mcpAppMode !== "boolean") {
+    throw new TypeError("CRITICAL: renderViewerStylesheet requires a boolean mcpAppMode when provided.");
+  }
+  const mcpAppMode = options.mcpAppMode === true;
+  const enabledHostModes = [options.vscodeWebview, options.sidecarMode, mcpAppMode].filter(Boolean).length;
+  if (enabledHostModes > 1) {
+    throw new Error("CRITICAL: options.vscodeWebview, options.sidecarMode, and options.mcpAppMode are mutually exclusive.");
   }
   if (options.hostTheme !== undefined && !isPlainObject(options.hostTheme)) {
     throw new TypeError("CRITICAL: options.hostTheme must be a plain object when provided.");
@@ -223,6 +230,66 @@ export function renderViewerStylesheet(options) {
       --mdo-error: var(--error);
     }`;
 
+  const mcpAppSemanticTokens = `
+    body.mdo-viewer-body {
+      --mdo-bg: var(--color-background-primary, var(--background));
+      --mdo-surface: var(--color-background-secondary, var(--shell, var(--card)));
+      --mdo-card: var(--color-background-secondary, var(--card));
+      --mdo-popover: var(--color-background-secondary, var(--card));
+      --mdo-sunken: var(--color-background-tertiary, var(--muted));
+      --mdo-hover: var(--color-background-tertiary, var(--secondary));
+      --mdo-border: var(--color-border-primary, var(--border));
+      --mdo-border-strong: var(--color-border-secondary, var(--card-border, var(--border)));
+      --mdo-fg: var(--color-text-primary, var(--foreground));
+      --mdo-fg-secondary: var(--color-text-secondary, var(--secondary-foreground));
+      --mdo-muted-fg: var(--color-text-tertiary, var(--muted-foreground));
+      --mdo-primary: var(--color-ring-primary, var(--color-text-info, var(--primary)));
+      --mdo-primary-fg: var(--color-text-inverse, var(--primary-foreground, #ffffff));
+      --mdo-link: var(--color-text-info, var(--link, var(--primary)));
+      --mdo-success: var(--color-text-success, var(--success));
+      --mdo-warning: var(--color-text-warning, var(--warning));
+      --mdo-error: var(--color-text-danger, var(--error));
+      --mdo-code-bg: color-mix(in srgb, var(--mdo-fg) 8%, transparent);
+    }
+    .mdo-mcp-state {
+      max-width: 480px;
+      margin: 36px auto 0;
+      padding: 0 20px;
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 8px;
+    }
+    .mdo-mcp-state-title {
+      margin: 0;
+      font-size: var(--mdo-text-lg);
+      font-weight: 600;
+      color: var(--mdo-fg);
+    }
+    .mdo-mcp-state-desc {
+      margin: 0;
+      font-size: var(--mdo-text-sm);
+      color: var(--mdo-muted-fg);
+      line-height: 1.5;
+    }
+    .mdo-mcp-state-path {
+      width: 100%;
+      padding: 8px 10px;
+      border-radius: var(--mdo-radius-sm);
+      background: var(--mdo-sunken);
+      border: 1px solid var(--mdo-border);
+      font-family: var(--mdo-font-mono);
+      font-size: var(--mdo-text-xs);
+      color: var(--mdo-fg);
+      overflow-wrap: anywhere;
+    }
+    .mdo-comments-header-actions {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      margin-left: auto;
+    }`;
+
   return `<style>
     :root {
       --mdo-md-rule-border: rgba(255, 255, 255, 0.16);
@@ -278,6 +345,7 @@ export function renderViewerStylesheet(options) {
       ${lightSemanticTokens}
     }` : ""}
     ${options.vscodeWebview ? webviewSemanticTokens : ""}
+    ${mcpAppMode ? mcpAppSemanticTokens : ""}
     body.vscode-light, body.vscode-high-contrast-light, :root[data-theme="light"], html.light {
       --mdo-md-rule-border: rgba(10, 10, 12, 0.14);
       --mdo-md-th-border: rgba(10, 10, 12, 0.42);
