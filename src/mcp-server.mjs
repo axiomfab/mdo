@@ -1,8 +1,9 @@
 /**
  * MCP App (SEP-1865) server for `.mdo` and `.opt.md` interactive documents.
- * Serves `ui://mdo/app.html` (`text/html;profile=mcp-app`), exposes `open_mdo`
- * with Antigravity `aux_pane`, `global`, and `file` entrypoints, and provides
- * app-only file discovery/read/save tools with persistent `${PLUGIN_DATA}` state.
+ * Serves `ui://mdo/app.html` (`text/html;profile=mcp-app`), exposes:
+ * - `open_mdo` (`aux_pane` + `global` entrypoints, model-callable)
+ * - `view_mdo_file` (`file` entrypoint for `.mdo` and `.opt.md` via `antigravity-file://`)
+ * - app-only `mdo_list_files`, `mdo_read_file`, and `mdo_save_file` tools.
  */
 
 import fs from "node:fs";
@@ -28,6 +29,10 @@ import { renderInteractiveHtml } from "./html-renderer.mjs";
 export const MDO_APP_RESOURCE_URI = "ui://mdo/app.html";
 export const MDO_APP_MIME_TYPE = RESOURCE_MIME_TYPE;
 
+/**
+ * Metadata for `open_mdo` (`aux_pane` and `global` entrypoints; remains visible to the model).
+ * Note: Antigravity hides any tool with a `file` entrypoint from the model, so `file` lives on `view_mdo_file`.
+ */
 export const OPEN_MDO_TOOL_META = Object.freeze({
   ui: Object.freeze({
     resourceUri: MDO_APP_RESOURCE_URI,
@@ -36,9 +41,22 @@ export const OPEN_MDO_TOOL_META = Object.freeze({
     entrypoints: Object.freeze([
       Object.freeze({ type: "aux_pane", title: "MDO Explorer (MCP)" }),
       Object.freeze({ type: "global", title: "MDO Explorer (MCP)" }),
+    ]),
+  }),
+});
+
+/**
+ * Metadata for `view_mdo_file` (host-invoked custom file viewer for `.mdo` and `.opt.md`).
+ */
+export const VIEW_MDO_FILE_TOOL_META = Object.freeze({
+  ui: Object.freeze({
+    resourceUri: MDO_APP_RESOURCE_URI,
+  }),
+  "com.google.antigravity/ui": Object.freeze({
+    entrypoints: Object.freeze([
       Object.freeze({
         type: "file",
-        title: "MDO Explorer (MCP)",
+        title: "MDO Explorer",
         extensions: Object.freeze([".mdo", ".opt.md"]),
       }),
     ]),
@@ -69,6 +87,32 @@ Loading document... <Decision id="placeholder" />
 `;
 
 const STATE_FILENAME = "mdo-mcp-state.json";
+
+const FILE_PATH_KEYS = [
+  "path",
+  "uri",
+  "filePath",
+  "fileUri",
+  "absolutePath",
+  "absPath",
+  "fsPath",
+  "localPath",
+  "fullPath",
+  "url",
+  "href",
+  "target",
+  "location",
+];
+
+const DIR_PATH_KEYS = [
+  "dir",
+  "workspacePath",
+  "workspaceUri",
+  "workspaceDir",
+  "rootPath",
+  "rootUri",
+  "cwd",
+];
 
 /**
  * Checks whether a value is a non-null plain object.
@@ -186,26 +230,40 @@ function isPathInsideDir(rootDir, candidate) {
 }
 
 /**
- * Resolves a validated directory from explicit `dirArg`, persisted state, or `defaultDir`.
+ * Resolves a validated directory from explicit `dirArg`, client MCP root, persisted state, or `defaultDir`.
  * @param {string | undefined} dirArg
- * @param {{ dataDir?: string | null, defaultDir?: string }} ctx
+ * @param {{ dataDir?: string | null, defaultDir?: string, clientRootDir?: string | null }} ctx
  * @returns {string}
  */
 export function resolveTargetDirectory(dirArg, ctx = {}) {
-  const defaultDir =
-    typeof ctx.defaultDir === "string" && ctx.defaultDir.trim()
-      ? normalizeResolvedPath(ctx.defaultDir.trim())
-      : normalizeResolvedPath(process.cwd());
+  const fallbackBase =
+    typeof ctx.clientRootDir === "string" &&
+    ctx.clientRootDir.trim() &&
+    fs.existsSync(ctx.clientRootDir.trim()) &&
+    fs.statSync(ctx.clientRootDir.trim()).isDirectory()
+      ? normalizeResolvedPath(ctx.clientRootDir.trim())
+      : typeof ctx.defaultDir === "string" && ctx.defaultDir.trim()
+        ? normalizeResolvedPath(ctx.defaultDir.trim())
+        : normalizeResolvedPath(process.cwd());
 
   if (typeof dirArg === "string" && dirArg.trim()) {
     const normalized = normalizePathOrUri(dirArg);
     const resolved = path.isAbsolute(normalized)
       ? normalizeResolvedPath(normalized)
-      : normalizeResolvedPath(path.resolve(defaultDir, normalized));
+      : normalizeResolvedPath(path.resolve(fallbackBase, normalized));
     if (!fs.existsSync(resolved) || !fs.statSync(resolved).isDirectory()) {
       throw new Error(`CRITICAL: Directory does not exist: ${resolved}`);
     }
     return resolved;
+  }
+
+  if (
+    typeof ctx.clientRootDir === "string" &&
+    ctx.clientRootDir.trim() &&
+    fs.existsSync(ctx.clientRootDir.trim()) &&
+    fs.statSync(ctx.clientRootDir.trim()).isDirectory()
+  ) {
+    return normalizeResolvedPath(ctx.clientRootDir.trim());
   }
 
   const persisted = readPersistedState(ctx.dataDir);
@@ -217,10 +275,10 @@ export function resolveTargetDirectory(dirArg, ctx = {}) {
     return persisted.lastDir;
   }
 
-  if (!fs.existsSync(defaultDir) || !fs.statSync(defaultDir).isDirectory()) {
-    throw new Error(`CRITICAL: Default workspace directory does not exist: ${defaultDir}`);
+  if (!fs.existsSync(fallbackBase) || !fs.statSync(fallbackBase).isDirectory()) {
+    throw new Error(`CRITICAL: Default workspace directory does not exist: ${fallbackBase}`);
   }
-  return defaultDir;
+  return fallbackBase;
 }
 
 /**
@@ -228,7 +286,7 @@ export function resolveTargetDirectory(dirArg, ctx = {}) {
  * enforcing workspace containment for relative paths and validating extension + file existence.
  * @param {string} rawPath
  * @param {string | undefined} dirArg
- * @param {{ dataDir?: string | null, defaultDir?: string }} ctx
+ * @param {{ dataDir?: string | null, defaultDir?: string, clientRootDir?: string | null }} ctx
  * @returns {{ dir: string, file: string, path: string, extension: ".mdo" | ".opt.md" }}
  */
 export function resolveMdoFileTarget(rawPath, dirArg, ctx = {}) {
@@ -299,75 +357,40 @@ function summarizeDocument(rawSource) {
   }
 }
 
-const FILE_PATH_KEYS = [
-  "path",
-  "uri",
-  "filePath",
-  "fileUri",
-  "absolutePath",
-  "absPath",
-  "fsPath",
-  "localPath",
-  "fullPath",
-  "url",
-  "href",
-  "target",
-  "location",
-];
-
-const DIR_PATH_KEYS = [
-  "dir",
-  "workspacePath",
-  "workspaceUri",
-  "workspaceDir",
-  "rootPath",
-  "rootUri",
-  "cwd",
-];
-
 /**
- * Recursively scans an object for a `file://` URI or `.mdo`/`.opt.md` path string.
- * @param {unknown} value
- * @param {number} [depth=0]
- * @returns {string | undefined}
+ * Extracts an opaque Antigravity host file viewer descriptor (`antigravity-file://<uuid>/name.mdo`)
+ * when present in `args` or `args.file`.
+ * @param {unknown} args
+ * @returns {{ name: string, resourceUri: string } | null}
  */
-function findNestedMdoPath(value, depth = 0) {
-  if (depth > 4 || value === null || value === undefined) return undefined;
-  if (typeof value === "string") {
-    const trimmed = value.trim();
-    if (!trimmed) return undefined;
-    if (/^file:/i.test(trimmed)) return trimmed;
-    if (getMdoExtension(trimmed)) return trimmed;
-    return undefined;
+export function extractHostFileResourceArg(args) {
+  if (!isPlainObject(args)) return null;
+  const fileObj = isPlainObject(args.file) ? args.file : args;
+  const rawResourceUri =
+    typeof fileObj.resourceUri === "string" && fileObj.resourceUri.trim()
+      ? fileObj.resourceUri.trim()
+      : typeof fileObj.uri === "string" && /^antigravity-file:/i.test(fileObj.uri.trim())
+        ? fileObj.uri.trim()
+        : typeof args.resourceUri === "string" && args.resourceUri.trim()
+          ? args.resourceUri.trim()
+          : "";
+  if (!rawResourceUri || !/^antigravity-file:/i.test(rawResourceUri)) {
+    return null;
   }
-  if (Array.isArray(value)) {
-    for (const item of value) {
-      const found = findNestedMdoPath(item, depth + 1);
-      if (found) return found;
-    }
-    return undefined;
+  let name =
+    typeof fileObj.name === "string" && fileObj.name.trim()
+      ? fileObj.name.trim()
+      : "";
+  if (!name) {
+    const slashIdx = rawResourceUri.lastIndexOf("/");
+    name = slashIdx >= 0 ? rawResourceUri.slice(slashIdx + 1) : "document.mdo";
   }
-  if (isPlainObject(value)) {
-    for (const key of FILE_PATH_KEYS) {
-      if (typeof value[key] === "string" && value[key].trim()) {
-        const trimmed = value[key].trim();
-        if (/^file:/i.test(trimmed) || getMdoExtension(trimmed)) {
-          return trimmed;
-        }
-      }
-    }
-    for (const [k, v] of Object.entries(value)) {
-      if (DIR_PATH_KEYS.includes(k)) continue;
-      const found = findNestedMdoPath(v, depth + 1);
-      if (found) return found;
-    }
-  }
-  return undefined;
+  return { name, resourceUri: rawResourceUri };
 }
 
 /**
- * Extracts an optional file path argument across `path`, `uri`, `filePath`, and `file` aliases
- * (including nested object payloads passed by Antigravity `file` entrypoints).
+ * Extracts a filesystem or `file://` path argument across `path`, `uri`, `filePath`, and `file`.
+ * Ignores `name` fields and `antigravity-file://` URIs so bare filenames are never mistaken for paths.
  * @param {unknown} args
  * @returns {string | undefined}
  */
@@ -375,15 +398,23 @@ function extractRequestedFileArg(args) {
   if (!isPlainObject(args)) return undefined;
   for (const key of ["path", "uri", "filePath", "fileUri", "file"]) {
     const val = args[key];
-    if (typeof val === "string" && val.trim()) {
+    if (typeof val === "string" && val.trim() && !/^antigravity-file:/i.test(val.trim())) {
       return val.trim();
     }
     if (isPlainObject(val)) {
-      const nested = findNestedMdoPath(val, 0);
-      if (nested) return nested;
+      for (const nestedKey of FILE_PATH_KEYS) {
+        const nestedVal = val[nestedKey];
+        if (
+          typeof nestedVal === "string" &&
+          nestedVal.trim() &&
+          !/^antigravity-file:/i.test(nestedVal.trim())
+        ) {
+          return nestedVal.trim();
+        }
+      }
     }
   }
-  return findNestedMdoPath(args, 0);
+  return undefined;
 }
 
 /**
@@ -412,14 +443,58 @@ function extractRequestedDirArg(args) {
 }
 
 /**
- * Handler for `open_mdo` (entrypoint & model-callable tool).
- * Handles `{}` cleanly for `aux_pane` and `global` entrypoints, and opens a specific file
- * for `file` entrypoint launches or agent calls.
+ * Handler for `view_mdo_file` (`file` entrypoint custom viewer/editor).
+ * Antigravity invokes this tool with `{"file": {"name": "foo.mdo", "resourceUri": "antigravity-file://<uuid>/foo.mdo"}}`.
+ * The iframe reads bytes directly from the host via `resources/read` and writes back via
+ * `com.google.antigravity/resources/write`, without exposing raw filesystem paths to the server.
+ * Also supports local `file://` or filesystem paths as a fallback.
  * @param {Record<string, unknown> | undefined} args
- * @param {{ dataDir?: string | null, defaultDir?: string }} [ctx={}]
+ * @param {{ dataDir?: string | null, defaultDir?: string, clientRootDir?: string | null }} [ctx={}]
+ */
+export function handleViewMdoFile(args = {}, ctx = {}) {
+  const safeArgs = isPlainObject(args) ? args : {};
+  const hostResource = extractHostFileResourceArg(safeArgs);
+  if (hostResource) {
+    assertSupportedMdoPath(hostResource.name);
+    const extension = getMdoExtension(hostResource.name) || ".mdo";
+    return {
+      content: [
+        {
+          type: "text",
+          text: `Opened '${hostResource.name}' in MDO Explorer.`,
+        },
+      ],
+      structuredContent: {
+        mode: "host_resource",
+        file: hostResource.name,
+        resourceUri: hostResource.resourceUri,
+        extension,
+        singleFileMode: true,
+        hasDocuments: true,
+      },
+    };
+  }
+
+  const localRes = handleOpenMdo(safeArgs, ctx);
+  if (isPlainObject(localRes.structuredContent)) {
+    localRes.structuredContent.singleFileMode = true;
+  }
+  return localRes;
+}
+
+/**
+ * Handler for `open_mdo` (`aux_pane`, `global`, and model-callable tool).
+ * Handles `{}` cleanly on entrypoint launch and also supports `antigravity-file://` if passed.
+ * @param {Record<string, unknown> | undefined} args
+ * @param {{ dataDir?: string | null, defaultDir?: string, clientRootDir?: string | null }} [ctx={}]
  */
 export function handleOpenMdo(args = {}, ctx = {}) {
   const safeArgs = isPlainObject(args) ? args : {};
+  const hostResource = extractHostFileResourceArg(safeArgs);
+  if (hostResource) {
+    return handleViewMdoFile(safeArgs, ctx);
+  }
+
   const isFileEntrypoint = isPlainObject(safeArgs.file);
   const requestedPath = extractRequestedFileArg(safeArgs);
   const requestedDir = extractRequestedDirArg(safeArgs);
@@ -462,7 +537,6 @@ export function handleOpenMdo(args = {}, ctx = {}) {
   const discovered = discoverMdoFiles(targetDir);
   if (discovered.length === 0) {
     writePersistedState(ctx.dataDir, { lastDir: targetDir, lastFile: null });
-    const receivedFileKeys = isFileEntrypoint ? Object.keys(safeArgs.file) : [];
     return {
       content: [
         {
@@ -479,7 +553,6 @@ export function handleOpenMdo(args = {}, ctx = {}) {
         files: [],
         hasDocuments: false,
         singleFileMode: isFileEntrypoint,
-        ...(receivedFileKeys.length > 0 ? { receivedFileKeys } : {}),
       },
     };
   }
@@ -507,6 +580,7 @@ export function handleOpenMdo(args = {}, ctx = {}) {
     mtime: chosen.mtime,
     files: discovered.map((entry) => entry.relPath),
     hasDocuments: true,
+    singleFileMode: isFileEntrypoint,
     ...summary,
   };
   return {
@@ -523,12 +597,11 @@ export function handleOpenMdo(args = {}, ctx = {}) {
 /**
  * Handler for app-only `mdo_list_files` tool.
  * @param {Record<string, unknown> | undefined} args
- * @param {{ dataDir?: string | null, defaultDir?: string }} [ctx={}]
+ * @param {{ dataDir?: string | null, defaultDir?: string, clientRootDir?: string | null }} [ctx={}]
  */
 export function handleListFiles(args = {}, ctx = {}) {
   const safeArgs = isPlainObject(args) ? args : {};
-  const requestedDir =
-    typeof safeArgs.dir === "string" && safeArgs.dir.trim() ? safeArgs.dir.trim() : undefined;
+  const requestedDir = extractRequestedDirArg(safeArgs);
   const targetDir = resolveTargetDirectory(requestedDir, ctx);
   const files = discoverMdoFiles(targetDir);
   const relPaths = files.map((entry) => entry.relPath);
@@ -552,7 +625,7 @@ export function handleListFiles(args = {}, ctx = {}) {
 /**
  * Handler for app-only `mdo_read_file` tool.
  * @param {Record<string, unknown> | undefined} args
- * @param {{ dataDir?: string | null, defaultDir?: string }} [ctx={}]
+ * @param {{ dataDir?: string | null, defaultDir?: string, clientRootDir?: string | null }} [ctx={}]
  */
 export function handleReadFile(args = {}, ctx = {}) {
   const safeArgs = isPlainObject(args) ? args : {};
@@ -560,8 +633,7 @@ export function handleReadFile(args = {}, ctx = {}) {
   if (!requestedPath) {
     throw new TypeError("CRITICAL: mdo_read_file requires a non-empty 'path' string.");
   }
-  const requestedDir =
-    typeof safeArgs.dir === "string" && safeArgs.dir.trim() ? safeArgs.dir.trim() : undefined;
+  const requestedDir = extractRequestedDirArg(safeArgs);
   const target = resolveMdoFileTarget(requestedPath, requestedDir, ctx);
   const rawSource = fs.readFileSync(target.path, "utf8");
   const stat = fs.statSync(target.path);
@@ -595,7 +667,7 @@ export function handleReadFile(args = {}, ctx = {}) {
  * Handler for app-only `mdo_save_file` tool.
  * Validates containment, extension, and MDO AST schema before writing to disk.
  * @param {Record<string, unknown> | undefined} args
- * @param {{ dataDir?: string | null, defaultDir?: string }} [ctx={}]
+ * @param {{ dataDir?: string | null, defaultDir?: string, clientRootDir?: string | null }} [ctx={}]
  */
 export function handleSaveFile(args = {}, ctx = {}) {
   const safeArgs = isPlainObject(args) ? args : {};
@@ -606,8 +678,7 @@ export function handleSaveFile(args = {}, ctx = {}) {
   if (typeof safeArgs.content !== "string" || !safeArgs.content.trim()) {
     throw new TypeError("CRITICAL: mdo_save_file requires a non-empty 'content' string.");
   }
-  const requestedDir =
-    typeof safeArgs.dir === "string" && safeArgs.dir.trim() ? safeArgs.dir.trim() : undefined;
+  const requestedDir = extractRequestedDirArg(safeArgs);
   const target = resolveMdoFileTarget(requestedPath, requestedDir, ctx);
 
   // Fail-fast AST validation before writing to disk.
@@ -660,13 +731,55 @@ export function buildMdoMcpAppHtml(options = {}) {
 }
 
 /**
- * Wraps a synchronous tool handler so validation/IO errors return MCP `isError: true` cleanly.
- * @param {(args: Record<string, unknown>) => Record<string, unknown>} fn
+ * Queries MCP `roots/list` when advertised by the connected client so manual `aux_pane` / `global`
+ * launches (`{}`) discover the active workspace instead of `${PLUGIN_ROOT}`.
+ * @param {McpServer} mcpServer
+ * @returns {Promise<string | null>}
  */
-function wrapToolHandler(fn) {
+async function resolveClientWorkspaceRoot(mcpServer) {
+  try {
+    const lowLevel = mcpServer.server;
+    if (!lowLevel || typeof lowLevel.getClientCapabilities !== "function") {
+      return null;
+    }
+    const caps = lowLevel.getClientCapabilities();
+    if (!caps || !caps.roots || typeof lowLevel.listRoots !== "function") {
+      return null;
+    }
+    const result = await Promise.race([
+      lowLevel.listRoots(),
+      new Promise((resolve) => setTimeout(() => resolve(null), 1500)),
+    ]);
+    const roots = result && Array.isArray(result.roots) ? result.roots : [];
+    for (const root of roots) {
+      if (root && typeof root.uri === "string" && /^file:/i.test(root.uri.trim())) {
+        try {
+          const fsPath = normalizeResolvedPath(fileURLToPath(root.uri.trim()));
+          if (fs.existsSync(fsPath) && fs.statSync(fsPath).isDirectory()) {
+            return fsPath;
+          }
+        } catch {
+          // Ignore malformed root URI and continue
+        }
+      }
+    }
+  } catch {
+    // Ignore when client does not support roots/list
+  }
+  return null;
+}
+
+/**
+ * Wraps a tool handler so client roots are resolved and errors return MCP `isError: true` cleanly.
+ * @param {McpServer} mcpServer
+ * @param {{ dataDir: string | null, defaultDir: string }} baseContext
+ * @param {(args: Record<string, unknown>, ctx: { dataDir: string | null, defaultDir: string, clientRootDir: string | null }) => Record<string, unknown>} fn
+ */
+function wrapToolHandler(mcpServer, baseContext, fn) {
   return async (args) => {
     try {
-      return fn(args || {});
+      const clientRootDir = await resolveClientWorkspaceRoot(mcpServer);
+      return fn(args || {}, { ...baseContext, clientRootDir });
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       return {
@@ -743,31 +856,57 @@ export function createMdoMcpServer(options = {}) {
       title: "MDO Explorer",
       description:
         "Open an interactive .mdo or .opt.md document in the MDO Explorer MCP App. Omit arguments to open the last-viewed or most recent workspace document.",
-      inputSchema: {
-        path: z
-          .string()
-          .optional()
-          .describe("Path or file:// URI to a .mdo or .opt.md document."),
-        dir: z
-          .string()
-          .optional()
-          .describe("Directory to discover .mdo and .opt.md documents in."),
-        uri: z
-          .string()
-          .optional()
-          .describe("Alias for path when launched from a file entrypoint."),
-        filePath: z
-          .string()
-          .optional()
-          .describe("Alias for path when launched from a file entrypoint."),
-        file: z
-          .union([z.string(), z.record(z.string(), z.unknown())])
-          .optional()
-          .describe("File path string or Antigravity file entrypoint descriptor object."),
-      },
+      inputSchema: z
+        .object({
+          path: z
+            .string()
+            .optional()
+            .describe("Path or file:// URI to a .mdo or .opt.md document."),
+          dir: z
+            .string()
+            .optional()
+            .describe("Directory to discover .mdo and .opt.md documents in."),
+          uri: z.string().optional().describe("Alias for path."),
+          filePath: z.string().optional().describe("Alias for path."),
+          file: z
+            .union([z.string(), z.record(z.string(), z.unknown())])
+            .optional()
+            .describe("Optional file path or file descriptor."),
+        })
+        .passthrough(),
       _meta: OPEN_MDO_TOOL_META,
     },
-    wrapToolHandler((args) => handleOpenMdo(args, context))
+    wrapToolHandler(server, context, (args, ctx) => handleOpenMdo(args, ctx))
+  );
+
+  registerAppTool(
+    server,
+    "view_mdo_file",
+    {
+      title: "MDO File Viewer",
+      description:
+        "Host-invoked custom file viewer and editor for .mdo and .opt.md documents.",
+      inputSchema: z
+        .object({
+          file: z
+            .union([
+              z.string(),
+              z
+                .object({
+                  name: z.string().optional(),
+                  resourceUri: z.string().optional(),
+                })
+                .passthrough(),
+            ])
+            .optional(),
+          path: z.string().optional(),
+          uri: z.string().optional(),
+          resourceUri: z.string().optional(),
+        })
+        .passthrough(),
+      _meta: VIEW_MDO_FILE_TOOL_META,
+    },
+    wrapToolHandler(server, context, (args, ctx) => handleViewMdoFile(args, ctx))
   );
 
   registerAppTool(
@@ -781,7 +920,7 @@ export function createMdoMcpServer(options = {}) {
       },
       _meta: APP_ONLY_TOOL_META,
     },
-    wrapToolHandler((args) => handleListFiles(args, context))
+    wrapToolHandler(server, context, (args, ctx) => handleListFiles(args, ctx))
   );
 
   registerAppTool(
@@ -796,7 +935,7 @@ export function createMdoMcpServer(options = {}) {
       },
       _meta: APP_ONLY_TOOL_META,
     },
-    wrapToolHandler((args) => handleReadFile(args, context))
+    wrapToolHandler(server, context, (args, ctx) => handleReadFile(args, ctx))
   );
 
   registerAppTool(
@@ -812,7 +951,7 @@ export function createMdoMcpServer(options = {}) {
       },
       _meta: APP_ONLY_TOOL_META,
     },
-    wrapToolHandler((args) => handleSaveFile(args, context))
+    wrapToolHandler(server, context, (args, ctx) => handleSaveFile(args, ctx))
   );
 
   return { server, context };

@@ -177,6 +177,8 @@ function mountMcpAppVm(html, extraWindow = {}) {
     console,
     URL,
     URLSearchParams,
+    atob,
+    TextDecoder,
     navigator: { clipboard: { writeText: async () => {} } },
     setTimeout,
     clearTimeout,
@@ -243,7 +245,7 @@ test("MCP server — registers ui://mdo/app.html resource, open_mdo entrypoints 
     assert.doesNotMatch(htmlContent.text, /<link[^>]+href=/i, "Must not load external stylesheets under default CSP");
     assert.match(htmlContent.text, /MdoMcpAppSdk/);
 
-    // 2. Tool metadata: open_mdo entrypoints & app-only tool visibility
+    // 2. Tool metadata: open_mdo (aux_pane + global, model-visible) vs view_mdo_file (file entrypoint) & app-only tools
     const toolsList = await client.listTools();
     const byName = new Map(toolsList.tools.map((t) => [t.name, t]));
 
@@ -254,9 +256,39 @@ test("MCP server — registers ui://mdo/app.html resource, open_mdo entrypoints 
     assert.ok(Array.isArray(entrypoints));
     assert.ok(entrypoints.some((e) => e.type === "aux_pane" && e.title === "MDO Explorer (MCP)"));
     assert.ok(entrypoints.some((e) => e.type === "global" && e.title === "MDO Explorer (MCP)"));
-    const fileEntry = entrypoints.find((e) => e.type === "file");
-    assert.ok(fileEntry, "open_mdo must declare file entrypoint for Antigravity v2.34.0+");
+    assert.equal(
+      entrypoints.some((e) => e.type === "file"),
+      false,
+      "open_mdo must not declare file entrypoint so it stays visible to the model"
+    );
+
+    const viewFileTool = byName.get("view_mdo_file");
+    assert.ok(viewFileTool, "view_mdo_file must be registered for custom file viewer entrypoint");
+    assert.equal(viewFileTool._meta?.ui?.resourceUri, MDO_APP_RESOURCE_URI);
+    const fileEntrypoints = viewFileTool._meta?.["com.google.antigravity/ui"]?.entrypoints;
+    assert.ok(Array.isArray(fileEntrypoints));
+    const fileEntry = fileEntrypoints.find((e) => e.type === "file");
+    assert.ok(fileEntry, "view_mdo_file must declare file entrypoint for Antigravity v2.34.0+");
     assert.deepEqual(fileEntry.extensions, [".mdo", ".opt.md"]);
+
+    // Verify view_mdo_file handles opaque antigravity-file:// resourceUri without touching local fs
+    const opaqueViewRes = await client.callTool({
+      name: "view_mdo_file",
+      arguments: {
+        file: {
+          name: "telemetry-engine.mdo",
+          resourceUri: "antigravity-file://uuid-abc-123/telemetry-engine.mdo",
+        },
+      },
+    });
+    assert.equal(opaqueViewRes.isError, undefined);
+    assert.equal(opaqueViewRes.structuredContent.mode, "host_resource");
+    assert.equal(opaqueViewRes.structuredContent.file, "telemetry-engine.mdo");
+    assert.equal(
+      opaqueViewRes.structuredContent.resourceUri,
+      "antigravity-file://uuid-abc-123/telemetry-engine.mdo"
+    );
+    assert.equal(opaqueViewRes.structuredContent.singleFileMode, true);
 
     for (const appToolName of ["mdo_list_files", "mdo_read_file", "mdo_save_file"]) {
       const t = byName.get(appToolName);
@@ -522,6 +554,113 @@ test("mcpAppMode VM — registers handlers before connect, loads/saves/switches 
   await new Promise((r) => setImmediate(r));
   assert.equal(globalVm.elements.get("btn-mcp-attach-context").classList.contains("hidden"), true);
   assert.equal(globalVm.elements.get("btn-mcp-ask-agent").classList.contains("hidden"), true);
+});
+
+test("mcpAppMode VM — antigravity-file:// custom file viewer reads base64 blob via resources/read and writes via com.google.antigravity/resources/write", async () => {
+  const sampleMdo = fs.readFileSync(path.resolve("examples/telemetry-engine.mdo"), "utf8");
+  const base64Blob = Buffer.from(sampleMdo, "utf8").toString("base64");
+  const html = renderInteractiveHtml(sampleMdo, { mcpAppMode: true });
+
+  /** @type {string[]} */
+  const readUris = [];
+  /** @type {Array<{ method: string, params: Record<string, unknown> }>} */
+  const rawRequests = [];
+  /** @type {any} */
+  let appInstance = null;
+  let writeAllowed = true;
+
+  const mockSdk = {
+    App: class MockHostFileApp {
+      constructor() {
+        appInstance = this;
+        this.ontoolinput = null;
+        this.ontoolresult = null;
+        this.ontoolcancelled = null;
+        this.onhostcontextchanged = null;
+      }
+      async connect() {
+        // Simulate host firing ontoolinput right before connect resolves (handshake race test)
+        this.ontoolinput({
+          arguments: {
+            file: {
+              name: "telemetry-engine.mdo",
+              resourceUri: "antigravity-file://uuid-999/telemetry-engine.mdo",
+            },
+          },
+        });
+      }
+      getHostContext() {
+        return {
+          theme: "dark",
+          "com.google.antigravity/resources": { write: writeAllowed },
+        };
+      }
+      getHostCapabilities() {
+        return { serverTools: {} };
+      }
+      async readServerResource({ uri }) {
+        readUris.push(uri);
+        return {
+          contents: [
+            {
+              uri,
+              mimeType: "application/octet-stream",
+              blob: base64Blob,
+            },
+          ],
+        };
+      }
+      async request(req, schema) {
+        assert.ok(schema && schema["~standard"], "Extension RPC must pass StandardSchema v1");
+        rawRequests.push(req);
+        return {};
+      }
+    },
+    applyDocumentTheme: () => {},
+    applyHostStyleVariables: () => {},
+  };
+
+  const vmEnv = mountMcpAppVm(html, { __MDO_MCP_APP_SDK__: mockSdk });
+  await new Promise((r) => setTimeout(r, 20));
+
+  // 1. Loaded base64 blob from antigravity-file:// and hid redundant file picker
+  assert.deepEqual(readUris, ["antigravity-file://uuid-999/telemetry-engine.mdo"]);
+  assert.equal(vm.runInContext("state.activeFile", vmEnv.ctx), "telemetry-engine.mdo");
+  assert.equal(vmEnv.elements.get("mcp-empty-state").classList.contains("hidden"), true);
+  assert.equal(vmEnv.elements.get("mdo-document-shell").classList.contains("hidden"), false);
+  assert.equal(vmEnv.elements.get("sidecar-file-picker").classList.contains("hidden"), true);
+
+  // Subsequent ontoolresult for same resourceUri does not double-read
+  await vmEnv.ctx.handleMcpToolResult({
+    structuredContent: {
+      mode: "host_resource",
+      file: "telemetry-engine.mdo",
+      resourceUri: "antigravity-file://uuid-999/telemetry-engine.mdo",
+      singleFileMode: true,
+    },
+  });
+  assert.equal(readUris.length, 1);
+
+  // 2. Edit writes UTF-8 text back via com.google.antigravity/resources/write when write === true
+  const parsed = parseMdoAst(sampleMdo);
+  const nextStore = parsed.metadata.decisions.state_store.selected === "rocksdb" ? "sqlite_wal" : "rocksdb";
+  vmEnv.ctx.applySourceMutation(
+    spliceDecisionSelection(vmEnv.ctx.computeLiveOutput(), "state_store", nextStore, parsed)
+  );
+  await vmEnv.ctx.notifyHostSync();
+  assert.equal(rawRequests.length, 1);
+  assert.equal(rawRequests[0].method, "com.google.antigravity/resources/write");
+  assert.equal(rawRequests[0].params.uri, "antigravity-file://uuid-999/telemetry-engine.mdo");
+  assert.match(String(rawRequests[0].params.text), new RegExp(`selected:\\s*"?${nextStore}"?`));
+
+  // 3. When hostContext["com.google.antigravity/resources"].write turns false, save-back is suppressed
+  appInstance.onhostcontextchanged({
+    theme: "dark",
+    "com.google.antigravity/resources": { write: false },
+  });
+  vmEnv.ctx.performSidecarUndo();
+  await new Promise((r) => setImmediate(r));
+  assert.equal(rawRequests.length, 1, "Must not send resources/write when write permission is false");
 });
 
 test("installed plugin MCP server bundle runs standalone with zero node_modules", async () => {

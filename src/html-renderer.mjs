@@ -267,10 +267,23 @@ function renderClientScript(initialPayload, browserRuntimeBundle, mcpAppRuntimeB
 
     const vscode = INITIAL.vscodeWebview && typeof acquireVsCodeApi === "function" ? acquireVsCodeApi() : null;
     const usesLocalUndo = Boolean(INITIAL.sidecarMode || INITIAL.mcpAppMode);
+    const MCP_PASSTHROUGH_SCHEMA = {
+      "~standard": {
+        version: 1,
+        vendor: "mdo",
+        validate: (value) => ({ value })
+      }
+    };
     let mcpApp = null;
+    let mcpConnected = false;
     let mcpHostCapabilities = {};
     let mcpActiveDir = INITIAL.sidecarWorkspace || "";
     let mcpActivePath = "";
+    let mcpHostResourceUri = "";
+    let mcpLoadedResourceUri = "";
+    let mcpCanWriteHostResource = false;
+    let mcpPendingHostFile = null;
+    let mcpPendingToolResult = null;
     let mcpSingleFileMode = false;
     let mcpHasDocument = !INITIAL.mcpAppMode || Boolean(INITIAL.activeFile);
     let mcpSavePromise = Promise.resolve();
@@ -501,36 +514,70 @@ function renderClientScript(initialPayload, browserRuntimeBundle, mcpAppRuntimeB
           }
         })();
       }` : ""}
-      ${initialPayload.mcpAppMode ? `if (INITIAL.mcpAppMode && state.activeFile && mcpApp && typeof mcpApp.callServerTool === "function") {
-        const targetPath = mcpActivePath || state.activeFile;
-        const targetDir = mcpActiveDir || "";
-        const saveContent = resolved.content;
-        pendingSidecarSaves += 1;
-        const runSave = async () => {
-          try {
-            const res = await mcpApp.callServerTool({
-              name: "mdo_save_file",
-              arguments: {
-                path: targetPath,
-                content: saveContent,
-                ...(targetDir ? { dir: targetDir } : {})
-              }
-            });
-            if (res && res.isError) {
-              const errText = Array.isArray(res.content) && res.content[0] && typeof res.content[0].text === "string"
-                ? res.content[0].text
-                : "Failed to save document via MCP tool.";
-              showViewerFileError(errText);
-            }
-          } catch (err) {
-            console.error("[mdo] mcpApp save failed:", err);
-            showViewerFileError(err instanceof Error ? err.message : String(err));
-          } finally {
-            pendingSidecarSaves = Math.max(0, pendingSidecarSaves - 1);
+      ${initialPayload.mcpAppMode ? `if (INITIAL.mcpAppMode && state.activeFile && mcpApp) {
+        const hostResourceUri = mcpHostResourceUri;
+        if (hostResourceUri) {
+          if (!mcpCanWriteHostResource || typeof mcpApp.request !== "function") {
+            return Promise.resolve();
           }
-        };
-        mcpSavePromise = mcpSavePromise.then(runSave, runSave);
-        return mcpSavePromise;
+          const saveContent = resolved.content;
+          pendingSidecarSaves += 1;
+          const runHostWrite = async () => {
+            try {
+              const res = await mcpApp.request(
+                {
+                  method: "com.google.antigravity/resources/write",
+                  params: {
+                    uri: hostResourceUri,
+                    text: saveContent
+                  }
+                },
+                MCP_PASSTHROUGH_SCHEMA
+              );
+              if (res && res.isError) {
+                showViewerFileError("Failed to write changes back to file.");
+              }
+            } catch (err) {
+              console.error("[mdo] host resource write failed:", err);
+              showViewerFileError(err instanceof Error ? err.message : String(err));
+            } finally {
+              pendingSidecarSaves = Math.max(0, pendingSidecarSaves - 1);
+            }
+          };
+          mcpSavePromise = mcpSavePromise.then(runHostWrite, runHostWrite);
+          return mcpSavePromise;
+        }
+        if (typeof mcpApp.callServerTool === "function") {
+          const targetPath = mcpActivePath || state.activeFile;
+          const targetDir = mcpActiveDir || "";
+          const saveContent = resolved.content;
+          pendingSidecarSaves += 1;
+          const runSave = async () => {
+            try {
+              const res = await mcpApp.callServerTool({
+                name: "mdo_save_file",
+                arguments: {
+                  path: targetPath,
+                  content: saveContent,
+                  ...(targetDir ? { dir: targetDir } : {})
+                }
+              });
+              if (res && res.isError) {
+                const errText = Array.isArray(res.content) && res.content[0] && typeof res.content[0].text === "string"
+                  ? res.content[0].text
+                  : "Failed to save document via MCP tool.";
+                showViewerFileError(errText);
+              }
+            } catch (err) {
+              console.error("[mdo] mcpApp save failed:", err);
+              showViewerFileError(err instanceof Error ? err.message : String(err));
+            } finally {
+              pendingSidecarSaves = Math.max(0, pendingSidecarSaves - 1);
+            }
+          };
+          mcpSavePromise = mcpSavePromise.then(runSave, runSave);
+          return mcpSavePromise;
+        }
       }` : ""}
       return Promise.resolve();
     }
@@ -3107,6 +3154,10 @@ function renderClientScript(initialPayload, browserRuntimeBundle, mcpAppRuntimeB
 
     function applyMcpHostContext(ctx, sdk) {
       if (!ctx || typeof ctx !== "object") return;
+      const agyRes = ctx["com.google.antigravity/resources"];
+      if (agyRes && typeof agyRes === "object" && typeof agyRes.write === "boolean") {
+        mcpCanWriteHostResource = agyRes.write;
+      }
       if (ctx.theme === "light" || ctx.theme === "dark") {
         if (sdk && typeof sdk.applyDocumentTheme === "function") {
           try { sdk.applyDocumentTheme(ctx.theme); } catch {}
@@ -3118,6 +3169,84 @@ function renderClientScript(initialPayload, browserRuntimeBundle, mcpAppRuntimeB
         }
       }
       applyHostThemeUpdate(ctx);
+    }
+
+    function decodeBase64Utf8(b64) {
+      if (typeof atob === "function" && typeof TextDecoder === "function") {
+        const bin = atob(b64);
+        const bytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i += 1) {
+          bytes[i] = bin.charCodeAt(i);
+        }
+        return new TextDecoder("utf-8").decode(bytes);
+      }
+      if (typeof Buffer !== "undefined" && typeof Buffer.from === "function") {
+        return Buffer.from(b64, "base64").toString("utf8");
+      }
+      throw new Error("Base64 UTF-8 decoder is unavailable.");
+    }
+
+    function extractHostFileFromToolInput(params) {
+      if (!params || typeof params !== "object") return null;
+      const args = params.arguments && typeof params.arguments === "object" ? params.arguments : params;
+      const fileObj = args.file && typeof args.file === "object" ? args.file : args;
+      const resourceUri =
+        typeof fileObj.resourceUri === "string" && /^antigravity-file:/i.test(fileObj.resourceUri.trim())
+          ? fileObj.resourceUri.trim()
+          : "";
+      if (!resourceUri) return null;
+      let name = typeof fileObj.name === "string" && fileObj.name.trim() ? fileObj.name.trim() : "";
+      if (!name) {
+        const idx = resourceUri.lastIndexOf("/");
+        name = idx >= 0 ? resourceUri.slice(idx + 1) : "document.mdo";
+      }
+      return { name, resourceUri };
+    }
+
+    async function loadMcpHostResource(fileName, resourceUri) {
+      if (!mcpApp || typeof mcpApp.readServerResource !== "function" || !resourceUri) {
+        return false;
+      }
+      if (mcpLoadedResourceUri === resourceUri && mcpHasDocument) {
+        return true;
+      }
+      const requestSeq = ++sidecarSwitchSeq;
+      pendingSidecarSwitches += 1;
+      try {
+        const res = await mcpApp.readServerResource({ uri: resourceUri });
+        if (requestSeq !== sidecarSwitchSeq) return false;
+        const first = res && Array.isArray(res.contents) ? res.contents[0] : null;
+        let rawText = null;
+        if (first && typeof first.text === "string") {
+          rawText = first.text;
+        } else if (first && typeof first.blob === "string") {
+          rawText = decodeBase64Utf8(first.blob);
+        }
+        if (typeof rawText !== "string") {
+          throw new Error("Failed to read host file resource '" + fileName + "'.");
+        }
+        mcpHostResourceUri = resourceUri;
+        mcpLoadedResourceUri = resourceUri;
+        mcpSingleFileMode = true;
+        mcpActivePath = "";
+        mcpActiveDir = "";
+        const pickerEl = document.getElementById("sidecar-file-picker");
+        if (pickerEl && pickerEl.classList) pickerEl.classList.add("hidden");
+        const applied = applyLoadedViewerSource(fileName, rawText);
+        if (!applied) return false;
+        mcpHasDocument = true;
+        setMcpEmptyState(false);
+        sidecarUndoStack = [];
+        sidecarRedoStack = [];
+        return true;
+      } catch (err) {
+        if (requestSeq === sidecarSwitchSeq) {
+          showViewerFileError(err instanceof Error ? err.message : String(err));
+        }
+        return false;
+      } finally {
+        pendingSidecarSwitches = Math.max(0, pendingSidecarSwitches - 1);
+      }
     }
 
     function syncMcpCapabilityButtons() {
@@ -3272,6 +3401,17 @@ function renderClientScript(initialPayload, browserRuntimeBundle, mcpAppRuntimeB
       }
       const sc = result.structuredContent;
       if (!sc || typeof sc !== "object") return;
+      if (
+        sc.mode === "host_resource" ||
+        (typeof sc.resourceUri === "string" && /^antigravity-file:/i.test(sc.resourceUri.trim()))
+      ) {
+        const resUri = String(sc.resourceUri || "").trim();
+        const resName = typeof sc.file === "string" && sc.file.trim() ? sc.file.trim() : "document.mdo";
+        await loadMcpHostResource(resName, resUri);
+        return;
+      }
+      mcpHostResourceUri = "";
+      mcpLoadedResourceUri = "";
       if (typeof sc.dir === "string" && sc.dir.trim()) {
         mcpActiveDir = sc.dir.trim();
         INITIAL.sidecarWorkspace = mcpActiveDir;
@@ -3400,13 +3540,26 @@ function renderClientScript(initialPayload, browserRuntimeBundle, mcpAppRuntimeB
       mcpApp = instance;
 
       // Register handlers before connecting so no initial notification is missed.
-      instance.ontoolinput = () => {
+      instance.ontoolinput = (params) => {
+        const hostFile = extractHostFileFromToolInput(params);
+        if (hostFile) {
+          if (mcpConnected) {
+            loadMcpHostResource(hostFile.name, hostFile.resourceUri);
+          } else {
+            mcpPendingHostFile = hostFile;
+          }
+          return;
+        }
         if (!mcpHasDocument) {
           setMcpEmptyState(true, "Loading MDO document…", "Reading document metadata from MCP server…", "");
         }
       };
       instance.ontoolresult = (result) => {
-        handleMcpToolResult(result);
+        if (mcpConnected) {
+          handleMcpToolResult(result);
+        } else {
+          mcpPendingToolResult = result;
+        }
       };
       instance.ontoolcancelled = () => {
         if (!mcpHasDocument) {
@@ -3419,12 +3572,23 @@ function renderClientScript(initialPayload, browserRuntimeBundle, mcpAppRuntimeB
 
       try {
         await instance.connect();
+        mcpConnected = true;
         const initialCtx = typeof instance.getHostContext === "function" ? instance.getHostContext() : null;
         if (initialCtx) applyMcpHostContext(initialCtx, sdk);
         mcpHostCapabilities = typeof instance.getHostCapabilities === "function"
           ? (instance.getHostCapabilities() || {})
           : {};
         syncMcpCapabilityButtons();
+        if (mcpPendingHostFile) {
+          const pending = mcpPendingHostFile;
+          mcpPendingHostFile = null;
+          await loadMcpHostResource(pending.name, pending.resourceUri);
+        }
+        if (mcpPendingToolResult) {
+          const pendingRes = mcpPendingToolResult;
+          mcpPendingToolResult = null;
+          await handleMcpToolResult(pendingRes);
+        }
       } catch (err) {
         console.error("[mdo] MCP App connect failed:", err);
         showViewerFileError(err instanceof Error ? err.message : String(err));
@@ -3435,6 +3599,7 @@ function renderClientScript(initialPayload, browserRuntimeBundle, mcpAppRuntimeB
           if (
             !mcpApp ||
             !mcpHasDocument ||
+            mcpHostResourceUri ||
             !state.activeFile ||
             mcpPollInFlight ||
             pendingSidecarSaves > 0 ||
