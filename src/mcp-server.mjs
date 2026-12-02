@@ -301,7 +301,7 @@ function summarizeDocument(rawSource) {
 
 /**
  * Extracts an optional file path argument across `path`, `uri`, `filePath`, and `file` aliases
- * (supporting both agent calls and Antigravity `file` entrypoint launches).
+ * (including object payloads like `{ uri, path, absolutePath, fsPath }` passed by Antigravity `file` entrypoints).
  * @param {unknown} args
  * @returns {string | undefined}
  */
@@ -311,6 +311,39 @@ function extractRequestedFileArg(args) {
     const val = args[key];
     if (typeof val === "string" && val.trim()) {
       return val.trim();
+    }
+    if (isPlainObject(val)) {
+      for (const nestedKey of ["path", "uri", "filePath", "absolutePath", "fsPath", "url", "href"]) {
+        const nestedVal = val[nestedKey];
+        if (typeof nestedVal === "string" && nestedVal.trim()) {
+          return nestedVal.trim();
+        }
+      }
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Extracts an optional workspace/directory argument across `dir`, `workspacePath`, `workspaceUri`,
+ * and nested `file` object fields.
+ * @param {unknown} args
+ * @returns {string | undefined}
+ */
+function extractRequestedDirArg(args) {
+  if (!isPlainObject(args)) return undefined;
+  for (const key of ["dir", "workspacePath", "workspaceUri"]) {
+    const val = args[key];
+    if (typeof val === "string" && val.trim()) {
+      return val.trim();
+    }
+  }
+  if (isPlainObject(args.file)) {
+    for (const key of ["dir", "workspacePath", "workspaceUri", "workspaceDir"]) {
+      const val = args.file[key];
+      if (typeof val === "string" && val.trim()) {
+        return val.trim();
+      }
     }
   }
   return undefined;
@@ -326,8 +359,7 @@ function extractRequestedFileArg(args) {
 export function handleOpenMdo(args = {}, ctx = {}) {
   const safeArgs = isPlainObject(args) ? args : {};
   const requestedPath = extractRequestedFileArg(safeArgs);
-  const requestedDir =
-    typeof safeArgs.dir === "string" && safeArgs.dir.trim() ? safeArgs.dir.trim() : undefined;
+  const requestedDir = extractRequestedDirArg(safeArgs);
 
   if (requestedPath) {
     const target = resolveMdoFileTarget(requestedPath, requestedDir, ctx);
@@ -662,9 +694,9 @@ export function createMdoMcpServer(options = {}) {
           .optional()
           .describe("Alias for path when launched from a file entrypoint."),
         file: z
-          .string()
+          .union([z.string(), z.record(z.string(), z.unknown())])
           .optional()
-          .describe("Alias for path."),
+          .describe("File path string or Antigravity file entrypoint descriptor object."),
       },
       _meta: OPEN_MDO_TOOL_META,
     },

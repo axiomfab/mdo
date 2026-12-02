@@ -271,7 +271,7 @@ test("MCP server — registers ui://mdo/app.html resource, open_mdo entrypoints 
     assert.equal(emptyLaunch.structuredContent.files.length, 2);
     assert.equal(emptyLaunch.structuredContent.rawSource, undefined, "open_mdo keeps trajectory lean without rawSource");
 
-    // 4. open_mdo with file:// URI (file entrypoint launch) & explicit path
+    // 4. open_mdo with file:// URI and Antigravity file entrypoint object payload ({ file: { uri } })
     const uriLaunch = await client.callTool({
       name: "open_mdo",
       arguments: { uri: pathToFileURL(mdoPath).href },
@@ -279,6 +279,14 @@ test("MCP server — registers ui://mdo/app.html resource, open_mdo entrypoints 
     assert.equal(uriLaunch.isError, undefined);
     assert.equal(uriLaunch.structuredContent.file, "docs/telemetry-engine.mdo");
     assert.equal(uriLaunch.structuredContent.title, "Edge Telemetry & Anomaly Engine");
+
+    const fileObjLaunch = await client.callTool({
+      name: "open_mdo",
+      arguments: { file: { uri: pathToFileURL(mdoPath).href, name: "telemetry-engine.mdo" } },
+    });
+    assert.equal(fileObjLaunch.isError, undefined);
+    assert.equal(fileObjLaunch.structuredContent.file, "docs/telemetry-engine.mdo");
+    assert.equal(fileObjLaunch.structuredContent.title, "Edge Telemetry & Anomaly Engine");
 
     const persisted = readPersistedState(dataDir);
     assert.equal(persisted.lastDir, path.resolve(wsDir));
