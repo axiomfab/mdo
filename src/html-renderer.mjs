@@ -271,6 +271,7 @@ function renderClientScript(initialPayload, browserRuntimeBundle, mcpAppRuntimeB
     let mcpHostCapabilities = {};
     let mcpActiveDir = INITIAL.sidecarWorkspace || "";
     let mcpActivePath = "";
+    let mcpSingleFileMode = false;
     let mcpHasDocument = !INITIAL.mcpAppMode || Boolean(INITIAL.activeFile);
     let mcpSavePromise = Promise.resolve();
     let mcpPollInFlight = false;
@@ -3279,13 +3280,24 @@ function renderClientScript(initialPayload, browserRuntimeBundle, mcpAppRuntimeB
         const relList = sc.files.map((item) => (typeof item === "string" ? item : item && item.relPath)).filter(Boolean);
         syncSidecarFileOptions(relList);
       }
+      if (typeof sc.singleFileMode === "boolean") {
+        mcpSingleFileMode = sc.singleFileMode;
+      }
+      const pickerEl = document.getElementById("sidecar-file-picker");
+      if (INITIAL.mcpAppMode && pickerEl && pickerEl.classList) {
+        const showPicker = !mcpSingleFileMode && Array.isArray(sc.files) && sc.files.length > 1;
+        pickerEl.classList.toggle("hidden", !showPicker);
+      }
       if (sc.hasDocuments === false || (!sc.path && !sc.file)) {
         mcpHasDocument = false;
         mcpActivePath = "";
+        const keyHint = Array.isArray(sc.receivedFileKeys) && sc.receivedFileKeys.length > 0
+          ? " (received file keys: " + sc.receivedFileKeys.join(", ") + ")"
+          : "";
         setMcpEmptyState(
           true,
           "No .mdo or .opt.md documents found",
-          "Create a .mdo or .opt.md document in this workspace or call open_mdo({ path }) to explore it here.",
+          "Create a .mdo or .opt.md document in this workspace or call open_mdo({ path }) to explore it here." + keyHint,
           mcpActiveDir
         );
         return;
@@ -3643,7 +3655,7 @@ export function renderInteractiveHtml(rawSource, options = {}) {
     </nav>
     <div class="mdo-toolbar-center">
       ${hasFilePicker
-        ? `<div id="sidecar-file-picker" class="mdo-file-picker">
+        ? `<div id="sidecar-file-picker" class="mdo-file-picker${opts.mcpAppMode ? " hidden" : ""}">
              <button id="sidecar-file-pill" type="button" class="mdo-file-pill" aria-haspopup="listbox" aria-expanded="false" title="${escapeHtmlText(opts.activeFile || sidecarSelectFiles[0] || "")}">
                ${MDO_ICONS.file}
                <span id="sidecar-file-label" class="mdo-file-pill-label">${escapeHtmlText(getDisplayFileName(opts.activeFile || sidecarSelectFiles[0] || ""))}</span>

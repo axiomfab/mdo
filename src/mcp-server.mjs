@@ -299,29 +299,91 @@ function summarizeDocument(rawSource) {
   }
 }
 
+const FILE_PATH_KEYS = [
+  "path",
+  "uri",
+  "filePath",
+  "fileUri",
+  "absolutePath",
+  "absPath",
+  "fsPath",
+  "localPath",
+  "fullPath",
+  "url",
+  "href",
+  "target",
+  "location",
+];
+
+const DIR_PATH_KEYS = [
+  "dir",
+  "workspacePath",
+  "workspaceUri",
+  "workspaceDir",
+  "rootPath",
+  "rootUri",
+  "cwd",
+];
+
+/**
+ * Recursively scans an object for a `file://` URI or `.mdo`/`.opt.md` path string.
+ * @param {unknown} value
+ * @param {number} [depth=0]
+ * @returns {string | undefined}
+ */
+function findNestedMdoPath(value, depth = 0) {
+  if (depth > 4 || value === null || value === undefined) return undefined;
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    if (!trimmed) return undefined;
+    if (/^file:/i.test(trimmed)) return trimmed;
+    if (getMdoExtension(trimmed)) return trimmed;
+    return undefined;
+  }
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      const found = findNestedMdoPath(item, depth + 1);
+      if (found) return found;
+    }
+    return undefined;
+  }
+  if (isPlainObject(value)) {
+    for (const key of FILE_PATH_KEYS) {
+      if (typeof value[key] === "string" && value[key].trim()) {
+        const trimmed = value[key].trim();
+        if (/^file:/i.test(trimmed) || getMdoExtension(trimmed)) {
+          return trimmed;
+        }
+      }
+    }
+    for (const [k, v] of Object.entries(value)) {
+      if (DIR_PATH_KEYS.includes(k)) continue;
+      const found = findNestedMdoPath(v, depth + 1);
+      if (found) return found;
+    }
+  }
+  return undefined;
+}
+
 /**
  * Extracts an optional file path argument across `path`, `uri`, `filePath`, and `file` aliases
- * (including object payloads like `{ uri, path, absolutePath, fsPath }` passed by Antigravity `file` entrypoints).
+ * (including nested object payloads passed by Antigravity `file` entrypoints).
  * @param {unknown} args
  * @returns {string | undefined}
  */
 function extractRequestedFileArg(args) {
   if (!isPlainObject(args)) return undefined;
-  for (const key of ["path", "uri", "filePath", "file"]) {
+  for (const key of ["path", "uri", "filePath", "fileUri", "file"]) {
     const val = args[key];
     if (typeof val === "string" && val.trim()) {
       return val.trim();
     }
     if (isPlainObject(val)) {
-      for (const nestedKey of ["path", "uri", "filePath", "absolutePath", "fsPath", "url", "href"]) {
-        const nestedVal = val[nestedKey];
-        if (typeof nestedVal === "string" && nestedVal.trim()) {
-          return nestedVal.trim();
-        }
-      }
+      const nested = findNestedMdoPath(val, 0);
+      if (nested) return nested;
     }
   }
-  return undefined;
+  return findNestedMdoPath(args, 0);
 }
 
 /**
@@ -332,14 +394,14 @@ function extractRequestedFileArg(args) {
  */
 function extractRequestedDirArg(args) {
   if (!isPlainObject(args)) return undefined;
-  for (const key of ["dir", "workspacePath", "workspaceUri"]) {
+  for (const key of DIR_PATH_KEYS) {
     const val = args[key];
     if (typeof val === "string" && val.trim()) {
       return val.trim();
     }
   }
   if (isPlainObject(args.file)) {
-    for (const key of ["dir", "workspacePath", "workspaceUri", "workspaceDir"]) {
+    for (const key of DIR_PATH_KEYS) {
       const val = args.file[key];
       if (typeof val === "string" && val.trim()) {
         return val.trim();
@@ -358,6 +420,7 @@ function extractRequestedDirArg(args) {
  */
 export function handleOpenMdo(args = {}, ctx = {}) {
   const safeArgs = isPlainObject(args) ? args : {};
+  const isFileEntrypoint = isPlainObject(safeArgs.file);
   const requestedPath = extractRequestedFileArg(safeArgs);
   const requestedDir = extractRequestedDirArg(safeArgs);
 
@@ -381,6 +444,7 @@ export function handleOpenMdo(args = {}, ctx = {}) {
       mtime: stat.mtimeMs,
       files: relPaths,
       hasDocuments: true,
+      singleFileMode: isFileEntrypoint,
       ...summary,
     };
     return {
@@ -398,6 +462,7 @@ export function handleOpenMdo(args = {}, ctx = {}) {
   const discovered = discoverMdoFiles(targetDir);
   if (discovered.length === 0) {
     writePersistedState(ctx.dataDir, { lastDir: targetDir, lastFile: null });
+    const receivedFileKeys = isFileEntrypoint ? Object.keys(safeArgs.file) : [];
     return {
       content: [
         {
@@ -413,6 +478,8 @@ export function handleOpenMdo(args = {}, ctx = {}) {
         mtime: null,
         files: [],
         hasDocuments: false,
+        singleFileMode: isFileEntrypoint,
+        ...(receivedFileKeys.length > 0 ? { receivedFileKeys } : {}),
       },
     };
   }
