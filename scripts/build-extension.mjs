@@ -75,6 +75,25 @@ export function buildBrowserRuntimeBundleCode() {
 }
 
 /**
+ * Builds the minified browser MCP Apps SDK bundle (`MdoMcpAppSdk` global) for `mcpAppMode`.
+ * @returns {string}
+ */
+export function buildMcpAppRuntimeBundleCode() {
+  const entryPath = path.join(SRC_DIR, "mcp-app-runtime-entry.mjs");
+  const result = esbuild.buildSync({
+    entryPoints: [entryPath],
+    bundle: true,
+    write: false,
+    format: "iife",
+    globalName: "MdoMcpAppSdk",
+    platform: "browser",
+    target: ["es2020"],
+    minify: true,
+  });
+  return result.outputFiles[0].text.replace(/<\/script/gi, "<\\/script");
+}
+
+/**
  * Removes all entries inside `dirPath` without removing `dirPath` itself so Windows handles
  * held on parent working directories never trigger `EPERM` / `EBUSY`.
  * @param {string} dirPath
@@ -127,7 +146,13 @@ export function bundleSourcesToDir(targetDir, options = {}) {
 
   const entryPoints = fs
     .readdirSync(SRC_DIR, { withFileTypes: true })
-    .filter((entry) => entry.isFile() && entry.name.endsWith(".mjs"))
+    .filter(
+      (entry) =>
+        entry.isFile() &&
+        entry.name.endsWith(".mjs") &&
+        entry.name !== "mcp-server.mjs" &&
+        entry.name !== "mcp-app-runtime-entry.mjs"
+    )
     .map((entry) => path.join(SRC_DIR, entry.name));
 
   esbuild.buildSync({
@@ -178,6 +203,65 @@ export function bundleSkillCliToDir(targetDir, options = {}) {
   });
   fs.chmodSync(outCliPath, 0o755);
   return outCliPath;
+}
+
+/**
+ * Bundles `src/mcp-server.mjs`, `browser-runtime.bundle.js`, and `mcp-app-runtime.bundle.js`
+ * into `targetDir` so the installed Antigravity MCP App server executes with zero `node_modules`.
+ * @param {string} targetDir
+ * @param {{ runtimeBundleCode?: string, mcpAppRuntimeBundleCode?: string }} [options={}]
+ * @returns {string} Path to the bundled `server.mjs` entrypoint
+ */
+export function bundleMcpServerToDir(targetDir, options = {}) {
+  if (typeof targetDir !== "string" || !targetDir.trim()) {
+    throw new TypeError("CRITICAL: bundleMcpServerToDir requires a non-empty targetDir path.");
+  }
+  if (!isPlainObject(options)) {
+    throw new TypeError("CRITICAL: bundleMcpServerToDir options must be a plain object.");
+  }
+  for (const key of Object.keys(options)) {
+    if (key !== "runtimeBundleCode" && key !== "mcpAppRuntimeBundleCode") {
+      throw new TypeError(`CRITICAL: Unknown option '${key}' in bundleMcpServerToDir.`);
+    }
+  }
+  const resolvedTargetDir = path.resolve(targetDir.trim());
+  clearDirectoryEntries(resolvedTargetDir);
+
+  const runtimeBundle =
+    typeof options.runtimeBundleCode === "string" && options.runtimeBundleCode.trim()
+      ? options.runtimeBundleCode
+      : buildBrowserRuntimeBundleCode();
+  const mcpAppRuntimeBundle =
+    typeof options.mcpAppRuntimeBundleCode === "string" && options.mcpAppRuntimeBundleCode.trim()
+      ? options.mcpAppRuntimeBundleCode
+      : buildMcpAppRuntimeBundleCode();
+
+  fs.writeFileSync(
+    path.join(resolvedTargetDir, "browser-runtime.bundle.js"),
+    runtimeBundle,
+    "utf8"
+  );
+  fs.writeFileSync(
+    path.join(resolvedTargetDir, "mcp-app-runtime.bundle.js"),
+    mcpAppRuntimeBundle,
+    "utf8"
+  );
+
+  const outServerPath = path.join(resolvedTargetDir, "server.mjs");
+  esbuild.buildSync({
+    entryPoints: [path.join(SRC_DIR, "mcp-server.mjs")],
+    outfile: outServerPath,
+    bundle: true,
+    format: "esm",
+    platform: "node",
+    target: ["node20"],
+    external: ["esbuild"],
+    banner: {
+      js: 'import { createRequire as __mdoCreateRequire } from "node:module"; const require = __mdoCreateRequire(import.meta.url);',
+    },
+  });
+  fs.chmodSync(outServerPath, 0o755);
+  return outServerPath;
 }
 
 /**

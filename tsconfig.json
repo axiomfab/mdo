@@ -21,6 +21,8 @@
     "src/html-styles.mjs",
     "src/html-renderer.mjs",
     "src/when-evaluator.mjs",
-    "src/browser-runtime-entry.mjs"
+    "src/browser-runtime-entry.mjs",
+    "src/mcp-app-runtime-entry.mjs",
+    "src/mcp-server.mjs"
   ]
 }
