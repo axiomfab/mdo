@@ -2443,7 +2443,8 @@ Potatoes (<Decision id="potatoes" />): <When expr="potatoes == none">No prep.</W
   assert.equal(panelDiced.classList.contains("mdo-when-preview-spotlight"), false);
   assert.equal(panelHashed.classList.contains("mdo-when-preview-spotlight"), false);
 
-  // 5b. Hovering a block branch button also live-previews the matching inline variant in place
+  // 5b. Hovering a block branch button scopes preview to its own <When> group without mutating
+  // sibling inline <When> groups elsewhere in the document (prevents layout-shift oscillation, issue #77)
   const branchBtnDiced = makeNode({
     "data-decision-id": "potatoes",
     "data-option-id": "diced",
@@ -2452,8 +2453,9 @@ Potatoes (<Decision id="potatoes" />): <When expr="potatoes == none">No prep.</W
   });
   branchBtnDiced.closest = (selector) => (selector.includes("mdo-when-branch-btn") ? branchBtnDiced : null);
   for (const fn of documentListeners.mouseover || []) fn({ target: branchBtnDiced });
-  assert.equal(groupTrigger.classList.contains("hidden"), true);
-  assert.equal(panelDiced.classList.contains("hidden"), false);
+  assert.equal(groupTrigger.classList.contains("hidden"), false);
+  assert.equal(panelDiced.classList.contains("hidden"), true);
+  assert.equal(panelDiced.classList.contains("mdo-when-preview-spotlight"), false);
   for (const fn of documentListeners.mouseout || []) fn({ target: branchBtnDiced, relatedTarget: null });
   assert.equal(groupTrigger.classList.contains("hidden"), false);
   assert.equal(panelDiced.classList.contains("hidden"), true);
