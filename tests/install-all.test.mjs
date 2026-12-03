@@ -114,11 +114,9 @@ test("installAll — happy path installs plugin, vsix, IDEs, git hook, and clean
     assert.equal(result.pluginPath, path.resolve(pluginTargetDir));
     assert.equal(fs.existsSync(legacyPluginDir), false);
     assert.equal(fs.existsSync(path.join(pluginTargetDir, "plugin.json")), true);
-    assert.equal(fs.existsSync(path.join(pluginTargetDir, "sidecars", "panel", "sidecar.json")), true);
-    assert.equal(
-      fs.existsSync(path.join(pluginTargetDir, "sidecars", "panel", "src", "browser-runtime.bundle.js")),
-      true
-    );
+    assert.equal(fs.existsSync(path.join(pluginTargetDir, "mcp_config.json")), true);
+    assert.equal(fs.existsSync(path.join(pluginTargetDir, "mcp", "server.mjs")), true);
+    assert.equal(fs.existsSync(path.join(pluginTargetDir, "sidecars")), false);
     assert.equal(result.vsixPath, fakeVsix);
     assert.equal(result.version, "0.1.0");
     assert.deepEqual(result.installedIdes, ["Mock IDE"]);

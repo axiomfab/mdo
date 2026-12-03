@@ -1,9 +1,9 @@
 /**
  * MCP App (SEP-1865) server for `.mdo` and `.opt.md` interactive documents.
  * Serves `ui://mdo/app.html` (`text/html;profile=mcp-app`), exposes:
- * - `open_mdo` (`aux_pane` entrypoint, model-callable)
  * - `view_mdo_file` (`file` entrypoint for `.mdo` and `.opt.md` via `antigravity-file://`)
- * - app-only `mdo_list_files`, `mdo_read_file`, and `mdo_save_file` tools.
+ * - `open_mdo` (model-callable tool to open a specific `.mdo` / `.opt.md` document)
+ * - app-only `mdo_read_file` and `mdo_save_file` tools.
  */
 
 import fs from "node:fs";
@@ -30,17 +30,12 @@ export const MDO_APP_RESOURCE_URI = "ui://mdo/app.html";
 export const MDO_APP_MIME_TYPE = RESOURCE_MIME_TYPE;
 
 /**
- * Metadata for `open_mdo` (`aux_pane` entrypoint; remains visible to the model).
+ * Metadata for `open_mdo` (model-callable tool to open a specific `.mdo` / `.opt.md` document).
  * Note: Antigravity hides any tool with a `file` entrypoint from the model, so `file` lives on `view_mdo_file`.
  */
 export const OPEN_MDO_TOOL_META = Object.freeze({
   ui: Object.freeze({
     resourceUri: MDO_APP_RESOURCE_URI,
-  }),
-  "com.google.antigravity/ui": Object.freeze({
-    entrypoints: Object.freeze([
-      Object.freeze({ type: "aux_pane", title: "MDO Explorer (MCP)" }),
-    ]),
   }),
 });
 
@@ -482,8 +477,8 @@ export function handleViewMdoFile(args = {}, ctx = {}) {
 }
 
 /**
- * Handler for `open_mdo` (`aux_pane`, `global`, and model-callable tool).
- * Handles `{}` cleanly on entrypoint launch and also supports `antigravity-file://` if passed.
+ * Handler for `open_mdo` (model-callable tool to open a specific `.mdo` or `.opt.md` document).
+ * Also supports `antigravity-file://` if passed, or falls back to the last-viewed / first workspace document.
  * @param {Record<string, unknown> | undefined} args
  * @param {{ dataDir?: string | null, defaultDir?: string, clientRootDir?: string | null }} [ctx={}]
  */
@@ -494,17 +489,11 @@ export function handleOpenMdo(args = {}, ctx = {}) {
     return handleViewMdoFile(safeArgs, ctx);
   }
 
-  const isFileEntrypoint = isPlainObject(safeArgs.file);
   const requestedPath = extractRequestedFileArg(safeArgs);
   const requestedDir = extractRequestedDirArg(safeArgs);
 
   if (requestedPath) {
     const target = resolveMdoFileTarget(requestedPath, requestedDir, ctx);
-    const discovered = discoverMdoFiles(target.dir);
-    const relPaths = discovered.map((entry) => entry.relPath);
-    if (!relPaths.includes(target.file)) {
-      relPaths.unshift(target.file);
-    }
     const rawSource = fs.readFileSync(target.path, "utf8");
     const stat = fs.statSync(target.path);
     const summary = summarizeDocument(rawSource);
@@ -516,9 +505,7 @@ export function handleOpenMdo(args = {}, ctx = {}) {
       path: target.path,
       extension: target.extension,
       mtime: stat.mtimeMs,
-      files: relPaths,
       hasDocuments: true,
-      singleFileMode: isFileEntrypoint,
       ...summary,
     };
     return {
@@ -549,9 +536,7 @@ export function handleOpenMdo(args = {}, ctx = {}) {
         path: null,
         extension: null,
         mtime: null,
-        files: [],
         hasDocuments: false,
-        singleFileMode: isFileEntrypoint,
       },
     };
   }
@@ -577,47 +562,17 @@ export function handleOpenMdo(args = {}, ctx = {}) {
     path: chosen.path,
     extension: chosen.extension,
     mtime: chosen.mtime,
-    files: discovered.map((entry) => entry.relPath),
     hasDocuments: true,
-    singleFileMode: isFileEntrypoint,
     ...summary,
   };
   return {
     content: [
       {
         type: "text",
-        text: `Opened '${summary.title}' (${chosen.relPath}) from ${targetDir} (${discovered.length} document${discovered.length === 1 ? "" : "s"} found).`,
+        text: `Opened '${summary.title}' (${chosen.relPath}) from ${targetDir}.`,
       },
     ],
     structuredContent,
-  };
-}
-
-/**
- * Handler for app-only `mdo_list_files` tool.
- * @param {Record<string, unknown> | undefined} args
- * @param {{ dataDir?: string | null, defaultDir?: string, clientRootDir?: string | null }} [ctx={}]
- */
-export function handleListFiles(args = {}, ctx = {}) {
-  const safeArgs = isPlainObject(args) ? args : {};
-  const requestedDir = extractRequestedDirArg(safeArgs);
-  const targetDir = resolveTargetDirectory(requestedDir, ctx);
-  const files = discoverMdoFiles(targetDir);
-  const relPaths = files.map((entry) => entry.relPath);
-  writePersistedState(ctx.dataDir, { lastDir: targetDir });
-
-  return {
-    content: [
-      {
-        type: "text",
-        text: `Found ${files.length} .mdo/.opt.md file${files.length === 1 ? "" : "s"} in ${targetDir}.`,
-      },
-    ],
-    structuredContent: {
-      dir: targetDir,
-      files,
-      relPaths,
-    },
   };
 }
 
@@ -636,11 +591,6 @@ export function handleReadFile(args = {}, ctx = {}) {
   const target = resolveMdoFileTarget(requestedPath, requestedDir, ctx);
   const rawSource = fs.readFileSync(target.path, "utf8");
   const stat = fs.statSync(target.path);
-  const discovered = discoverMdoFiles(target.dir);
-  const files = discovered.map((entry) => entry.relPath);
-  if (!files.includes(target.file)) {
-    files.unshift(target.file);
-  }
   writePersistedState(ctx.dataDir, { lastDir: target.dir, lastFile: target.file });
 
   return {
@@ -657,7 +607,6 @@ export function handleReadFile(args = {}, ctx = {}) {
       extension: target.extension,
       mtime: stat.mtimeMs,
       rawSource,
-      files,
     },
   };
 }
@@ -906,20 +855,6 @@ export function createMdoMcpServer(options = {}) {
       _meta: VIEW_MDO_FILE_TOOL_META,
     },
     wrapToolHandler(server, context, (args, ctx) => handleViewMdoFile(args, ctx))
-  );
-
-  registerAppTool(
-    server,
-    "mdo_list_files",
-    {
-      title: "List MDO files",
-      description: "Discover .mdo and .opt.md documents in the target directory.",
-      inputSchema: {
-        dir: z.string().optional().describe("Directory to scan for .mdo and .opt.md files."),
-      },
-      _meta: APP_ONLY_TOOL_META,
-    },
-    wrapToolHandler(server, context, (args, ctx) => handleListFiles(args, ctx))
   );
 
   registerAppTool(

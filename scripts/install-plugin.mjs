@@ -7,7 +7,6 @@ import {
   buildMcpAppRuntimeBundleCode,
   bundleMcpServerToDir,
   bundleSkillCliToDir,
-  bundleSourcesToDir,
   clearDirectoryEntries,
 } from "./build-extension.mjs";
 
@@ -28,7 +27,7 @@ function isPlainObject(value) {
 
 /**
  * Synchronizes `srcDir` into `destDir` in place (pruning stale files while preserving in-use
- * directory handles on Windows when Antigravity's sidecar process has `cwd` inside `destDir`).
+ * directory handles on Windows when Antigravity's MCP process has `cwd` inside `destDir`).
  * @param {string} srcDir
  * @param {string} destDir
  * @returns {void}
@@ -42,14 +41,12 @@ function syncDirectoryInPlace(srcDir, destDir) {
     if (!srcNames.has(existing.name)) {
       const stalePath = path.join(destDir, existing.name);
       if (existing.isDirectory()) {
-        for (const child of fs.readdirSync(stalePath, { withFileTypes: true })) {
-          fs.rmSync(path.join(stalePath, child.name), { recursive: true, force: true });
-        }
+        clearDirectoryEntries(stalePath);
         try {
           fs.rmdirSync(stalePath);
         } catch (err) {
           const code = err && typeof err === "object" && "code" in err ? err.code : "";
-          if (code !== "EPERM" && code !== "EBUSY") {
+          if (code !== "EPERM" && code !== "EBUSY" && code !== "ENOTEMPTY" && code !== "ENOENT") {
             throw err;
           }
         }
@@ -114,10 +111,9 @@ export function removeLegacyPluginDir(legacyDir) {
 
 /**
  * Validates that an Antigravity plugin source directory contains a valid `plugin.json`,
- * `skills/mdo/SKILL.md`, `skills/mdo/scripts/mdo-cli.mjs`, and `sidecars/panel/`
- * (`sidecar.json` + `main.mjs`) UI bundle.
+ * `skills/mdo/SKILL.md`, `skills/mdo/scripts/mdo-cli.mjs`, `mcp_config.json`, and `mcp/server.mjs`.
  * @param {string} pluginDir
- * @returns {{ pluginDir: string, manifest: Record<string, unknown>, sidecarConfig: Record<string, unknown> }}
+ * @returns {{ pluginDir: string, manifest: Record<string, unknown>, mcpConfig: Record<string, unknown> }}
  */
 export function validatePluginBundle(pluginDir) {
   if (typeof pluginDir !== "string" || !pluginDir.trim()) {
@@ -175,41 +171,6 @@ export function validatePluginBundle(pluginDir) {
     throw new Error(`CRITICAL: Missing skill validator CLI entrypoint at ${skillCliPath}`);
   }
 
-  const sidecarJsonPath = path.join(resolvedPluginDir, "sidecars", "panel", "sidecar.json");
-  if (!fs.existsSync(sidecarJsonPath) || !fs.statSync(sidecarJsonPath).isFile()) {
-    throw new Error(`CRITICAL: Missing Antigravity 2.0 sidecar manifest at ${sidecarJsonPath}`);
-  }
-
-  /** @type {unknown} */
-  let sidecarConfig;
-  try {
-    sidecarConfig = JSON.parse(fs.readFileSync(sidecarJsonPath, "utf8"));
-  } catch (err) {
-    throw new Error(
-      `CRITICAL: Invalid JSON in sidecar manifest ${sidecarJsonPath}: ${err instanceof Error ? err.message : String(err)}`
-    );
-  }
-  if (
-    !isPlainObject(sidecarConfig) ||
-    sidecarConfig.command !== "node" ||
-    !Array.isArray(sidecarConfig.args) ||
-    sidecarConfig.has_web_ui !== true ||
-    !isPlainObject(sidecarConfig.ui_config) ||
-    !Array.isArray(sidecarConfig.ui_config.views) ||
-    !sidecarConfig.ui_config.views.some(
-      (v) => isPlainObject(v) && v.entrypoint === "SIDECAR_UI_ENTRYPOINT_AUX_PANE"
-    )
-  ) {
-    throw new Error(
-      `CRITICAL: Sidecar manifest must declare a node SIDECAR_UI_ENTRYPOINT_AUX_PANE web UI: ${sidecarJsonPath}`
-    );
-  }
-
-  const sidecarMainPath = path.join(resolvedPluginDir, "sidecars", "panel", "main.mjs");
-  if (!fs.existsSync(sidecarMainPath) || !fs.statSync(sidecarMainPath).isFile()) {
-    throw new Error(`CRITICAL: Missing sidecar server entrypoint at ${sidecarMainPath}`);
-  }
-
   const mcpConfigPath = path.join(resolvedPluginDir, "mcp_config.json");
   if (!fs.existsSync(mcpConfigPath) || !fs.statSync(mcpConfigPath).isFile()) {
     throw new Error(`CRITICAL: Missing MCP server config at ${mcpConfigPath}`);
@@ -232,11 +193,11 @@ export function validatePluginBundle(pluginDir) {
     throw new Error(`CRITICAL: Missing MCP server entrypoint at ${mcpServerPath}`);
   }
 
-  return { pluginDir: resolvedPluginDir, manifest, sidecarConfig, mcpConfig };
+  return { pluginDir: resolvedPluginDir, manifest, mcpConfig };
 }
 
 /**
- * Installs/updates the Antigravity 2.0 UI sidecar + agent skill plugin into
+ * Installs/updates the Antigravity 2.0 MCP App file viewer + agent skill plugin into
  * `~/.gemini/config/plugins/mdo` (or a validated target directory) with self-contained runtime bundles,
  * cleaning up any legacy plugin directory when configured.
  * @param {string | { pluginDir?: string, targetDir?: string, legacyPluginDir?: string | null }} [targetOrOptions={}]
@@ -319,8 +280,6 @@ export function installAntigravityPlugin(targetOrOptions = {}) {
 
   const runtimeBundleCode = buildBrowserRuntimeBundleCode();
   const mcpAppRuntimeBundleCode = buildMcpAppRuntimeBundleCode();
-  const targetSidecarSrc = path.join(resolvedTargetDir, "sidecars", "panel", "src");
-  bundleSourcesToDir(targetSidecarSrc, { runtimeBundleCode });
 
   const targetSkillScripts = path.join(resolvedTargetDir, "skills", "mdo", "scripts");
   bundleSkillCliToDir(targetSkillScripts, { runtimeBundleCode });

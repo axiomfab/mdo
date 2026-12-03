@@ -1,6 +1,6 @@
 /**
  * Host theme seed resolution (Antigravity `agy` config + Onyx presets), contrast/font-scale
- * normalization, monochrome stroke SVG icon catalog, and shared host status/error page renderer.
+ * normalization, and monochrome stroke SVG icon catalog.
  */
 
 import fs from "node:fs";
@@ -142,7 +142,6 @@ export const MDO_ICONS = Object.freeze({
   redo: '<svg class="mdo-toolbar-svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11.5 6.5H6a3.5 3.5 0 1 0 0 7h2.5"/><path d="M9 4l2.5 2.5L9 9"/></svg>',
   code: '<svg class="mdo-toolbar-svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5.5 5-3 3 3 3"/><path d="m10.5 5 3 3-3 3"/><path d="m9 3.5-2 9"/></svg>',
   reset: '<svg class="mdo-toolbar-svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8a5 5 0 1 0 1.46-3.54L3 6"/><path d="M3 2.5V6h3.5"/></svg>',
-  chevronDown: '<svg class="mdo-file-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4.5 6 3.5 3.5L11.5 6"/></svg>',
   check: '<svg class="mdo-svg-icon-xs" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3 8.5 3.2 3.2L13 4.5"/></svg>',
   close: '<svg class="mdo-svg-icon-xs" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 4.5 11.5 11.5M11.5 4.5l-7 7"/></svg>',
   conflict: '<svg class="mdo-svg-icon-xs mdo-conflict-svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="6"/><path d="M8 5v3.5"/><circle cx="8" cy="11.2" r="0.6" fill="currentColor"/></svg>',
@@ -163,14 +162,6 @@ function readJsonSafe(filePath) {
   } catch {
     return null;
   }
-}
-
-function escapeHtml(text) {
-  return String(text)
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
 }
 
 function sanitizeCssValue(raw) {
@@ -378,218 +369,4 @@ export function formatCssVariablesBlock(cssVariables) {
     .filter(([k, v]) => k.startsWith("--") && sanitizeCssValue(v))
     .map(([k, v]) => `${k}: ${sanitizeCssValue(v)};`)
     .join(" ");
-}
-
-/**
- * Renders a native-themed full-surface status/empty/loading page for the Antigravity sidecar
- * with live `theme-change` message reactivity and zero hardcoded dark hex colors.
- * @param {{
- *   kind: "loading" | "waiting" | "empty",
- *   workspacePath?: string,
- *   hostTheme?: { mode?: "light" | "dark", contrast?: "normal" | "high", cssVariables?: Record<string, string> },
- *   includeBootstrapScript?: boolean
- * }} options
- * @returns {string}
- */
-export function renderSidecarStateHtml(options) {
-  if (!isPlainObject(options)) {
-    throw new TypeError("CRITICAL: renderSidecarStateHtml requires an options object.");
-  }
-  const theme = options.hostTheme ?? resolveAntigravityHostTheme();
-  const mode = theme.mode === "light" ? "light" : "dark";
-  const contrast = theme.contrast === "high" ? "high" : "normal";
-  const inlineVars = formatCssVariablesBlock(theme.cssVariables);
-
-  let innerBody = "";
-  if (options.kind === "loading") {
-    innerBody = `
-      <div id="status" class="mdo-state-page" role="status" aria-live="polite">
-        <div class="mdo-spinner" aria-hidden="true"></div>
-        <p class="mdo-state-desc">Loading workspace .mdo and .opt.md documents…</p>
-      </div>`;
-  } else if (options.kind === "waiting") {
-    innerBody = `
-      <div id="status" class="mdo-state-page">
-        <span class="mdo-state-icon">${MDO_ICONS.file}</span>
-        <h3 class="mdo-state-title">Waiting for workspace</h3>
-        <p class="mdo-state-desc">Open a workspace containing <code>*.mdo</code> or <code>*.opt.md</code> files to explore interactive decisions here.</p>
-      </div>`;
-  } else {
-    const ws = typeof options.workspacePath === "string" ? options.workspacePath : "";
-    innerBody = `
-      <div class="mdo-state-page">
-        <span class="mdo-state-icon">${MDO_ICONS.file}</span>
-        <h3 class="mdo-state-title">No .mdo or .opt.md documents found</h3>
-        <p class="mdo-state-desc">Create a <code>*.mdo</code> or <code>*.opt.md</code> document in this workspace to explore its interactive decisions here.</p>
-        ${ws ? `<div class="mdo-state-box">${escapeHtml(ws)}</div>` : ""}
-      </div>`;
-  }
-
-  const bootstrapJs = options.includeBootstrapScript
-    ? `
-      (async () => {
-        let loaded = false;
-        async function loadWithUri(wsUri) {
-          if (loaded) return;
-          loaded = true;
-          const params = new URLSearchParams(window.location.search);
-          if (wsUri) params.set("workspaceUri", wsUri);
-          const fetchFn = window.sidecar && typeof window.sidecar.fetch === "function"
-            ? window.sidecar.fetch.bind(window.sidecar)
-            : fetch;
-          const res = await fetchFn("/api/render?" + params.toString(), { cache: "no-store" });
-          const html = await res.text();
-          document.open();
-          document.write(html);
-          document.close();
-        }
-        if (window.sidecar && typeof window.sidecar.onWorkspaceChange === "function") {
-          window.sidecar.onWorkspaceChange((uris) => {
-            if (uris && uris.length > 0) loadWithUri(uris[0]);
-          });
-        }
-        let wsUri = null;
-        if (window.sidecar && typeof window.sidecar.getWorkspaceUris === "function") {
-          try {
-            const uris = await Promise.race([
-              window.sidecar.getWorkspaceUris(),
-              new Promise((r) => setTimeout(() => r(null), 2500))
-            ]);
-            if (uris && uris.length > 0) wsUri = uris[0];
-          } catch {}
-        }
-        if (wsUri) {
-          await loadWithUri(wsUri);
-        } else {
-          const statusEl = document.getElementById("status");
-          if (statusEl) {
-            statusEl.innerHTML =
-              '<span class="mdo-state-icon">' + ${JSON.stringify(MDO_ICONS.file)} + '</span>' +
-              '<h3 class="mdo-state-title">Waiting for workspace</h3>' +
-              '<p class="mdo-state-desc">Open a workspace containing <code>*.mdo</code> or <code>*.opt.md</code> files to explore interactive decisions here.</p>';
-          }
-        }
-      })();`
-    : "";
-
-  return `<!DOCTYPE html>
-<html lang="en" class="${mode}" data-theme="${mode}" data-contrast="${contrast}" style="color-scheme: ${mode};">
-<head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>MDO Explorer</title>
-  <script src="/preload.js"></script>
-  <style>
-    :root {
-      --background: #070708;
-      --foreground: #f4f4f5;
-      --muted: rgba(255, 255, 255, 0.045);
-      --muted-foreground: #87888f;
-      --border: rgba(255, 255, 255, 0.12);
-      --primary: #2f71e3;
-      --code-foreground: #d7ba7d;
-      --app-font-scale: 1;
-      ${inlineVars}
-    }
-    :root[data-theme="light"], html.light {
-      color-scheme: light;
-    }
-    * { box-sizing: border-box; }
-    body {
-      margin: 0;
-      padding: 28px 20px;
-      background: var(--background);
-      color: var(--foreground);
-      font-family: var(--vscode-font-family, var(--font-sans, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif));
-      font-size: calc(13px * var(--app-font-scale, 1));
-      line-height: 1.5;
-    }
-    .mdo-state-page {
-      max-width: 440px;
-      margin: 12px auto 0;
-      display: flex;
-      flex-direction: column;
-      align-items: flex-start;
-      gap: 8px;
-    }
-    .mdo-state-icon { color: var(--muted-foreground); display: inline-flex; }
-    .mdo-state-icon svg { width: 20px; height: 20px; }
-    .mdo-state-title {
-      margin: 0;
-      font-size: calc(15px * var(--app-font-scale, 1));
-      font-weight: 600;
-      color: var(--foreground);
-    }
-    .mdo-state-desc {
-      margin: 0;
-      color: var(--muted-foreground);
-      font-size: calc(12.5px * var(--app-font-scale, 1));
-    }
-    .mdo-state-desc code {
-      font-family: var(--editor-font-family, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace);
-      color: var(--code-foreground, var(--foreground));
-      background: var(--muted);
-      padding: 1px 4px;
-      border-radius: 4px;
-    }
-    .mdo-state-box {
-      width: 100%;
-      margin-top: 4px;
-      padding: 8px 10px;
-      border-radius: 6px;
-      background: var(--muted);
-      border: 1px solid var(--border);
-      font-family: var(--editor-font-family, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace);
-      font-size: calc(11.5px * var(--app-font-scale, 1));
-      color: var(--foreground);
-      overflow-wrap: anywhere;
-    }
-    .mdo-spinner {
-      width: 16px;
-      height: 16px;
-      border-radius: 999px;
-      border: 2px solid var(--border);
-      border-top-color: var(--primary);
-      animation: mdoSpin 0.75s linear infinite;
-    }
-    @keyframes mdoSpin { to { transform: rotate(360deg); } }
-    @media (prefers-reduced-motion: reduce) { .mdo-spinner { animation: none; } }
-  </style>
-</head>
-<body>
-  ${innerBody}
-  <script>
-    window.addEventListener("message", (event) => {
-      const msg = event && event.data;
-      if (!msg || typeof msg !== "object") return;
-      const payload = msg.payload && typeof msg.payload === "object" ? msg.payload : msg;
-      const isThemeMsg =
-        msg.type === "theme-change" ||
-        msg.type === "themeChange" ||
-        msg.method === "ui/notifications/host-context-changed" ||
-        Boolean(payload.cssVariables || payload.theme === "light" || payload.theme === "dark");
-      if (!isThemeMsg) return;
-      const nextMode = payload.theme ?? payload.themeType ?? payload.mode ?? (payload.params && payload.params.theme);
-      if (nextMode === "light" || nextMode === "dark") {
-        document.documentElement.dataset.theme = nextMode;
-        document.documentElement.classList.toggle("light", nextMode === "light");
-        document.documentElement.classList.toggle("dark", nextMode === "dark");
-        document.documentElement.style.colorScheme = nextMode;
-      }
-      if (payload.contrast === "high" || payload.contrast === "normal") {
-        document.documentElement.dataset.contrast = payload.contrast;
-      }
-      const vars = payload.cssVariables || payload.variables || payload.vars || (payload.params && payload.params.styles && payload.params.styles.variables);
-      if (vars && typeof vars === "object") {
-        for (const [k, v] of Object.entries(vars)) {
-          if (k.startsWith("--") && typeof v === "string") {
-            document.documentElement.style.setProperty(k, v);
-          }
-        }
-      }
-    });
-    ${bootstrapJs}
-  </script>
-</body>
-</html>`;
 }

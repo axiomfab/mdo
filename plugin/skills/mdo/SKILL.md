@@ -207,7 +207,7 @@ Always run `validate` immediately after creating or editing any `.mdo` or `.opt.
 
 ## Hybrid Interactive UI & Review Workflow
 
-- **Antigravity 2.0 Auxiliary Side Pane (`MDO Explorer`):** Surface `[MDO Explorer](sidecar://mdo/panel/)` (following `ui-plugin-navigation` conventions when the `mdo` plugin is enabled) so the user can view and edit `.mdo` and `.opt.md` dropdowns, hover cards, SAT lock guards, and inline comments live in the right-hand auxiliary pane with Undo/Redo and automatic disk sync.
+- **Antigravity 2.0 MCP App File Viewer (`view_mdo_file` / `open_mdo`):** When the `mdo` plugin is enabled, clicking any `.mdo` or `.opt.md` file in the workspace or via a clickable `[filename.mdo](file:///abs/path/to/filename.mdo)` link in chat opens it directly in the interactive **MDO Explorer** MCP App file viewer with inline decision dropdowns, hover cards, SAT lock guards, comments, Undo/Redo, and automatic disk sync. You can also call `open_mdo({ path })` directly when opening a specific document on behalf of the user.
 - **VS Code / Antigravity IDE Custom Editor (`mdo.editor`):** Inside Antigravity IDE (`Open IDE`) or VS Code, `.mdo` and `.opt.md` files open directly in the **MDO Editor** custom editor tab with native `Ctrl+Z` / `Ctrl+Y` undo/redo and bidirectional live disk sync.
 - **Working with the User:**
   - Never modify `status: "locked"` decisions without user approval.

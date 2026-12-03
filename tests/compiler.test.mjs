@@ -306,6 +306,15 @@ function runViewerScriptInVm(html) {
     innerWidth: 1024,
     innerHeight: 768,
     location: { search: "" },
+    __MDO_MCP_APP_SDK__: {
+      App: class MockViewerApp {
+        async connect() {}
+        getHostContext() { return null; }
+        getHostCapabilities() { return {}; }
+      },
+      applyDocumentTheme() {},
+      applyHostStyleVariables() {},
+    },
     addEventListener(type, fn) {
       windowListeners[type] = windowListeners[type] || [];
       windowListeners[type].push(fn);
@@ -314,9 +323,11 @@ function runViewerScriptInVm(html) {
   const ctx = vm.createContext({
     document: documentObj,
     window: windowObj,
+    URL,
     URLSearchParams,
     navigator: { clipboard: { writeText: async () => {} } },
     setTimeout,
+    clearTimeout,
     console,
   });
   vm.runInContext(scriptBlocks[0][1], ctx);
@@ -367,46 +378,35 @@ test("renderInteractiveHtml — happy path generates self-contained HTML artifac
   assert.equal(wvScripts.length, 1);
   assert.doesNotThrow(() => new vm.Script(wvScripts[0][1]));
 
-  const sidecarHtml = renderInteractiveHtml(SAMPLE_MDO, {
-    sidecarMode: true,
+  const mcpHtml = renderInteractiveHtml(SAMPLE_MDO, {
+    mcpAppMode: true,
     activeFile: "examples/telemetry-engine.mdo",
-    sidecarFiles: ["examples/telemetry-engine.mdo", "examples/starter-template.opt.md"],
   });
-  assert.match(sidecarHtml, /<script src="\/preload\.js"><\/script>/);
-  assert.match(sidecarHtml, /id="sidecar-file-pill"/);
-  assert.match(sidecarHtml, /id="sidecar-file-menu"/);
-  assert.match(sidecarHtml, /id="maturity-count"/);
-  assert.match(sidecarHtml, /id="toggle-reactive"[^>]*role="switch"/);
-  assert.match(sidecarHtml, /examples\/telemetry-engine\.mdo/);
-  assert.match(sidecarHtml, /examples\/starter-template\.opt\.md/);
-  assert.match(sidecarHtml, /\/api\/save/);
-  assert.match(sidecarHtml, /id="btn-undo"/);
-  assert.match(sidecarHtml, /id="btn-redo"/);
-  assert.doesNotMatch(sidecarHtml, /id="btn-open-source"/);
-  assert.doesNotMatch(sidecarHtml, /id="btn-open-file"/);
-  const scScripts = Array.from(sidecarHtml.matchAll(/<script>([\s\S]*?)<\/script>/g));
-  assert.equal(scScripts.length, 1);
-  assert.doesNotThrow(() => new vm.Script(scScripts[0][1]));
+  assert.doesNotMatch(mcpHtml, /<script src="\/preload\.js"><\/script>/);
+  assert.doesNotMatch(mcpHtml, /id="sidecar-file-pill"/);
+  assert.doesNotMatch(mcpHtml, /id="sidecar-file-menu"/);
+  assert.match(mcpHtml, /id="maturity-count"/);
+  assert.match(mcpHtml, /id="toggle-reactive"[^>]*role="switch"/);
+  assert.match(mcpHtml, /id="btn-undo"/);
+  assert.match(mcpHtml, /id="btn-redo"/);
+  assert.doesNotMatch(mcpHtml, /id="btn-open-source"/);
+  assert.doesNotMatch(mcpHtml, /id="btn-open-file"/);
+  const mcpScripts = Array.from(mcpHtml.matchAll(/<script>([\s\S]*?)<\/script>/g));
+  assert.equal(mcpScripts.length, 1);
+  assert.doesNotThrow(() => new vm.Script(mcpScripts[0][1]));
 
   assert.throws(
-    // @ts-expect-error testing runtime check for non-boolean sidecarMode
-    () => renderInteractiveHtml(SAMPLE_MDO, { sidecarMode: "yes" }),
+    // @ts-expect-error testing runtime check for non-boolean mcpAppMode
+    () => renderInteractiveHtml(SAMPLE_MDO, { mcpAppMode: "yes" }),
     {
       name: "TypeError",
-      message: /options\.sidecarMode must be a boolean/,
+      message: /options\.mcpAppMode must be a boolean/,
     }
   );
   assert.throws(
-    () => renderInteractiveHtml(SAMPLE_MDO, { sidecarFiles: [""] }),
+    () => renderInteractiveHtml(SAMPLE_MDO, { vscodeWebview: true, mcpAppMode: true }),
     {
-      name: "TypeError",
-      message: /options\.sidecarFiles\[0\] must be a non-empty string/,
-    }
-  );
-  assert.throws(
-    () => renderInteractiveHtml(SAMPLE_MDO, { vscodeWebview: true, sidecarMode: true }),
-    {
-      message: /options\.vscodeWebview and options\.sidecarMode cannot both be true/,
+      message: /options\.mcpAppMode cannot be combined with vscodeWebview/,
     }
   );
 
@@ -472,197 +472,6 @@ test("renderInteractiveHtml — failure path 1 & 2: rejects invalid options and 
   });
 });
 
-test("renderInteractiveHtml sidecarMode VM — persists via /api/save and supports client-side Undo/Redo", async () => {
-  const html = renderInteractiveHtml(SAMPLE_MDO, {
-    sidecarMode: true,
-    activeFile: "examples/doc.mdo",
-    sidecarFiles: ["examples/doc.mdo"],
-  });
-  const { ctx } = runViewerScriptInVm(html);
-  /** @type {Array<{ url: string, body: Record<string, unknown> }>} */
-  const saves = [];
-  ctx.window.sidecar = {
-    getWorkspaceUris: async () => ["file:///tmp/mock-ws"],
-    fetch: async (url, init) => {
-      saves.push({ url, body: JSON.parse(init.body) });
-      return { ok: true, json: async () => ({ ok: true }) };
-    },
-  };
-
-  assert.equal(ctx.performSidecarUndo(), false);
-  assert.equal(ctx.performSidecarRedo(), false);
-
-  const currentAst = ctx.MdoRuntime.parseMdoAst(ctx.computeLiveOutput());
-  const mutated = ctx.MdoRuntime.spliceDecisionSelection(
-    ctx.computeLiveOutput(),
-    "db",
-    "postgres",
-    currentAst
-  );
-  ctx.applySourceMutation(mutated);
-  ctx.renderAll();
-  await ctx.notifyHostSync();
-
-  assert.equal(saves.length, 1);
-  assert.match(saves[0].url, /\/api\/save\?workspaceUri=/);
-  assert.equal(saves[0].body.file, "examples/doc.mdo");
-  assert.match(String(saves[0].body.content), /selected: "?postgres"?/);
-
-  // Undo reverts to sqlite and syncs to disk
-  assert.equal(ctx.performSidecarUndo(), true);
-  await new Promise((r) => setTimeout(r, 10));
-  assert.equal(saves.length, 2);
-  assert.match(String(saves[1].body.content), /selected: "?sqlite"?/);
-
-  // Redo re-applies postgres and syncs to disk
-  assert.equal(ctx.performSidecarRedo(), true);
-  await new Promise((r) => setTimeout(r, 10));
-  assert.equal(saves.length, 3);
-  assert.match(String(saves[2].body.content), /selected: "?postgres"?/);
-});
-
-test("renderInteractiveHtml sidecarMode VM — file-picker dropdown switches content cleanly, guards out-of-order responses, and reverts on failure", async () => {
-  const secondMdo = fs.readFileSync(path.resolve("examples/pcb-sensor-node.mdo"), "utf8");
-  const html = renderInteractiveHtml(SAMPLE_MDO, {
-    sidecarMode: true,
-    activeFile: "examples/doc.mdo",
-    sidecarFiles: ["examples/doc.mdo", "examples/pcb-sensor-node.mdo", "examples/missing.mdo"],
-  });
-  const { ctx, elements } = runViewerScriptInVm(html);
-  const filePill = elements.get("sidecar-file-pill");
-  const fileLabel = elements.get("sidecar-file-label");
-  assert.ok(filePill);
-  assert.ok(fileLabel);
-  assert.equal(typeof ctx.switchSidecarFile, "function");
-  assert.equal(elements.get("btn-undo").disabled, true);
-  assert.equal(elements.get("btn-redo").disabled, true);
-
-  /** @type {Array<{ url: string, init: Record<string, unknown> }>} */
-  const requests = [];
-  /** @type {Map<string, { resolve: (val: unknown) => void }>} */
-  const deferred = new Map();
-
-  ctx.window.sidecar = {
-    getWorkspaceUris: async () => ["file:///tmp/mock-ws"],
-    fetch: (url, init) => {
-      requests.push({ url, init });
-      if (url.includes("missing.mdo")) {
-        return Promise.resolve({
-          ok: false,
-          json: async () => ({ error: "Requested document not found in workspace: examples/missing.mdo" }),
-        });
-      }
-      if (url.includes("slow-first.mdo")) {
-        return new Promise((resolve) => {
-          deferred.set("slow-first", { resolve });
-        });
-      }
-      return Promise.resolve({
-        ok: true,
-        json: async () => ({
-          file: "examples/pcb-sensor-node.mdo",
-          rawSource: secondMdo,
-          files: ["examples/doc.mdo", "examples/pcb-sensor-node.mdo", "examples/missing.mdo"],
-        }),
-      });
-    },
-  };
-
-  // 1. Race condition: start slow-first.mdo, then immediately switch to pcb-sensor-node.mdo
-  const slowPromise = ctx.switchSidecarFile("examples/slow-first.mdo");
-  await ctx.switchSidecarFile("examples/pcb-sensor-node.mdo");
-
-  assert.match(elements.get("pane-interactive").innerHTML, /Low-Power IoT Sensor Node PCB|Sensor Node|MCU|LoRa|BLE/i);
-  assert.match(ctx.document.title, /Low-Power IoT Sensor Node PCB/);
-  assert.equal(elements.get("maturity-count").textContent, "1/4");
-  assert.equal(fileLabel.textContent, "pcb-sensor-node.mdo");
-  assert.equal(filePill.title, "examples/pcb-sensor-node.mdo");
-  assert.equal(requests.some((r) => r.init && r.init.cache === "no-store"), true);
-
-  // Resolving the stale slow-first.mdo request later must NOT overwrite pcb-sensor-node.mdo
-  if (deferred.has("slow-first")) {
-    deferred.get("slow-first").resolve({
-      ok: true,
-      json: async () => ({
-        file: "examples/slow-first.mdo",
-        rawSource: SAMPLE_MDO,
-        files: ["examples/doc.mdo", "examples/pcb-sensor-node.mdo"],
-      }),
-    });
-  }
-  await slowPromise;
-  assert.match(ctx.document.title, /Low-Power IoT Sensor Node PCB/);
-  assert.equal(fileLabel.textContent, "pcb-sensor-node.mdo");
-  assert.equal(filePill.title, "examples/pcb-sensor-node.mdo");
-
-  // 2. Failure path: selecting a missing/failing file reverts file pill to active file and shows error
-  await ctx.switchSidecarFile("examples/missing.mdo");
-  assert.equal(fileLabel.textContent, "pcb-sensor-node.mdo");
-  assert.equal(filePill.title, "examples/pcb-sensor-node.mdo");
-  assert.match(ctx.document.title, /Low-Power IoT Sensor Node PCB/);
-  assert.equal(elements.get("viewer-file-error").classList.contains("hidden"), false);
-  assert.match(elements.get("viewer-file-error-text").textContent, /Requested document not found/);
-});
-
-test("renderInteractiveHtml sidecarMode VM — embeds sidecarWorkspace fallback for /api/doc and /api/save when getWorkspaceUris is empty (issue #67)", async () => {
-  const secondMdo = fs.readFileSync(path.resolve("examples/pcb-sensor-node.mdo"), "utf8");
-  const mockWsPath = "C:\\Users\\marty\\Projects\\demo-ws";
-  const html = renderInteractiveHtml(SAMPLE_MDO, {
-    sidecarMode: true,
-    activeFile: "examples/doc.mdo",
-    sidecarFiles: ["examples/doc.mdo", "nested/sub/pcb-sensor-node.mdo"],
-    sidecarWorkspace: mockWsPath,
-  });
-
-  // Invalid sidecarWorkspace type throws TypeError
-  assert.throws(
-    // @ts-expect-error testing runtime check
-    () => renderInteractiveHtml(SAMPLE_MDO, { sidecarMode: true, sidecarWorkspace: 123 }),
-    { name: "TypeError", message: /options\.sidecarWorkspace must be a string/ }
-  );
-
-  const { ctx } = runViewerScriptInVm(html);
-  /** @type {Array<{ url: string, body?: Record<string, unknown> }>} */
-  const calls = [];
-  ctx.window.sidecar = {
-    getWorkspaceUris: async () => [],
-    fetch: async (url, init) => {
-      calls.push({
-        url,
-        body: init && typeof init.body === "string" ? JSON.parse(init.body) : undefined,
-      });
-      if (url.startsWith("/api/doc?")) {
-        return {
-          ok: true,
-          json: async () => ({
-            workspace: mockWsPath,
-            file: "nested/sub/pcb-sensor-node.mdo",
-            rawSource: secondMdo,
-            files: ["examples/doc.mdo", "nested/sub/pcb-sensor-node.mdo"],
-          }),
-        };
-      }
-      return { ok: true, json: async () => ({ ok: true }) };
-    },
-  };
-
-  await ctx.switchSidecarFile("nested/sub/pcb-sensor-node.mdo");
-  assert.equal(calls.length, 1);
-  const docUrl = new URL("http://localhost" + calls[0].url);
-  assert.equal(docUrl.pathname, "/api/doc");
-  assert.equal(docUrl.searchParams.get("workspacePath"), mockWsPath);
-  assert.equal(docUrl.searchParams.get("file"), "nested/sub/pcb-sensor-node.mdo");
-  assert.match(ctx.document.title, /Low-Power IoT Sensor Node PCB/);
-
-  await ctx.notifyHostSync();
-  assert.equal(calls.length, 2);
-  const saveUrl = new URL("http://localhost" + calls[1].url);
-  assert.equal(saveUrl.pathname, "/api/save");
-  assert.equal(saveUrl.searchParams.get("workspacePath"), mockWsPath);
-  assert.equal(calls[1].body?.workspacePath, mockWsPath);
-  assert.equal(calls[1].body?.file, "nested/sub/pcb-sensor-node.mdo");
-});
-
 test("html-styles & native Markdown preview layout — happy path & failure paths", () => {
   // Happy path: native docked panel, full-bleed Markdown preview typography, and custom preview config
   const html = renderInteractiveHtml(SAMPLE_MDO, {
@@ -702,15 +511,7 @@ test("html-styles & native Markdown preview layout — happy path & failure path
   assert.match(html, /\.mdo-formula-atom-neg \.mdo-formula-val\s*\{[^}]*text-decoration:\s*line-through;[^}]*color:\s*var\(--vscode-descriptionForeground,\s*var\(--muted-foreground\)\);/);
   assert.doesNotMatch(html, /\.mdo-when-branch-btn-neg\s*\{[^}]*--warning/);
   assert.doesNotMatch(html, /\.mdo-formula-atom-neg(?:\s+\.mdo-formula-val)?\s*\{[^}]*--warning/);
-  // #71: Scrollable file-picker and option-popover rows keep full height (flex-shrink: 0) instead of crushing vertically
-  assert.match(
-    html,
-    /#mdo-top-panel \.mdo-file-menu\s*\{[^}]*max-height:\s*280px;[^}]*overflow-y:\s*auto;[^}]*display:\s*flex;[^}]*flex-direction:\s*column;/
-  );
-  assert.match(
-    html,
-    /#mdo-top-panel \.mdo-file-option\s*\{[^}]*flex-shrink:\s*0;[^}]*overflow:\s*hidden;[^}]*text-overflow:\s*ellipsis;[^}]*white-space:\s*nowrap;/
-  );
+  // #71: Scrollable option-popover rows keep full height (flex-shrink: 0) instead of crushing vertically
   assert.match(
     html,
     /\.mdo-option-row\s*\{[^}]*flex-shrink:\s*0;/
@@ -798,7 +599,7 @@ test("html-styles & native Markdown preview layout — happy path & failure path
   );
   assert.throws(
     // @ts-expect-error testing runtime check
-    () => renderViewerStylesheet({ vscodeWebview: "yes", sidecarMode: false }),
+    () => renderViewerStylesheet({ vscodeWebview: "yes" }),
     {
       name: "TypeError",
       message: /requires a boolean vscodeWebview/,
@@ -3722,20 +3523,19 @@ test("renderInteractiveHtml VM — allows direct editing in .mdo view with inlin
   assert.equal(sourceEditor.value, SAMPLE_MDO);
   assert.equal(errorBox.classList.contains("hidden"), true);
 
-  // 7. Sidecar mode: direct edit pushes to sidecarUndoStack, persists via /api/save, and Undo/Redo restores #source-editor
-  const sidecarHtml = renderInteractiveHtml(SAMPLE_MDO, {
-    sidecarMode: true,
+  // 7. MCP App mode: direct edit pushes to localUndoStack, persists via mdo_save_file, and Undo/Redo restores #source-editor
+  const mcpHtml = renderInteractiveHtml(SAMPLE_MDO, {
+    mcpAppMode: true,
     activeFile: "test.mdo",
-    sidecarFiles: ["test.mdo"],
   });
-  const sidecarScripts = [...sidecarHtml.matchAll(/<script>([\s\S]*?)<\/script>/g)];
-  const sidecarDocListeners = {};
-  const sidecarEls = new Map();
-  const getSidecarEl = (id) => {
-    if (!sidecarEls.has(id)) {
+  const mcpScripts = [...mcpHtml.matchAll(/<script>([\s\S]*?)<\/script>/g)];
+  const mcpDocListeners = {};
+  const mcpEls = new Map();
+  const getMcpEl = (id) => {
+    if (!mcpEls.has(id)) {
       const listeners = {};
       const attrs = {};
-      sidecarEls.set(id, {
+      mcpEls.set(id, {
         id,
         value: "",
         checked: false,
@@ -3751,30 +3551,47 @@ test("renderInteractiveHtml VM — allows direct editing in .mdo view with inlin
         querySelectorAll: () => [],
       });
     }
-    return sidecarEls.get(id);
+    return mcpEls.get(id);
   };
-  const sidecarSaves = [];
-  const sidecarCtx = vm.createContext({
-    URLSearchParams,
-    fetch: async (_url, opts) => {
-      sidecarSaves.push(JSON.parse(opts.body));
-      return { ok: true, json: async () => ({ ok: true }) };
+  const mcpSaves = [];
+  const mockMcpSdk = {
+    App: class MockSourceEditApp {
+      async connect() {}
+      getHostContext() { return { theme: "dark" }; }
+      getHostCapabilities() { return { serverTools: {} }; }
+      async callServerTool(req) {
+        if (req.name === "mdo_save_file") mcpSaves.push(req.arguments);
+        return { structuredContent: { ok: true } };
+      }
     },
-    window: { location: { search: "" }, innerWidth: 1024, innerHeight: 768, addEventListener() {} },
+    applyDocumentTheme() {},
+    applyHostStyleVariables() {},
+  };
+  const mcpCtx = vm.createContext({
+    URL,
+    URLSearchParams,
+    window: {
+      __MDO_MCP_APP_SDK__: mockMcpSdk,
+      location: { search: "" },
+      innerWidth: 1024,
+      innerHeight: 768,
+      addEventListener() {},
+    },
     document: {
       title: "",
-      getElementById: getSidecarEl,
+      getElementById: getMcpEl,
       querySelector: () => null,
       querySelectorAll: () => [],
-      addEventListener(t, fn) { sidecarDocListeners[t] = sidecarDocListeners[t] || []; sidecarDocListeners[t].push(fn); },
+      addEventListener(t, fn) { mcpDocListeners[t] = mcpDocListeners[t] || []; mcpDocListeners[t].push(fn); },
     },
     navigator: { clipboard: { writeText: async () => {} } },
     setTimeout,
     console,
   });
-  vm.runInContext(sidecarScripts[0][1], sidecarCtx);
-  const scEditor = getSidecarEl("source-editor");
-  for (const fn of sidecarDocListeners.click || []) {
+  vm.runInContext(mcpScripts[0][1], mcpCtx);
+  await new Promise((r) => setImmediate(r));
+  const mcpEditor = getMcpEl("source-editor");
+  for (const fn of mcpDocListeners.click || []) {
     fn({
       target: {
         getAttribute: (a) => (a === "data-tab" ? "source" : null),
@@ -3782,29 +3599,28 @@ test("renderInteractiveHtml VM — allows direct editing in .mdo view with inlin
       },
     });
   }
-  scEditor.value = editedValid;
-  for (const fn of scEditor.listeners.input || []) {
-    fn({ target: scEditor });
+  mcpEditor.value = editedValid;
+  for (const fn of mcpEditor.listeners.input || []) {
+    fn({ target: mcpEditor });
   }
   await new Promise((r) => setTimeout(r, 10));
-  assert.equal(sidecarSaves.length, 1);
-  assert.equal(sidecarSaves[0].content, editedValid);
-  assert.equal(sidecarCtx.performSidecarUndo(), true);
-  assert.equal(scEditor.value, SAMPLE_MDO);
-  assert.equal(sidecarCtx.performSidecarRedo(), true);
-  assert.equal(scEditor.value, editedValid);
+  assert.equal(mcpSaves.length, 1);
+  assert.equal(mcpSaves[0].content, editedValid);
+  assert.equal(mcpCtx.performLocalUndo(), true);
+  assert.equal(mcpEditor.value, SAMPLE_MDO);
+  assert.equal(mcpCtx.performLocalRedo(), true);
+  assert.equal(mcpEditor.value, editedValid);
 });
 
-test("renderInteractiveHtml single-row toolbar VM — borderless underline tabs, file pill, lock badge, reactive switch, comments badge, and undo/redo disabled state", () => {
+test("renderInteractiveHtml single-row toolbar VM — borderless underline tabs, lock badge, reactive switch, comments badge, and undo/redo disabled state", () => {
   const html = renderInteractiveHtml(SAMPLE_MDO, {
-    sidecarMode: true,
+    mcpAppMode: true,
     activeFile: "examples/pcb-sensor-node.mdo",
-    sidecarFiles: ["examples/doc.mdo", "examples/pcb-sensor-node.mdo"],
   });
   assert.match(html, /height:\s*40px;/);
   assert.match(html, /flex-wrap:\s*nowrap;/);
   assert.doesNotMatch(html, /id="sidecar-file-select"/);
-  assert.match(html, /id="sidecar-file-pill"/);
+  assert.doesNotMatch(html, /id="sidecar-file-pill"/);
   assert.match(html, /id="maturity-badge"/);
   assert.match(
     html,
@@ -3836,7 +3652,7 @@ test("renderInteractiveHtml single-row toolbar VM — borderless underline tabs,
   vm.runInContext('applySourceMutation(spliceDecisionSelection(liveSource, "db", "postgres", parsedAst)); renderAll();', ctx);
   assert.equal(elements.get("btn-undo").disabled, false);
   assert.equal(elements.get("btn-redo").disabled, true);
-  assert.equal(ctx.performSidecarUndo(), true);
+  assert.equal(ctx.performLocalUndo(), true);
   assert.equal(elements.get("btn-undo").disabled, true);
   assert.equal(elements.get("btn-redo").disabled, false);
 });
@@ -4649,8 +4465,8 @@ Locked branch.
 });
 
 test("renderInteractiveHtml — hostTheme attributes, live theme-change postMessage, VS Code body class sync, and maturity complete state", () => {
-  const sidecarThemedHtml = renderInteractiveHtml(SAMPLE_MDO, {
-    sidecarMode: true,
+  const mcpThemedHtml = renderInteractiveHtml(SAMPLE_MDO, {
+    mcpAppMode: true,
     activeFile: "sample.mdo",
     hostTheme: {
       mode: "light",
@@ -4658,7 +4474,7 @@ test("renderInteractiveHtml — hostTheme attributes, live theme-change postMess
       cssVariables: { "--background": "#fafafa", "--foreground": "#111111" },
     },
   });
-  assert.match(sidecarThemedHtml, /--background:\s*#fafafa;/);
+  assert.match(mcpThemedHtml, /--background:\s*#fafafa;/);
 
   const html = renderInteractiveHtml(SAMPLE_MDO, {
     vscodeWebview: true,

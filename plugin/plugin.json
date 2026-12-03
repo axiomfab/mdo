@@ -2,7 +2,7 @@
   "name": "mdo",
   "displayName": "MDO",
   "version": "0.1.0",
-  "description": "Interactive .mdo and .opt.md document explorer sidecar for Antigravity 2.0 plus agent skill for authoring, validating, reviewing comments, and materializing decisions.",
+  "description": "Interactive .mdo and .opt.md document MCP App file viewer for Antigravity 2.0 plus agent skill for authoring, validating, reviewing comments, and materializing decisions.",
   "logo": "assets/logo.svg",
   "repository": {
     "type": "git",

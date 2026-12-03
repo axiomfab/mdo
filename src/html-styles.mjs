@@ -8,7 +8,6 @@ import { formatCssVariablesBlock } from "./host-theme.mjs";
 const ALLOWED_CONFIG_KEYS = new Set(["fontFamily", "fontSize", "lineHeight"]);
 const ALLOWED_STYLE_OPTIONS = new Set([
   "vscodeWebview",
-  "sidecarMode",
   "mcpAppMode",
   "markdownPreviewConfig",
   "hostTheme",
@@ -89,7 +88,6 @@ export function validateMarkdownPreviewConfig(config) {
  * shared `.mdo-btn` / `.mdo-popover-surface` / `.mdo-banner-error` primitives, and soft chips.
  * @param {{
  *   vscodeWebview: boolean,
- *   sidecarMode: boolean,
  *   mcpAppMode?: boolean,
  *   markdownPreviewConfig?: { fontFamily?: string | null, fontSize?: number | null, lineHeight?: number | null },
  *   hostTheme?: { mode?: "light" | "dark", contrast?: "normal" | "high", cssVariables?: Record<string, string> }
@@ -108,16 +106,12 @@ export function renderViewerStylesheet(options) {
   if (typeof options.vscodeWebview !== "boolean") {
     throw new TypeError("CRITICAL: renderViewerStylesheet requires a boolean vscodeWebview.");
   }
-  if (typeof options.sidecarMode !== "boolean") {
-    throw new TypeError("CRITICAL: renderViewerStylesheet requires a boolean sidecarMode.");
-  }
   if (options.mcpAppMode !== undefined && typeof options.mcpAppMode !== "boolean") {
     throw new TypeError("CRITICAL: renderViewerStylesheet requires a boolean mcpAppMode when provided.");
   }
   const mcpAppMode = options.mcpAppMode === true;
-  const enabledHostModes = [options.vscodeWebview, options.sidecarMode, mcpAppMode].filter(Boolean).length;
-  if (enabledHostModes > 1) {
-    throw new Error("CRITICAL: options.vscodeWebview, options.sidecarMode, and options.mcpAppMode are mutually exclusive.");
+  if (options.vscodeWebview && mcpAppMode) {
+    throw new Error("CRITICAL: options.vscodeWebview and options.mcpAppMode are mutually exclusive.");
   }
   if (options.hostTheme !== undefined && !isPlainObject(options.hostTheme)) {
     throw new TypeError("CRITICAL: options.hostTheme must be a plain object when provided.");
@@ -138,8 +132,8 @@ export function renderViewerStylesheet(options) {
     .filter(Boolean)
     .join(" ");
 
-  const injectedSidecarVars =
-    options.sidecarMode && options.hostTheme?.cssVariables
+  const injectedHostVars =
+    mcpAppMode && options.hostTheme?.cssVariables
       ? formatCssVariablesBlock(options.hostTheme.cssVariables)
       : "";
 
@@ -305,7 +299,7 @@ export function renderViewerStylesheet(options) {
       --mdo-radius-md: 8px;
       --mdo-radius-pill: 9999px;
       ${!options.vscodeWebview ? fallbackSemanticTokens : ""}
-      ${injectedSidecarVars}
+      ${injectedHostVars}
       ${rootMarkdownOverrides}
       --mdo-font-sans: var(--vscode-font-family, var(--font-sans, -apple-system, BlinkMacSystemFont, "Segoe WPC", "Segoe UI", system-ui, sans-serif));
       --mdo-font-mono: var(--monaco-monospace-font, var(--vscode-editor-font-family, var(--editor-font-family, ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace)));
@@ -335,7 +329,7 @@ export function renderViewerStylesheet(options) {
       --mdo-warning: var(--warning);
       --mdo-error: var(--error);
     }
-    ${!options.vscodeWebview && !options.sidecarMode ? `
+    ${!options.vscodeWebview ? `
     @media (prefers-color-scheme: light) {
       :root:not([data-theme="dark"]) {
         ${lightSemanticTokens}
@@ -397,7 +391,6 @@ export function renderViewerStylesheet(options) {
     .mdo-icon-btn:focus-visible,
     .tab-btn:focus-visible,
     .mdo-file-pill:focus-visible,
-    .mdo-file-option:focus-visible,
     .mdo-option-row:focus-visible,
     .mdo-numeric-chip:focus-visible,
     .mdo-popover-clear-btn:focus-visible,
@@ -594,11 +587,6 @@ export function renderViewerStylesheet(options) {
     .mdo-toolbar-btn:hover {
       background: var(--vscode-toolbar-hoverBackground, var(--mdo-hover));
     }
-    #mdo-top-panel .mdo-file-picker {
-      position: relative;
-      min-width: 0;
-      max-width: 260px;
-    }
     #mdo-top-panel .mdo-file-pill {
       display: inline-flex;
       align-items: center;
@@ -623,58 +611,6 @@ export function renderViewerStylesheet(options) {
       overflow: hidden;
       text-overflow: ellipsis;
       white-space: nowrap;
-    }
-    #mdo-top-panel .mdo-file-chevron {
-      width: 12px;
-      height: 12px;
-      flex-shrink: 0;
-      opacity: 0.7;
-    }
-    #mdo-top-panel .mdo-file-menu {
-      position: absolute;
-      top: calc(100% + 4px);
-      left: 50%;
-      transform: translateX(-50%);
-      min-width: 220px;
-      max-width: min(340px, calc(100vw - 16px));
-      max-height: 280px;
-      overflow-y: auto;
-      padding: 4px;
-      border-radius: var(--mdo-radius-md);
-      border: 1px solid var(--vscode-menu-border, var(--mdo-border-strong));
-      background: var(--vscode-menu-background, var(--mdo-popover));
-      color: var(--vscode-menu-foreground, var(--mdo-fg));
-      box-shadow: var(--mdo-shadow-overlay);
-      z-index: var(--mdo-z-dropdown);
-      display: flex;
-      flex-direction: column;
-      gap: 2px;
-    }
-    #mdo-top-panel .mdo-file-option {
-      width: 100%;
-      flex-shrink: 0;
-      text-align: left;
-      padding: 5px 8px;
-      border: none;
-      border-radius: var(--mdo-radius-sm);
-      background: transparent;
-      color: inherit;
-      font-family: var(--mdo-font-mono);
-      font-size: 11.5px;
-      line-height: 1.35;
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
-      cursor: pointer;
-    }
-    #mdo-top-panel .mdo-file-option:hover {
-      background: var(--vscode-menu-selectionBackground, var(--vscode-list-hoverBackground, var(--mdo-hover)));
-      color: var(--vscode-menu-selectionForeground, var(--mdo-fg));
-    }
-    #mdo-top-panel .mdo-file-option.mdo-file-option-active {
-      background: color-mix(in srgb, var(--primary) 16%, transparent);
-      color: var(--primary);
-      font-weight: 600;
     }
     #mdo-top-panel #maturity-badge {
       display: inline-flex;

@@ -19,28 +19,29 @@ import {
 import { parseMdoAst } from "../src/compiler.mjs";
 import { spliceDecisionSelection } from "../src/persistence.mjs";
 
-test("plugin bundle includes both Antigravity 2.0 MDO Explorer sidecar UI and agent skill", () => {
+test("plugin bundle includes Antigravity 2.0 MCP App server and agent skill with no legacy HTTP sidecar", () => {
   const pluginDir = path.resolve("plugin");
-  const { manifest, sidecarConfig } = validatePluginBundle(pluginDir);
+  const { manifest, mcpConfig } = validatePluginBundle(pluginDir);
 
   assert.equal(manifest.name, "mdo");
   assert.equal(manifest.displayName, "MDO");
   assert.equal(manifest.logo, "assets/logo.svg");
   assert.ok(fs.existsSync(path.join(pluginDir, "assets", "logo.svg")));
-  assert.equal(sidecarConfig.display_name, "MDO Explorer");
-  assert.equal(sidecarConfig.has_web_ui, true);
-  assert.ok(fs.existsSync(path.join(pluginDir, "sidecars", "panel", "main.mjs")));
+  assert.ok(mcpConfig.mcpServers.mdo);
+  assert.ok(fs.existsSync(path.join(pluginDir, "mcp", "server.mjs")));
+  assert.equal(fs.existsSync(path.join(pluginDir, "sidecars")), false);
   assert.ok(fs.existsSync(path.join(pluginDir, "skills", "mdo", "scripts", "mdo-cli.mjs")));
 
   const skillText = fs.readFileSync(path.join(pluginDir, "skills", "mdo", "SKILL.md"), "utf8");
   assert.match(skillText, /\.mdo/);
   assert.match(skillText, /\.opt\.md/);
   assert.match(skillText, /mdo\.editor/);
-  assert.match(skillText, /sidecar:\/\/mdo\/panel\//);
+  assert.match(skillText, /view_mdo_file/);
+  assert.doesNotMatch(skillText, /sidecar:\/\/mdo\/panel\//);
   assert.match(skillText, /\.\/scripts\/mdo-cli\.mjs/);
 });
 
-test("validatePluginBundle — failure paths reject invalid paths and broken sidecar manifests", () => {
+test("validatePluginBundle — failure paths reject invalid paths and broken MCP manifests", () => {
   // Failure path 1: empty / missing pluginDir
   assert.throws(() => validatePluginBundle(""), {
     name: "TypeError",
@@ -50,7 +51,7 @@ test("validatePluginBundle — failure paths reject invalid paths and broken sid
     message: /Plugin source directory does not exist/,
   });
 
-  // Failure path 2: missing plugin.json, missing skill CLI entrypoint, or invalid sidecar.json entrypoint
+  // Failure path 2: missing plugin.json, missing skill CLI entrypoint, or invalid mcp_config.json
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "mdo-plugin-validate-"));
   try {
     const missingManifest = path.join(tmpDir, "no-manifest");
@@ -68,22 +69,22 @@ test("validatePluginBundle — failure paths reject invalid paths and broken sid
       message: /Missing skill validator CLI entrypoint/,
     });
 
-    const badSidecar = path.join(tmpDir, "bad-sidecar");
-    fs.cpSync(path.resolve("plugin"), badSidecar, { recursive: true });
+    const badMcp = path.join(tmpDir, "bad-mcp");
+    fs.cpSync(path.resolve("plugin"), badMcp, { recursive: true });
     fs.writeFileSync(
-      path.join(badSidecar, "sidecars", "panel", "sidecar.json"),
-      JSON.stringify({ command: "node", args: ["main.mjs"], has_web_ui: false }),
+      path.join(badMcp, "mcp_config.json"),
+      JSON.stringify({ mcpServers: {} }),
       "utf8"
     );
-    assert.throws(() => validatePluginBundle(badSidecar), {
-      message: /Sidecar manifest must declare a node SIDECAR_UI_ENTRYPOINT_AUX_PANE/,
+    assert.throws(() => validatePluginBundle(badMcp), {
+      message: /MCP config must declare mcpServers\.mdo/,
     });
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
 
-test("installAntigravityPlugin & removeLegacyPluginDir — happy path bundles sidecar runtime/cleans legacy dir, failure paths reject bad options/targets", () => {
+test("installAntigravityPlugin & removeLegacyPluginDir — happy path bundles MCP runtime/cleans legacy dir, failure paths reject bad options/targets", () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "mdo-plugin-install-"));
   try {
     const legacyDir = path.join(tmpDir, "legacy-xspec");
@@ -104,12 +105,9 @@ test("installAntigravityPlugin & removeLegacyPluginDir — happy path bundles si
     assert.equal(fs.existsSync(path.join(resultPath, "plugin.json")), true);
     assert.equal(fs.existsSync(path.join(resultPath, "assets", "logo.svg")), true);
     assert.equal(fs.existsSync(path.join(resultPath, "skills", "mdo", "SKILL.md")), true);
-    assert.equal(fs.existsSync(path.join(resultPath, "sidecars", "panel", "sidecar.json")), true);
-    assert.equal(fs.existsSync(path.join(resultPath, "sidecars", "panel", "main.mjs")), true);
-    assert.equal(
-      fs.existsSync(path.join(resultPath, "sidecars", "panel", "src", "browser-runtime.bundle.js")),
-      true
-    );
+    assert.equal(fs.existsSync(path.join(resultPath, "mcp_config.json")), true);
+    assert.equal(fs.existsSync(path.join(resultPath, "mcp", "server.mjs")), true);
+    assert.equal(fs.existsSync(path.join(resultPath, "sidecars")), false);
     assert.equal(
       fs.existsSync(path.join(resultPath, "skills", "mdo", "scripts", "mdo-cli.mjs")),
       true
@@ -177,172 +175,6 @@ test("installAntigravityPlugin & removeLegacyPluginDir — happy path bundles si
     assert.throws(() => installAntigravityPlugin({ targetDir, legacyPluginDir: targetDir }), {
       message: /legacyPluginDir cannot equal targetDir/,
     });
-  } finally {
-    fs.rmSync(tmpDir, { recursive: true, force: true });
-  }
-});
-
-test("sidecar main.mjs helpers — happy path discovers/reads/saves .mdo & .opt.md and failure paths reject invalid inputs", async () => {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "mdo-sidecar-isolated-"));
-  const installedPlugin = installAntigravityPlugin({ targetDir: path.join(tmpDir, "plugin") });
-  const sidecarMainUrl = pathToFileURL(path.join(installedPlugin, "sidecars", "panel", "main.mjs")).href;
-  const sidecarMod = await import(sidecarMainUrl);
-
-  const tmpWs = path.join(tmpDir, "ws");
-  fs.mkdirSync(tmpWs, { recursive: true });
-  try {
-    const examplesDir = path.join(tmpWs, "examples");
-    fs.mkdirSync(examplesDir, { recursive: true });
-    const sampleMdo = fs.readFileSync(path.resolve("examples/telemetry-engine.mdo"), "utf8");
-    const sampleOpt = fs.readFileSync(path.resolve("examples/starter-template.opt.md"), "utf8");
-    fs.writeFileSync(path.join(examplesDir, "telemetry-engine.mdo"), sampleMdo, "utf8");
-    fs.writeFileSync(path.join(examplesDir, "starter-template.opt.md"), sampleOpt, "utf8");
-    fs.writeFileSync(path.join(tmpWs, "README.md"), "# Ignored plain Markdown\n", "utf8");
-
-    // Happy path: workspace URI resolution, listing, reading, and validated save
-    const wsUri = pathToFileURL(tmpWs).href;
-    assert.equal(sidecarMod.resolveSidecarWorkspace({ workspaceUri: wsUri }), path.resolve(tmpWs));
-    const listed = sidecarMod.listWorkspaceDocuments(tmpWs);
-    assert.equal(listed.files.length, 2);
-
-    const payload = sidecarMod.readWorkspaceDocumentPayload(tmpWs, "examples/telemetry-engine.mdo");
-    assert.ok(payload);
-    assert.equal(payload.file, "examples/telemetry-engine.mdo");
-    assert.equal(payload.extension, ".mdo");
-    assert.equal(payload.files.length, 2);
-
-    const parsedMdo = parseMdoAst(sampleMdo);
-    const currentStore = parsedMdo.metadata.decisions.state_store.selected;
-    const nextStore = currentStore === "rocksdb" ? "sqlite_wal" : "rocksdb";
-    const updatedMdo = spliceDecisionSelection(
-      sampleMdo,
-      "state_store",
-      nextStore,
-      parsedMdo
-    ).output;
-    const saved = sidecarMod.saveWorkspaceDocumentPayload(
-      tmpWs,
-      "examples/telemetry-engine.mdo",
-      updatedMdo
-    );
-    assert.equal(saved.ok, true);
-    assert.equal(saved.file, "examples/telemetry-engine.mdo");
-    assert.match(
-      fs.readFileSync(path.join(examplesDir, "telemetry-engine.mdo"), "utf8"),
-      new RegExp(`selected:\\s*"?${nextStore}"?`)
-    );
-
-    // Failure path 1: path traversal, plain .md target, or missing file rejected
-    assert.throws(
-      () => sidecarMod.saveWorkspaceDocumentPayload(tmpWs, "../escape.mdo", updatedMdo),
-      { message: /Refusing to write document outside workspace root/ }
-    );
-    assert.throws(
-      () => sidecarMod.saveWorkspaceDocumentPayload(tmpWs, "README.md", updatedMdo),
-      { message: /Unsupported document file extension/ }
-    );
-    assert.throws(
-      () => sidecarMod.saveWorkspaceDocumentPayload(tmpWs, "examples/missing.mdo", updatedMdo),
-      { message: /Target document file does not exist/ }
-    );
-
-    // Failure path 2: malformed MDO AST content, empty args, or invalid fallback directory
-    assert.throws(
-      () =>
-        sidecarMod.saveWorkspaceDocumentPayload(
-          tmpWs,
-          "examples/telemetry-engine.mdo",
-          "not valid frontmatter"
-        ),
-      { message: /YAML frontmatter fence/ }
-    );
-    assert.throws(() => sidecarMod.saveWorkspaceDocumentPayload("", "examples/a.mdo", updatedMdo), {
-      name: "TypeError",
-      message: /workspaceRoot must be a non-empty string/,
-    });
-    assert.throws(() => sidecarMod.resolveSidecarWorkspace({}, ""), {
-      name: "TypeError",
-      message: /fallbackDir must be a non-empty string/,
-    });
-
-    // Regression (issue #67): Windows file:// URI variants, workspacePath fallback, and /api/doc switching across nested subdirectories
-    const emptyFallbackDir = path.join(tmpDir, "empty-sidecar-cwd");
-    const deepSubDir = path.join(tmpWs, "experiments", "authoring", "artifacts", "model-a", "task-1");
-    fs.mkdirSync(emptyFallbackDir, { recursive: true });
-    fs.mkdirSync(deepSubDir, { recursive: true });
-    fs.writeFileSync(path.join(deepSubDir, "deep-decision.mdo"), sampleMdo, "utf8");
-
-    // 1. file:// URI variants (including Windows percent-encoded drive colon & lowercase drive letter)
-    assert.equal(
-      sidecarMod.resolveSidecarWorkspace({ workspaceUri: wsUri }, emptyFallbackDir),
-      path.resolve(tmpWs)
-    );
-    if (process.platform === "win32") {
-      const encodedDriveUri = wsUri.replace(/^file:\/\/\/([A-Za-z]):/, (_, d) => `file:///${d.toLowerCase()}%3A`);
-      assert.equal(
-        sidecarMod.resolveSidecarWorkspace({ workspaceUri: encodedDriveUri }, emptyFallbackDir),
-        path.resolve(tmpWs)
-      );
-      const lowerDriveUri = wsUri.replace(/^file:\/\/\/([A-Za-z]):/, (_, d) => `file:///${d.toLowerCase()}:`);
-      assert.equal(
-        sidecarMod.resolveSidecarWorkspace({ workspaceUri: lowerDriveUri }, emptyFallbackDir),
-        path.resolve(tmpWs)
-      );
-    }
-
-    // 2. Malformed workspaceUri falls through to valid workspacePath (and vice versa)
-    assert.equal(
-      sidecarMod.resolveSidecarWorkspace(
-        { workspaceUri: "file:///%ZZ-invalid", workspacePath: tmpWs },
-        emptyFallbackDir
-      ),
-      path.resolve(tmpWs)
-    );
-    assert.equal(
-      sidecarMod.resolveSidecarWorkspace(
-        { workspacePath: path.join(tmpDir, "nonexistent-ws"), workspaceUri: wsUri },
-        emptyFallbackDir
-      ),
-      path.resolve(tmpWs)
-    );
-
-    // 3. /api/doc switching across subdirectories with workspacePath when fallbackDir has no .mdo files
-    const switchedDeep = sidecarMod.resolveSidecarDocResponse(
-      {
-        workspacePath: tmpWs,
-        file: "experiments/authoring/artifacts/model-a/task-1/deep-decision.mdo",
-      },
-      emptyFallbackDir
-    );
-    assert.equal(switchedDeep.status, 200);
-    assert.equal(
-      switchedDeep.body.file,
-      "experiments/authoring/artifacts/model-a/task-1/deep-decision.mdo"
-    );
-    assert.equal(switchedDeep.body.workspace, path.resolve(tmpWs));
-
-    const switchedOpt = sidecarMod.resolveSidecarDocResponse(
-      { workspacePath: tmpWs, file: "examples/starter-template.opt.md" },
-      emptyFallbackDir
-    );
-    assert.equal(switchedOpt.status, 200);
-    assert.equal(switchedOpt.body.file, "examples/starter-template.opt.md");
-
-    // Missing workspace params falls back to emptyFallbackDir and returns 404
-    const missingWsRes = sidecarMod.resolveSidecarDocResponse(
-      { file: "examples/starter-template.opt.md" },
-      emptyFallbackDir
-    );
-    assert.equal(missingWsRes.status, 404);
-    assert.equal(missingWsRes.body.error, "No .mdo or .opt.md document found.");
-
-    // Missing requested file inside a valid workspace returns 404
-    const missingFileRes = sidecarMod.resolveSidecarDocResponse(
-      { workspacePath: tmpWs, file: "examples/does-not-exist.mdo" },
-      emptyFallbackDir
-    );
-    assert.equal(missingFileRes.status, 404);
-    assert.match(String(missingFileRes.body.error), /Requested document not found in workspace/);
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
@@ -668,7 +500,7 @@ test("repository identifier hygiene — zero legacy product or outdated terminol
       }
       const rel = relDir ? `${relDir}/${entry.name}` : entry.name;
       if (entry.isDirectory()) {
-        if (rel === "extension/src" || rel === "plugin/sidecars/panel/src") {
+        if (rel === "extension/src") {
           continue;
         }
         collectFiles(rel);
@@ -708,13 +540,12 @@ test("repository identifier hygiene — zero legacy product or outdated terminol
   assert.deepEqual(violations, []);
 });
 
-test("host-theme — resolves Antigravity presets, contrast, font scaling, monochrome SVGs, and sidecar state pages", async () => {
+test("host-theme — resolves Antigravity presets, contrast, font scaling, and monochrome SVGs", async () => {
   const {
     MDO_ICONS,
     normalizeHostFontSize,
     resolveAntigravityHostTheme,
     formatCssVariablesBlock,
-    renderSidecarStateHtml,
   } = await import("../src/host-theme.mjs");
 
   for (const [name, svg] of Object.entries(MDO_ICONS)) {
@@ -749,21 +580,7 @@ test("host-theme — resolves Antigravity presets, contrast, font scaling, monoc
   assert.match(safeCss, /--primary:\s*#2f71e3;/);
   assert.doesNotMatch(safeCss, /--bad/);
 
-  const emptyHtml = renderSidecarStateHtml({
-    kind: "empty",
-    workspacePath: "/workspace/sample",
-    hostTheme: onyxLight,
-  });
-  assert.match(emptyHtml, /data-theme="light"/);
-  assert.match(emptyHtml, /data-contrast="high"/);
-  assert.match(emptyHtml, /<script src="\/preload\.js"><\/script>/);
-  assert.doesNotMatch(emptyHtml, /#0d1117|#161b22|#8b949e/i);
-  assert.match(emptyHtml, /\/workspace\/sample/);
-  assert.match(emptyHtml, /theme-change/);
-
   // @ts-expect-error testing runtime check
   assert.throws(() => resolveAntigravityHostTheme(null), { name: "TypeError" });
-  // @ts-expect-error testing runtime check
-  assert.throws(() => renderSidecarStateHtml(null), { name: "TypeError" });
 });
 
