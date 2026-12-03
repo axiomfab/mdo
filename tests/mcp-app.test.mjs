@@ -123,10 +123,6 @@ function mountMcpAppVm(html, extraWindow = {}) {
     ["mcp-empty-desc", "p", []],
     ["mcp-empty-path", "div", ["hidden"]],
     ["mdo-document-shell", "div", ["hidden"]],
-    ["sidecar-file-picker", "div", []],
-    ["sidecar-file-pill", "button", []],
-    ["sidecar-file-label", "span", []],
-    ["sidecar-file-menu", "div", ["hidden"]],
     ["viewer-file-error", "div", ["hidden"]],
     ["viewer-file-error-text", "span", []],
     ["tab-btn-source", "button", []],
@@ -245,25 +241,17 @@ test("MCP server — registers ui://mdo/app.html resource, open_mdo entrypoints 
     assert.doesNotMatch(htmlContent.text, /<link[^>]+href=/i, "Must not load external stylesheets under default CSP");
     assert.match(htmlContent.text, /MdoMcpAppSdk/);
 
-    // 2. Tool metadata: open_mdo (aux_pane, model-visible) vs view_mdo_file (file entrypoint) & app-only tools
+    // 2. Tool metadata: open_mdo (model-callable, no aux_pane/global/file entrypoints) vs view_mdo_file (file entrypoint) & app-only tools
     const toolsList = await client.listTools();
     const byName = new Map(toolsList.tools.map((t) => [t.name, t]));
 
     const openMdoTool = byName.get("open_mdo");
     assert.ok(openMdoTool);
     assert.equal(openMdoTool._meta?.ui?.resourceUri, MDO_APP_RESOURCE_URI);
-    const entrypoints = openMdoTool._meta?.["com.google.antigravity/ui"]?.entrypoints;
-    assert.ok(Array.isArray(entrypoints));
-    assert.ok(entrypoints.some((e) => e.type === "aux_pane" && e.title === "MDO Explorer (MCP)"));
     assert.equal(
-      entrypoints.some((e) => e.type === "global"),
-      false,
-      "open_mdo must not declare global sidebar entrypoint"
-    );
-    assert.equal(
-      entrypoints.some((e) => e.type === "file"),
-      false,
-      "open_mdo must not declare file entrypoint so it stays visible to the model"
+      openMdoTool._meta?.["com.google.antigravity/ui"],
+      undefined,
+      "open_mdo must not declare aux_pane, global, or file entrypoints"
     );
 
     const viewFileTool = byName.get("view_mdo_file");
@@ -294,17 +282,17 @@ test("MCP server — registers ui://mdo/app.html resource, open_mdo entrypoints 
     );
     assert.equal(opaqueViewRes.structuredContent.singleFileMode, true);
 
-    for (const appToolName of ["mdo_list_files", "mdo_read_file", "mdo_save_file"]) {
+    assert.equal(byName.has("mdo_list_files"), false, "mdo_list_files should be retired");
+    for (const appToolName of ["mdo_read_file", "mdo_save_file"]) {
       const t = byName.get(appToolName);
       assert.ok(t, `Expected app-only tool ${appToolName}`);
       assert.deepEqual(t._meta?.ui?.visibility, ["app"]);
     }
 
-    // 3. open_mdo({}) on entrypoint launch discovers workspace & persists state under dataDir
+    // 3. open_mdo({}) discovers workspace & persists state under dataDir
     const emptyLaunch = await client.callTool({ name: "open_mdo", arguments: {} });
     assert.equal(emptyLaunch.isError, undefined);
     assert.equal(emptyLaunch.structuredContent.hasDocuments, true);
-    assert.equal(emptyLaunch.structuredContent.files.length, 2);
     assert.equal(emptyLaunch.structuredContent.rawSource, undefined, "open_mdo keeps trajectory lean without rawSource");
 
     // 4. open_mdo with file:// URI and Antigravity file entrypoint object payload ({ file: { uri } })
@@ -332,13 +320,8 @@ test("MCP server — registers ui://mdo/app.html resource, open_mdo entrypoints 
     const emptyRes = await client.callTool({ name: "open_mdo", arguments: { dir: emptyDir } });
     assert.equal(emptyRes.isError, undefined);
     assert.equal(emptyRes.structuredContent.hasDocuments, false);
-    assert.deepEqual(emptyRes.structuredContent.files, []);
 
-    // 6. mdo_list_files, mdo_read_file, and mdo_save_file happy paths
-    const listed = await client.callTool({ name: "mdo_list_files", arguments: { dir: wsDir } });
-    assert.equal(listed.isError, undefined);
-    assert.equal(listed.structuredContent.relPaths.length, 2);
-
+    // 6. mdo_read_file and mdo_save_file happy paths
     const readOut = await client.callTool({
       name: "mdo_read_file",
       arguments: { path: "docs/telemetry-engine.mdo", dir: wsDir },
@@ -394,6 +377,8 @@ test("mcpAppMode VM — registers handlers before connect, loads/saves/switches 
 
   const html = renderInteractiveHtml(sampleMdo, { mcpAppMode: true });
   assert.doesNotMatch(html, /<script src="\/preload\.js"><\/script>/);
+  assert.doesNotMatch(html, /id="sidecar-file-picker"/);
+  assert.doesNotMatch(html, /id="sidecar-file-menu"/);
 
   /** @type {string[]} */
   const lifecycleEvents = [];
@@ -439,7 +424,7 @@ test("mcpAppMode VM — registers handlers before connect, loads/saves/switches 
       async callServerTool(req) {
         toolCalls.push(req);
         if (req.name === "mdo_read_file") {
-          if (req.arguments.path === "starter-template.opt.md") {
+          if (String(req.arguments.path || "").endsWith("starter-template.opt.md")) {
             return {
               structuredContent: {
                 dir: "/ws",
@@ -520,17 +505,24 @@ test("mcpAppMode VM — registers handlers before connect, loads/saves/switches 
   assert.ok(saveCall, "Expected eager mdo_save_file call on edit");
   assert.match(String(saveCall.arguments.content), new RegExp(`selected:\\s*"?${nextStore}"?`));
 
-  assert.equal(vmEnv.ctx.performSidecarUndo(), true);
+  assert.equal(vmEnv.ctx.performLocalUndo(), true);
   await new Promise((r) => setImmediate(r));
-  assert.equal(vmEnv.ctx.performSidecarRedo(), true);
+  assert.equal(vmEnv.ctx.performLocalRedo(), true);
   await new Promise((r) => setImmediate(r));
   const saveCallsCount = toolCalls.filter((c) => c.name === "mdo_save_file").length;
   assert.equal(saveCallsCount, 3, "Edit, Undo, and Redo must each persist eagerly via mdo_save_file");
 
-  // 3. File switching via callServerTool("mdo_read_file") + failure revert
-  await vmEnv.ctx.switchSidecarFile("starter-template.opt.md");
+  // 3. Loading another document via open_mdo tool result + error handling for missing file
+  await vmEnv.ctx.handleMcpToolResult({
+    structuredContent: {
+      dir: "/ws",
+      file: "starter-template.opt.md",
+      path: "/ws/starter-template.opt.md",
+      hasDocuments: true,
+    },
+  });
   assert.equal(vm.runInContext("state.activeFile", vmEnv.ctx), "starter-template.opt.md");
-  await vmEnv.ctx.switchSidecarFile("missing.mdo");
+  await vmEnv.ctx.loadMcpDocumentByPath("missing.mdo", "/ws");
   assert.equal(vm.runInContext("state.activeFile", vmEnv.ctx), "starter-template.opt.md");
   assert.equal(vmEnv.elements.get("viewer-file-error").classList.contains("hidden"), false);
 
@@ -627,12 +619,12 @@ test("mcpAppMode VM — antigravity-file:// custom file viewer reads base64 blob
   const vmEnv = mountMcpAppVm(html, { __MDO_MCP_APP_SDK__: mockSdk });
   await new Promise((r) => setTimeout(r, 20));
 
-  // 1. Loaded base64 blob from antigravity-file:// and hid redundant file picker
+  // 1. Loaded base64 blob from antigravity-file:// with no file picker dropdown
   assert.deepEqual(readUris, ["antigravity-file://uuid-999/telemetry-engine.mdo"]);
   assert.equal(vm.runInContext("state.activeFile", vmEnv.ctx), "telemetry-engine.mdo");
   assert.equal(vmEnv.elements.get("mcp-empty-state").classList.contains("hidden"), true);
   assert.equal(vmEnv.elements.get("mdo-document-shell").classList.contains("hidden"), false);
-  assert.equal(vmEnv.elements.get("sidecar-file-picker").classList.contains("hidden"), true);
+  assert.doesNotMatch(html, /id="sidecar-file-picker"/);
 
   // Subsequent ontoolresult for same resourceUri does not double-read
   await vmEnv.ctx.handleMcpToolResult({
@@ -662,7 +654,7 @@ test("mcpAppMode VM — antigravity-file:// custom file viewer reads base64 blob
     theme: "dark",
     "com.google.antigravity/resources": { write: false },
   });
-  vmEnv.ctx.performSidecarUndo();
+  vmEnv.ctx.performLocalUndo();
   await new Promise((r) => setImmediate(r));
   assert.equal(rawRequests.length, 1, "Must not send resources/write when write permission is false");
 });

@@ -141,11 +141,8 @@ function getDisplayFileName(filePath) {
  * @returns {{
  *   highlightReactiveDefault: boolean,
  *   vscodeWebview: boolean,
- *   sidecarMode: boolean,
  *   mcpAppMode: boolean,
  *   activeFile: string,
- *   sidecarFiles: string[],
- *   sidecarWorkspace: string,
  *   markdownPreviewConfig: { fontFamily: string | null, fontSize: number | null, lineHeight: number | null },
  *   hostTheme?: Record<string, unknown>
  * }}
@@ -158,11 +155,8 @@ function validateRendererOptions(options) {
     if (
       key !== "highlightReactiveDefault" &&
       key !== "vscodeWebview" &&
-      key !== "sidecarMode" &&
       key !== "mcpAppMode" &&
       key !== "activeFile" &&
-      key !== "sidecarFiles" &&
-      key !== "sidecarWorkspace" &&
       key !== "markdownPreviewConfig" &&
       key !== "hostTheme"
     ) {
@@ -178,50 +172,24 @@ function validateRendererOptions(options) {
   if (options.vscodeWebview !== undefined && typeof options.vscodeWebview !== "boolean") {
     throw new TypeError("CRITICAL: options.vscodeWebview must be a boolean when provided.");
   }
-  if (options.sidecarMode !== undefined && typeof options.sidecarMode !== "boolean") {
-    throw new TypeError("CRITICAL: options.sidecarMode must be a boolean when provided.");
-  }
   if (options.mcpAppMode !== undefined && typeof options.mcpAppMode !== "boolean") {
     throw new TypeError("CRITICAL: options.mcpAppMode must be a boolean when provided.");
   }
-  if (options.vscodeWebview === true && options.sidecarMode === true) {
-    throw new Error("CRITICAL: options.vscodeWebview and options.sidecarMode cannot both be true.");
-  }
-  if (options.mcpAppMode === true && (options.vscodeWebview === true || options.sidecarMode === true)) {
-    throw new Error("CRITICAL: options.mcpAppMode cannot be combined with vscodeWebview or sidecarMode.");
+  if (options.mcpAppMode === true && options.vscodeWebview === true) {
+    throw new Error("CRITICAL: options.mcpAppMode cannot be combined with vscodeWebview.");
   }
   if (options.activeFile !== undefined && typeof options.activeFile !== "string") {
     throw new TypeError("CRITICAL: options.activeFile must be a string when provided.");
   }
-  if (options.sidecarWorkspace !== undefined && typeof options.sidecarWorkspace !== "string") {
-    throw new TypeError("CRITICAL: options.sidecarWorkspace must be a string when provided.");
-  }
   if (options.hostTheme !== undefined && !isPlainObject(options.hostTheme)) {
     throw new TypeError("CRITICAL: options.hostTheme must be a plain object when provided.");
-  }
-  /** @type {string[]} */
-  let sidecarFiles = [];
-  if (options.sidecarFiles !== undefined) {
-    if (!Array.isArray(options.sidecarFiles)) {
-      throw new TypeError("CRITICAL: options.sidecarFiles must be an array of file paths when provided.");
-    }
-    sidecarFiles = options.sidecarFiles.map((entry, idx) => {
-      if (typeof entry !== "string" || !entry.trim()) {
-        throw new TypeError(`CRITICAL: options.sidecarFiles[${idx}] must be a non-empty string.`);
-      }
-      return entry.trim();
-    });
   }
   const markdownPreviewConfig = validateMarkdownPreviewConfig(options.markdownPreviewConfig);
   return {
     highlightReactiveDefault: options.highlightReactiveDefault === true,
     vscodeWebview: options.vscodeWebview === true,
-    sidecarMode: options.sidecarMode === true,
     mcpAppMode: options.mcpAppMode === true,
     activeFile: typeof options.activeFile === "string" ? options.activeFile : "",
-    sidecarFiles,
-    sidecarWorkspace:
-      typeof options.sidecarWorkspace === "string" ? options.sidecarWorkspace.trim() : "",
     markdownPreviewConfig,
     hostTheme: options.hostTheme,
   };
@@ -266,7 +234,7 @@ function renderClientScript(initialPayload, browserRuntimeBundle, mcpAppRuntimeB
     } = MdoRuntime;
 
     const vscode = INITIAL.vscodeWebview && typeof acquireVsCodeApi === "function" ? acquireVsCodeApi() : null;
-    const usesLocalUndo = Boolean(INITIAL.sidecarMode || INITIAL.mcpAppMode);
+    const usesLocalUndo = Boolean(INITIAL.mcpAppMode);
     const MCP_PASSTHROUGH_SCHEMA = {
       "~standard": {
         version: 1,
@@ -277,29 +245,26 @@ function renderClientScript(initialPayload, browserRuntimeBundle, mcpAppRuntimeB
     let mcpApp = null;
     let mcpConnected = false;
     let mcpHostCapabilities = {};
-    let mcpActiveDir = INITIAL.sidecarWorkspace || "";
+    let mcpActiveDir = "";
     let mcpActivePath = "";
     let mcpHostResourceUri = "";
     let mcpLoadedResourceUri = "";
     let mcpCanWriteHostResource = false;
     let mcpPendingHostFile = null;
     let mcpPendingToolResult = null;
-    let mcpSingleFileMode = false;
     let mcpHasDocument = !INITIAL.mcpAppMode || Boolean(INITIAL.activeFile);
     let mcpSavePromise = Promise.resolve();
     let mcpPollInFlight = false;
     let liveSource = INITIAL.rawSource;
     let parsedAst = parseMdoAst(liveSource);
-    let sidecarUndoStack = [];
-    let sidecarRedoStack = [];
-    let pendingSidecarSaves = 0;
-    let pendingSidecarSwitches = 0;
-    let sidecarSwitchSeq = 0;
+    let localUndoStack = [];
+    let localRedoStack = [];
+    let pendingLocalSaves = 0;
+    let pendingHostLoads = 0;
+    let hostLoadSeq = 0;
 
     let state = {
       activeFile: INITIAL.activeFile || "",
-      sidecarFiles: Array.isArray(INITIAL.sidecarFiles) ? INITIAL.sidecarFiles : [],
-      fileMenuOpen: false,
       materializedSet: new Set(),
       collapsedPermutations: new Set(),
       highlightReactive: INITIAL.highlightReactiveDefault,
@@ -430,51 +395,6 @@ function renderClientScript(initialPayload, browserRuntimeBundle, mcpAppRuntimeB
       return computeLiveOutputWithEdits().content;
     }
 
-    function getSidecarFetch() {
-      if (typeof window !== "undefined" && window.sidecar && typeof window.sidecar.fetch === "function") {
-        return window.sidecar.fetch.bind(window.sidecar);
-      }
-      return typeof fetch === "function" ? fetch : null;
-    }
-
-    async function getSidecarWorkspaceUri(timeoutMs) {
-      const searchStr = typeof window !== "undefined" && window.location && typeof window.location.search === "string"
-        ? window.location.search
-        : "";
-      const search = new URLSearchParams(searchStr);
-      const fromUrl = search.get("workspaceUri");
-      if (fromUrl) return fromUrl;
-      if (typeof window !== "undefined" && window.sidecar && typeof window.sidecar.getWorkspaceUris === "function") {
-        const waitMs = typeof timeoutMs === "number" && timeoutMs > 0 ? timeoutMs : 2500;
-        try {
-          const uris = await Promise.race([
-            window.sidecar.getWorkspaceUris(),
-            new Promise((resolve) => setTimeout(() => resolve(null), waitMs))
-          ]);
-          if (uris && uris.length > 0 && typeof uris[0] === "string" && uris[0].trim()) {
-            return uris[0].trim();
-          }
-        } catch {}
-      }
-      return "";
-    }
-
-    async function appendSidecarWorkspaceParams(params) {
-      const searchStr = typeof window !== "undefined" && window.location && typeof window.location.search === "string"
-        ? window.location.search
-        : "";
-      const search = new URLSearchParams(searchStr);
-      const fromUrlPath = (search.get("workspacePath") || "").trim();
-      const initialWs = typeof INITIAL.sidecarWorkspace === "string" ? INITIAL.sidecarWorkspace.trim() : "";
-      const workspacePath = fromUrlPath || initialWs;
-      const workspaceUri = await getSidecarWorkspaceUri(workspacePath ? 250 : 2500);
-      const token = search.get("token") || "";
-      if (workspaceUri) params.set("workspaceUri", workspaceUri);
-      if (workspacePath) params.set("workspacePath", workspacePath);
-      if (token) params.set("token", token);
-      return { workspaceUri, workspacePath, token };
-    }
-
     function notifyHostSync(baseSource, edits) {
       const resolved = state.materializedSet.size === 0
         ? { content: liveSource, baseSource, edits }
@@ -488,32 +408,6 @@ function renderClientScript(initialPayload, browserRuntimeBundle, mcpAppRuntimeB
         });
         return Promise.resolve();
       }
-      ${initialPayload.sidecarMode ? `if (INITIAL.sidecarMode && state.activeFile) {
-        const fetchFn = getSidecarFetch();
-        if (!fetchFn) return Promise.resolve();
-        pendingSidecarSaves += 1;
-        return (async () => {
-          try {
-            const saveParams = new URLSearchParams();
-            const wsParams = await appendSidecarWorkspaceParams(saveParams);
-            const saveUrl = "/api/save" + (saveParams.toString() ? "?" + saveParams.toString() : "");
-            await fetchFn(saveUrl, {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({
-                file: state.activeFile,
-                content: resolved.content,
-                ...(wsParams.workspaceUri ? { workspaceUri: wsParams.workspaceUri } : {}),
-                ...(wsParams.workspacePath ? { workspacePath: wsParams.workspacePath } : {})
-              })
-            });
-          } catch (err) {
-            console.error("[mdo] sidecar save failed:", err);
-          } finally {
-            pendingSidecarSaves = Math.max(0, pendingSidecarSaves - 1);
-          }
-        })();
-      }` : ""}
       ${initialPayload.mcpAppMode ? `if (INITIAL.mcpAppMode && state.activeFile && mcpApp) {
         const hostResourceUri = mcpHostResourceUri;
         if (hostResourceUri) {
@@ -521,7 +415,7 @@ function renderClientScript(initialPayload, browserRuntimeBundle, mcpAppRuntimeB
             return Promise.resolve();
           }
           const saveContent = resolved.content;
-          pendingSidecarSaves += 1;
+          pendingLocalSaves += 1;
           const runHostWrite = async () => {
             try {
               const res = await mcpApp.request(
@@ -541,7 +435,7 @@ function renderClientScript(initialPayload, browserRuntimeBundle, mcpAppRuntimeB
               console.error("[mdo] host resource write failed:", err);
               showViewerFileError(err instanceof Error ? err.message : String(err));
             } finally {
-              pendingSidecarSaves = Math.max(0, pendingSidecarSaves - 1);
+              pendingLocalSaves = Math.max(0, pendingLocalSaves - 1);
             }
           };
           mcpSavePromise = mcpSavePromise.then(runHostWrite, runHostWrite);
@@ -551,7 +445,7 @@ function renderClientScript(initialPayload, browserRuntimeBundle, mcpAppRuntimeB
           const targetPath = mcpActivePath || state.activeFile;
           const targetDir = mcpActiveDir || "";
           const saveContent = resolved.content;
-          pendingSidecarSaves += 1;
+          pendingLocalSaves += 1;
           const runSave = async () => {
             try {
               const res = await mcpApp.callServerTool({
@@ -572,7 +466,7 @@ function renderClientScript(initialPayload, browserRuntimeBundle, mcpAppRuntimeB
               console.error("[mdo] mcpApp save failed:", err);
               showViewerFileError(err instanceof Error ? err.message : String(err));
             } finally {
-              pendingSidecarSaves = Math.max(0, pendingSidecarSaves - 1);
+              pendingLocalSaves = Math.max(0, pendingLocalSaves - 1);
             }
           };
           mcpSavePromise = mcpSavePromise.then(runSave, runSave);
@@ -1323,16 +1217,15 @@ function renderClientScript(initialPayload, browserRuntimeBundle, mcpAppRuntimeB
         }
       }
       if (usesLocalUndo) {
-        syncSidecarFileUi(state.activeFile);
         const undoBtn = document.getElementById("btn-undo");
         const redoBtn = document.getElementById("btn-redo");
         if (undoBtn) {
-          undoBtn.disabled = sidecarUndoStack.length === 0;
-          if (undoBtn.classList) undoBtn.classList.toggle("mdo-icon-btn-disabled", sidecarUndoStack.length === 0);
+          undoBtn.disabled = localUndoStack.length === 0;
+          if (undoBtn.classList) undoBtn.classList.toggle("mdo-icon-btn-disabled", localUndoStack.length === 0);
         }
         if (redoBtn) {
-          redoBtn.disabled = sidecarRedoStack.length === 0;
-          if (redoBtn.classList) redoBtn.classList.toggle("mdo-icon-btn-disabled", sidecarRedoStack.length === 0);
+          redoBtn.disabled = localRedoStack.length === 0;
+          if (redoBtn.classList) redoBtn.classList.toggle("mdo-icon-btn-disabled", localRedoStack.length === 0);
         }
       }
       const extLabel = getActiveSourceExtLabel();
@@ -1569,9 +1462,9 @@ function renderClientScript(initialPayload, browserRuntimeBundle, mcpAppRuntimeB
           return true;
         }
         if (usesLocalUndo && nextText !== liveSource) {
-          sidecarUndoStack.push(liveSource);
-          if (sidecarUndoStack.length > 100) sidecarUndoStack.shift();
-          sidecarRedoStack = [];
+          localUndoStack.push(liveSource);
+          if (localUndoStack.length > 100) localUndoStack.shift();
+          localRedoStack = [];
         }
         liveSource = nextText;
         parsedAst = nextAst;
@@ -1591,9 +1484,9 @@ function renderClientScript(initialPayload, browserRuntimeBundle, mcpAppRuntimeB
     function applySourceMutation(mutated) {
       const baseSource = liveSource;
       if (usesLocalUndo && mutated.output !== baseSource) {
-        sidecarUndoStack.push(baseSource);
-        if (sidecarUndoStack.length > 100) sidecarUndoStack.shift();
-        sidecarRedoStack = [];
+        localUndoStack.push(baseSource);
+        if (localUndoStack.length > 100) localUndoStack.shift();
+        localRedoStack = [];
       }
       liveSource = mutated.output;
       parsedAst = parseMdoAst(liveSource);
@@ -1951,10 +1844,10 @@ function renderClientScript(initialPayload, browserRuntimeBundle, mcpAppRuntimeB
       }
     }
 
-    function performSidecarUndo() {
-      if (!usesLocalUndo || sidecarUndoStack.length === 0) return false;
-      const prev = sidecarUndoStack.pop();
-      sidecarRedoStack.push(liveSource);
+    function performLocalUndo() {
+      if (!usesLocalUndo || localUndoStack.length === 0) return false;
+      const prev = localUndoStack.pop();
+      localRedoStack.push(liveSource);
       liveSource = prev;
       parsedAst = parseMdoAst(liveSource);
       state.materializedSet = new Set();
@@ -1966,10 +1859,10 @@ function renderClientScript(initialPayload, browserRuntimeBundle, mcpAppRuntimeB
       return true;
     }
 
-    function performSidecarRedo() {
-      if (!usesLocalUndo || sidecarRedoStack.length === 0) return false;
-      const next = sidecarRedoStack.pop();
-      sidecarUndoStack.push(liveSource);
+    function performLocalRedo() {
+      if (!usesLocalUndo || localRedoStack.length === 0) return false;
+      const next = localRedoStack.pop();
+      localUndoStack.push(liveSource);
       liveSource = next;
       parsedAst = parseMdoAst(liveSource);
       state.materializedSet = new Set();
@@ -2728,29 +2621,18 @@ function renderClientScript(initialPayload, browserRuntimeBundle, mcpAppRuntimeB
           renderAll();
           return;
         }
-        if (btn.id === "sidecar-file-pill") {
-          if (state.fileMenuOpen) closeSidecarFileMenu();
-          else openSidecarFileMenu();
-          return;
-        }
-        const fileOption = btn.getAttribute("data-file-option");
-        if (fileOption) {
-          closeSidecarFileMenu();
-          switchSidecarFile(fileOption);
-          return;
-        }
         if (btn.id === "btn-open-file") { const el = document.getElementById("viewer-file-input"); if (el) el.click(); return; }
         if (btn.id === "btn-dismiss-file-error") { hideViewerFileError(); return; }
         if (btn.id === "btn-toggle-comments") { state.showComments = !state.showComments; renderAll(); return; }
         if (btn.id === "btn-open-source") { if (vscode) vscode.postMessage({ type: "openSource" }); return; }
         if (btn.id === "btn-undo") {
           if (vscode) { closeDecisionMenu(); vscode.postMessage({ type: "undo" }); }
-          else if (usesLocalUndo) { performSidecarUndo(); }
+          else if (usesLocalUndo) { performLocalUndo(); }
           return;
         }
         if (btn.id === "btn-redo") {
           if (vscode) { closeDecisionMenu(); vscode.postMessage({ type: "redo" }); }
-          else if (usesLocalUndo) { performSidecarRedo(); }
+          else if (usesLocalUndo) { performLocalRedo(); }
           return;
         }
         if (btn.id === "btn-mcp-attach-context") { attachMcpModelContext(btn); return; }
@@ -2854,9 +2736,6 @@ function renderClientScript(initialPayload, browserRuntimeBundle, mcpAppRuntimeB
         if (unmat) { state.materializedSet.delete(unmat); closeDecisionMenu(); renderAll(); notifyHostSync(); return; }
       }
 
-      if (!e.target.closest("#sidecar-file-picker") && state.fileMenuOpen) {
-        closeSidecarFileMenu();
-      }
       if (!e.target.closest("#decision-menu") && state.openMenuDecisionId !== null) {
         closeDecisionMenu();
         renderAll();
@@ -2880,12 +2759,10 @@ function renderClientScript(initialPayload, browserRuntimeBundle, mcpAppRuntimeB
         }
       }
       if (e.key === "ArrowDown" || e.key === "ArrowUp" || e.key === "Home" || e.key === "End") {
-        const activeContainer = state.fileMenuOpen
-          ? document.getElementById("sidecar-file-menu")
-          : state.openMenuDecisionId !== null
-            ? document.getElementById("decision-menu")
-            : null;
-        const itemSelector = state.fileMenuOpen ? "[data-file-option]" : ".option-row:not([data-disabled-opt='true'])";
+        const activeContainer = state.openMenuDecisionId !== null
+          ? document.getElementById("decision-menu")
+          : null;
+        const itemSelector = ".option-row:not([data-disabled-opt='true'])";
         if (activeContainer && typeof activeContainer.querySelectorAll === "function") {
           const items = Array.from(activeContainer.querySelectorAll(itemSelector));
           if (items.length > 0) {
@@ -2903,11 +2780,6 @@ function renderClientScript(initialPayload, browserRuntimeBundle, mcpAppRuntimeB
         }
       }
       if (e.key === "Escape") {
-        if (state.fileMenuOpen) {
-          if (typeof e.preventDefault === "function") e.preventDefault();
-          closeSidecarFileMenu(true);
-          return;
-        }
         if (state.openMenuDecisionId !== null) {
           if (typeof e.preventDefault === "function") e.preventDefault();
           const triggerId = state.openMenuDecisionId;
@@ -2933,14 +2805,14 @@ function renderClientScript(initialPayload, browserRuntimeBundle, mcpAppRuntimeB
         if (typeof e.preventDefault === "function") e.preventDefault();
         closeDecisionMenu();
         if (vscode) vscode.postMessage({ type: "undo" });
-        else performSidecarUndo();
+        else performLocalUndo();
         return;
       }
       if (((e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey && key === "z") || (e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey && key === "y")) {
         if (typeof e.preventDefault === "function") e.preventDefault();
         closeDecisionMenu();
         if (vscode) vscode.postMessage({ type: "redo" });
-        else performSidecarRedo();
+        else performLocalRedo();
       }
     });
 
@@ -3066,56 +2938,6 @@ function renderClientScript(initialPayload, browserRuntimeBundle, mcpAppRuntimeB
       });
     }
 
-    function syncSidecarFileUi(activePath) {
-      const target = typeof activePath === "string" && activePath ? activePath : state.activeFile;
-      const pill = document.getElementById("sidecar-file-pill");
-      const labelEl = document.getElementById("sidecar-file-label");
-      if (labelEl) labelEl.textContent = getDisplayFileName(target);
-      if (pill) pill.title = target || "";
-      const menu = document.getElementById("sidecar-file-menu");
-      if (menu && typeof menu.querySelectorAll === "function") {
-        menu.querySelectorAll("[data-file-option]").forEach((optEl) => {
-          const val = optEl.getAttribute("data-file-option");
-          const isSelected = val === target;
-          if (optEl.classList) optEl.classList.toggle("mdo-file-option-active", isSelected);
-          if (typeof optEl.setAttribute === "function") optEl.setAttribute("aria-selected", isSelected ? "true" : "false");
-        });
-      }
-    }
-
-    function openSidecarFileMenu() {
-      closeDecisionMenu();
-      state.fileMenuOpen = true;
-      const menu = document.getElementById("sidecar-file-menu");
-      const pill = document.getElementById("sidecar-file-pill");
-      if (menu && menu.classList) menu.classList.remove("hidden");
-      if (pill && typeof pill.setAttribute === "function") pill.setAttribute("aria-expanded", "true");
-    }
-
-    function closeSidecarFileMenu(restoreFocus) {
-      state.fileMenuOpen = false;
-      const menu = document.getElementById("sidecar-file-menu");
-      const pill = document.getElementById("sidecar-file-pill");
-      if (menu && menu.classList) menu.classList.add("hidden");
-      if (pill && typeof pill.setAttribute === "function") pill.setAttribute("aria-expanded", "false");
-      if (restoreFocus && pill && typeof pill.focus === "function") pill.focus();
-    }
-
-    function syncSidecarFileOptions(filePaths) {
-      if (!Array.isArray(filePaths)) return;
-      state.sidecarFiles = filePaths.slice();
-      const menu = document.getElementById("sidecar-file-menu");
-      if (menu) {
-        const selectedTarget = state.activeFile;
-        menu.innerHTML = filePaths.map((f) =>
-          '<button type="button" role="option" data-file-option="' + escapeHtml(f) + '" aria-selected="' + (f === selectedTarget ? "true" : "false") + '" class="mdo-file-option' + (f === selectedTarget ? " mdo-file-option-active" : "") + '" title="' + escapeHtml(f) + '">' + escapeHtml(f) + "</button>"
-        ).join("");
-      }
-      if (pendingSidecarSwitches === 0) {
-        syncSidecarFileUi(state.activeFile);
-      }
-    }
-
     function setMcpEmptyState(visible, titleText, descText, pathText) {
       const emptyEl = document.getElementById("mcp-empty-state");
       const docShell = document.getElementById("mdo-document-shell");
@@ -3197,11 +3019,11 @@ function renderClientScript(initialPayload, browserRuntimeBundle, mcpAppRuntimeB
       if (mcpLoadedResourceUri === resourceUri && mcpHasDocument) {
         return true;
       }
-      const requestSeq = ++sidecarSwitchSeq;
-      pendingSidecarSwitches += 1;
+      const requestSeq = ++hostLoadSeq;
+      pendingHostLoads += 1;
       try {
         const res = await mcpApp.readServerResource({ uri: resourceUri });
-        if (requestSeq !== sidecarSwitchSeq) return false;
+        if (requestSeq !== hostLoadSeq) return false;
         const first = res && Array.isArray(res.contents) ? res.contents[0] : null;
         let rawText = null;
         if (first && typeof first.text === "string") {
@@ -3214,25 +3036,22 @@ function renderClientScript(initialPayload, browserRuntimeBundle, mcpAppRuntimeB
         }
         mcpHostResourceUri = resourceUri;
         mcpLoadedResourceUri = resourceUri;
-        mcpSingleFileMode = true;
         mcpActivePath = "";
         mcpActiveDir = "";
-        const pickerEl = document.getElementById("sidecar-file-picker");
-        if (pickerEl && pickerEl.classList) pickerEl.classList.add("hidden");
         const applied = applyLoadedViewerSource(fileName, rawText);
         if (!applied) return false;
         mcpHasDocument = true;
         setMcpEmptyState(false);
-        sidecarUndoStack = [];
-        sidecarRedoStack = [];
+        localUndoStack = [];
+        localRedoStack = [];
         return true;
       } catch (err) {
-        if (requestSeq === sidecarSwitchSeq) {
+        if (requestSeq === hostLoadSeq) {
           showViewerFileError(err instanceof Error ? err.message : String(err));
         }
         return false;
       } finally {
-        pendingSidecarSwitches = Math.max(0, pendingSidecarSwitches - 1);
+        pendingHostLoads = Math.max(0, pendingHostLoads - 1);
       }
     }
 
@@ -3331,8 +3150,8 @@ function renderClientScript(initialPayload, browserRuntimeBundle, mcpAppRuntimeB
       if (!mcpApp || typeof mcpApp.callServerTool !== "function" || !targetPath) {
         return false;
       }
-      const requestSeq = ++sidecarSwitchSeq;
-      pendingSidecarSwitches += 1;
+      const requestSeq = ++hostLoadSeq;
+      pendingHostLoads += 1;
       try {
         const res = await mcpApp.callServerTool({
           name: "mdo_read_file",
@@ -3341,7 +3160,7 @@ function renderClientScript(initialPayload, browserRuntimeBundle, mcpAppRuntimeB
             ...(targetDir ? { dir: targetDir } : (mcpActiveDir ? { dir: mcpActiveDir } : {}))
           }
         });
-        if (requestSeq !== sidecarSwitchSeq) return false;
+        if (requestSeq !== hostLoadSeq) return false;
         if (!res || res.isError) {
           const errText = res && Array.isArray(res.content) && res.content[0] && typeof res.content[0].text === "string"
             ? res.content[0].text
@@ -3354,7 +3173,6 @@ function renderClientScript(initialPayload, browserRuntimeBundle, mcpAppRuntimeB
         }
         if (typeof payload.dir === "string" && payload.dir.trim()) {
           mcpActiveDir = payload.dir.trim();
-          INITIAL.sidecarWorkspace = mcpActiveDir;
         }
         mcpActivePath = typeof payload.path === "string" && payload.path.trim() ? payload.path.trim() : targetPath;
         const loadedFile = payload.file || targetPath;
@@ -3362,18 +3180,16 @@ function renderClientScript(initialPayload, browserRuntimeBundle, mcpAppRuntimeB
         if (!applied) return false;
         mcpHasDocument = true;
         setMcpEmptyState(false);
-        sidecarUndoStack = [];
-        sidecarRedoStack = [];
-        if (Array.isArray(payload.files)) syncSidecarFileOptions(payload.files);
-        syncSidecarFileUi(state.activeFile);
+        localUndoStack = [];
+        localRedoStack = [];
         return true;
       } catch (err) {
-        if (requestSeq === sidecarSwitchSeq) {
+        if (requestSeq === hostLoadSeq) {
           showViewerFileError(err instanceof Error ? err.message : String(err));
         }
         return false;
       } finally {
-        pendingSidecarSwitches = Math.max(0, pendingSidecarSwitches - 1);
+        pendingHostLoads = Math.max(0, pendingHostLoads - 1);
       }
     }
 
@@ -3401,30 +3217,14 @@ function renderClientScript(initialPayload, browserRuntimeBundle, mcpAppRuntimeB
       mcpLoadedResourceUri = "";
       if (typeof sc.dir === "string" && sc.dir.trim()) {
         mcpActiveDir = sc.dir.trim();
-        INITIAL.sidecarWorkspace = mcpActiveDir;
-      }
-      if (Array.isArray(sc.files)) {
-        const relList = sc.files.map((item) => (typeof item === "string" ? item : item && item.relPath)).filter(Boolean);
-        syncSidecarFileOptions(relList);
-      }
-      if (typeof sc.singleFileMode === "boolean") {
-        mcpSingleFileMode = sc.singleFileMode;
-      }
-      const pickerEl = document.getElementById("sidecar-file-picker");
-      if (INITIAL.mcpAppMode && pickerEl && pickerEl.classList) {
-        const showPicker = !mcpSingleFileMode && Array.isArray(sc.files) && sc.files.length > 1;
-        pickerEl.classList.toggle("hidden", !showPicker);
       }
       if (sc.hasDocuments === false || (!sc.path && !sc.file)) {
         mcpHasDocument = false;
         mcpActivePath = "";
-        const keyHint = Array.isArray(sc.receivedFileKeys) && sc.receivedFileKeys.length > 0
-          ? " (received file keys: " + sc.receivedFileKeys.join(", ") + ")"
-          : "";
         setMcpEmptyState(
           true,
           "No .mdo or .opt.md documents found",
-          "Create a .mdo or .opt.md document in this workspace or call open_mdo({ path }) to explore it here." + keyHint,
+          "Create a .mdo or .opt.md document in this workspace or call open_mdo({ path }) to explore it here.",
           mcpActiveDir
         );
         return;
@@ -3435,84 +3235,12 @@ function renderClientScript(initialPayload, browserRuntimeBundle, mcpAppRuntimeB
         if (applied) {
           mcpHasDocument = true;
           setMcpEmptyState(false);
-          sidecarUndoStack = [];
-          sidecarRedoStack = [];
-          syncSidecarFileUi(state.activeFile);
+          localUndoStack = [];
+          localRedoStack = [];
         }
         return;
       }
       await loadMcpDocumentByPath(sc.path || sc.file, sc.dir);
-    }
-
-    async function switchSidecarFile(nextFile) {
-      const prevFile = state.activeFile;
-      if (!nextFile || nextFile === state.activeFile) return;
-      if (INITIAL.mcpAppMode) {
-        if (!mcpApp || typeof mcpApp.callServerTool !== "function") {
-          syncSidecarFileUi(prevFile);
-          showViewerFileError("MCP App bridge is unavailable.");
-          return;
-        }
-        syncSidecarFileUi(nextFile);
-        const ok = await loadMcpDocumentByPath(nextFile, mcpActiveDir);
-        if (!ok) {
-          syncSidecarFileUi(state.activeFile || prevFile);
-        }
-        return;
-      }
-      const fetchFn = getSidecarFetch();
-      if (!fetchFn) {
-        syncSidecarFileUi(prevFile);
-        showViewerFileError("Sidecar fetch bridge is unavailable.");
-        return;
-      }
-      const requestSeq = ++sidecarSwitchSeq;
-      pendingSidecarSwitches += 1;
-      syncSidecarFileUi(nextFile);
-      try {
-        const params = new URLSearchParams();
-        await appendSidecarWorkspaceParams(params);
-        params.set("file", nextFile);
-        const res = await fetchFn("/api/doc?" + params.toString(), { cache: "no-store" });
-        if (requestSeq !== sidecarSwitchSeq) return;
-        if (!res || !res.ok) {
-          let errMsg = "Failed to load " + nextFile;
-          if (res && typeof res.json === "function") {
-            try {
-              const errBody = await res.json();
-              if (errBody && typeof errBody.error === "string" && errBody.error.trim()) {
-                errMsg = errBody.error.trim();
-              }
-            } catch {}
-          }
-          throw new Error(errMsg);
-        }
-        const payload = await res.json();
-        if (requestSeq !== sidecarSwitchSeq) return;
-        if (!payload || typeof payload.rawSource !== "string") {
-          throw new Error("Failed to load " + nextFile + ": invalid document payload.");
-        }
-        if (typeof payload.workspace === "string" && payload.workspace.trim()) {
-          INITIAL.sidecarWorkspace = payload.workspace.trim();
-        }
-        const loadedFile = payload.file || nextFile;
-        const applied = applyLoadedViewerSource(loadedFile, payload.rawSource);
-        if (!applied) {
-          syncSidecarFileUi(state.activeFile || prevFile);
-          return;
-        }
-        sidecarUndoStack = [];
-        sidecarRedoStack = [];
-        if (Array.isArray(payload.files)) syncSidecarFileOptions(payload.files);
-        syncSidecarFileUi(state.activeFile);
-      } catch (err) {
-        if (requestSeq === sidecarSwitchSeq) {
-          syncSidecarFileUi(state.activeFile || prevFile);
-          showViewerFileError(err instanceof Error ? err.message : String(err));
-        }
-      } finally {
-        pendingSidecarSwitches = Math.max(0, pendingSidecarSwitches - 1);
-      }
     }
 
     async function initMcpAppMode() {
@@ -3589,8 +3317,8 @@ function renderClientScript(initialPayload, browserRuntimeBundle, mcpAppRuntimeB
             mcpHostResourceUri ||
             !state.activeFile ||
             mcpPollInFlight ||
-            pendingSidecarSaves > 0 ||
-            pendingSidecarSwitches > 0 ||
+            pendingLocalSaves > 0 ||
+            pendingHostLoads > 0 ||
             (typeof document !== "undefined" && document.hidden)
           ) {
             return;
@@ -3604,10 +3332,9 @@ function renderClientScript(initialPayload, browserRuntimeBundle, mcpAppRuntimeB
                 ...(mcpActiveDir ? { dir: mcpActiveDir } : {})
               }
             });
-            if (!res || res.isError || pendingSidecarSaves > 0 || pendingSidecarSwitches > 0) return;
+            if (!res || res.isError || pendingLocalSaves > 0 || pendingHostLoads > 0) return;
             const payload = res.structuredContent;
             if (!payload) return;
-            if (Array.isArray(payload.files)) syncSidecarFileOptions(payload.files);
             if (
               typeof payload.rawSource === "string" &&
               payload.file === state.activeFile &&
@@ -3639,48 +3366,7 @@ function renderClientScript(initialPayload, browserRuntimeBundle, mcpAppRuntimeB
       initMcpAppMode();
     }
 
-    if (INITIAL.sidecarMode) {
-
-      if (typeof window !== "undefined" && window.sidecar && typeof setInterval === "function") {
-        const pollTimer = setInterval(async () => {
-          if (pendingSidecarSaves > 0 || pendingSidecarSwitches > 0 || (typeof document !== "undefined" && document.hidden)) return;
-          const fetchFn = getSidecarFetch();
-          if (!fetchFn) return;
-          try {
-            const params = new URLSearchParams();
-            await appendSidecarWorkspaceParams(params);
-            if (state.activeFile) params.set("file", state.activeFile);
-            const res = await fetchFn("/api/poll?" + params.toString(), { cache: "no-store" });
-            if (!res || !res.ok) return;
-            const payload = await res.json();
-            if (!payload || pendingSidecarSaves > 0 || pendingSidecarSwitches > 0) return;
-            if (typeof payload.workspace === "string" && payload.workspace.trim()) {
-              INITIAL.sidecarWorkspace = payload.workspace.trim();
-            }
-            if (Array.isArray(payload.files)) syncSidecarFileOptions(payload.files);
-            if (
-              typeof payload.rawSource === "string" &&
-              payload.file === state.activeFile &&
-              payload.rawSource !== liveSource &&
-              state.materializedSet.size === 0
-            ) {
-              const nextAst = parseMdoAst(payload.rawSource);
-              liveSource = payload.rawSource;
-              parsedAst = nextAst;
-              document.title = nextAst.metadata.title + " — MDO";
-              if (Array.isArray(nextAst.metadata.comments) && nextAst.metadata.comments.some((c) => !c.resolved)) {
-                state.showComments = true;
-              }
-              closeDecisionMenu();
-              renderAll();
-            }
-          } catch {}
-        }, 1500);
-        if (pollTimer && typeof pollTimer.unref === "function") pollTimer.unref();
-      }
-    }
-
-    if (!INITIAL.vscodeWebview && !INITIAL.sidecarMode && !INITIAL.mcpAppMode) {
+    if (!INITIAL.vscodeWebview && !INITIAL.mcpAppMode) {
       const viewerFileInput = document.getElementById("viewer-file-input");
       if (viewerFileInput) {
         viewerFileInput.addEventListener("change", () => {
@@ -3729,16 +3415,13 @@ function renderClientScript(initialPayload, browserRuntimeBundle, mcpAppRuntimeB
 
 /**
  * Renders a validated `.mdo` or `.opt.md` document into a standalone interactive HTML explorer,
- * Antigravity 2.0 auxiliary-pane sidecar UI, MCP App (SEP-1865) UI, or VS Code / Antigravity IDE Custom Editor webview.
+ * Antigravity 2.0 MCP App (SEP-1865) file viewer, or VS Code / Antigravity IDE Custom Editor webview.
  * @param {string} rawSource
  * @param {{
  *   highlightReactiveDefault?: boolean,
  *   vscodeWebview?: boolean,
- *   sidecarMode?: boolean,
  *   mcpAppMode?: boolean,
  *   activeFile?: string,
- *   sidecarFiles?: string[],
- *   sidecarWorkspace?: string,
  *   markdownPreviewConfig?: { fontFamily?: string | null, fontSize?: number | null, lineHeight?: number | null },
  *   hostTheme?: { mode?: "light" | "dark", contrast?: "normal" | "high", cssVariables?: Record<string, string> }
  * }} [options={}]
@@ -3748,8 +3431,7 @@ export function renderInteractiveHtml(rawSource, options = {}) {
   const opts = validateRendererOptions(options);
   const parsedAst = parseMdoAst(rawSource);
   const { metadata, tree, constraintGraph } = parsedAst;
-  const embeddedHost = opts.vscodeWebview || opts.sidecarMode || opts.mcpAppMode;
-  const hasFilePicker = opts.sidecarMode || opts.mcpAppMode;
+  const embeddedHost = opts.vscodeWebview || opts.mcpAppMode;
   const initialSourceExt = opts.activeFile.trim().toLowerCase().endsWith(".opt.md") ? ".opt.md" : ".mdo";
   const initialInteractiveHtml = renderMdastToHtml(tree, {
     metadata,
@@ -3758,12 +3440,6 @@ export function renderInteractiveHtml(rawSource, options = {}) {
   });
   const browserRuntimeBundle = loadBrowserRuntimeBundle();
   const mcpAppRuntimeBundle = opts.mcpAppMode ? loadMcpAppRuntimeBundle() : "";
-  const sidecarSelectFiles =
-    hasFilePicker && opts.sidecarFiles.length > 0
-      ? opts.sidecarFiles
-      : hasFilePicker && opts.activeFile
-        ? [opts.activeFile]
-        : [];
   const startMcpWaiting = opts.mcpAppMode && !opts.activeFile;
 
   const rawHostMode = opts.hostTheme ? (opts.hostTheme.mode || opts.hostTheme.theme) : null;
@@ -3789,10 +3465,8 @@ export function renderInteractiveHtml(rawSource, options = {}) {
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>${escapeHtmlText(metadata.title)} — MDO</title>
-  ${opts.sidecarMode ? '<script src="/preload.js"></script>' : ""}
   ${renderViewerStylesheet({
     vscodeWebview: opts.vscodeWebview,
-    sidecarMode: opts.sidecarMode,
     mcpAppMode: opts.mcpAppMode,
     markdownPreviewConfig: opts.markdownPreviewConfig,
     ...(opts.hostTheme ? { hostTheme: opts.hostTheme } : {}),
@@ -3806,18 +3480,9 @@ export function renderInteractiveHtml(rawSource, options = {}) {
       <button id="tab-btn-source" data-tab="source" type="button" class="tab-btn">${initialSourceExt}</button>
     </nav>
     <div class="mdo-toolbar-center">
-      ${hasFilePicker
-        ? `<div id="sidecar-file-picker" class="mdo-file-picker${opts.mcpAppMode ? " hidden" : ""}">
-             <button id="sidecar-file-pill" type="button" class="mdo-file-pill" aria-haspopup="listbox" aria-expanded="false" title="${escapeHtmlText(opts.activeFile || sidecarSelectFiles[0] || "")}">
-               ${MDO_ICONS.file}
-               <span id="sidecar-file-label" class="mdo-file-pill-label">${escapeHtmlText(getDisplayFileName(opts.activeFile || sidecarSelectFiles[0] || ""))}</span>
-               ${MDO_ICONS.chevronDown}
-             </button>
-             <div id="sidecar-file-menu" class="mdo-file-menu hidden" role="listbox" aria-label="Active workspace document">${sidecarSelectFiles.map((f) => `<button type="button" role="option" data-file-option="${escapeHtmlText(f)}" aria-selected="${f === opts.activeFile ? "true" : "false"}" class="mdo-file-option${f === opts.activeFile ? " mdo-file-option-active" : ""}" title="${escapeHtmlText(f)}">${escapeHtmlText(f)}</button>`).join("")}</div>
-           </div>`
-        : (!embeddedHost
-            ? `<input id="viewer-file-input" type="file" accept=".mdo,.opt.md" class="hidden" /><button id="btn-open-file" type="button" class="mdo-file-pill" title="${escapeHtmlText(opts.activeFile || "Open .mdo or .opt.md file")}">${MDO_ICONS.file}<span id="viewer-file-label" class="mdo-file-pill-label">${escapeHtmlText(opts.activeFile ? getDisplayFileName(opts.activeFile) : "Open File")}</span></button>`
-            : "")}
+      ${!embeddedHost
+        ? `<input id="viewer-file-input" type="file" accept=".mdo,.opt.md" class="hidden" /><button id="btn-open-file" type="button" class="mdo-file-pill" title="${escapeHtmlText(opts.activeFile || "Open .mdo or .opt.md file")}">${MDO_ICONS.file}<span id="viewer-file-label" class="mdo-file-pill-label">${escapeHtmlText(opts.activeFile ? getDisplayFileName(opts.activeFile) : "Open File")}</span></button>`
+        : ""}
       <span id="maturity-badge" title="0/0 decisions locked">${MDO_ICONS.lockSm}<span id="maturity-count">0/0</span></span>
     </div>
     <div class="mdo-toolbar-actions">
@@ -3890,7 +3555,7 @@ export function renderInteractiveHtml(rawSource, options = {}) {
   <div id="menu-backdrop" class="hidden mdo-backdrop"></div>
   <div id="decision-menu" role="dialog" aria-modal="false" class="hidden mdo-popover-surface"></div>
   <div id="option-hover-card" class="hidden mdo-popover-surface"></div>
-  ${renderClientScript({ rawSource, highlightReactiveDefault: opts.highlightReactiveDefault, vscodeWebview: opts.vscodeWebview, sidecarMode: opts.sidecarMode, mcpAppMode: opts.mcpAppMode, activeFile: opts.activeFile, sidecarFiles: sidecarSelectFiles, sidecarWorkspace: opts.sidecarWorkspace }, browserRuntimeBundle, mcpAppRuntimeBundle)}
+  ${renderClientScript({ rawSource, highlightReactiveDefault: opts.highlightReactiveDefault, vscodeWebview: opts.vscodeWebview, mcpAppMode: opts.mcpAppMode, activeFile: opts.activeFile }, browserRuntimeBundle, mcpAppRuntimeBundle)}
 </body>
 </html>`;
 }

@@ -10,7 +10,6 @@ const ROOT_DIR = path.resolve(__dirname, "..");
 const SRC_DIR = path.join(ROOT_DIR, "src");
 const EXT_DIR = path.join(ROOT_DIR, "extension");
 const EXT_SRC_DIR = path.join(EXT_DIR, "src");
-const PLUGIN_SIDECAR_SRC_DIR = path.join(ROOT_DIR, "plugin", "sidecars", "panel", "src");
 const DIST_DIR = path.join(ROOT_DIR, "dist");
 
 export const LEGACY_EXTENSION_IDS = Object.freeze(["axiomfab.xspec-editor"]);
@@ -128,7 +127,7 @@ export function clearDirectoryEntries(dirPath) {
 
 /**
  * Bundles self-contained `.mjs` modules and `browser-runtime.bundle.js` into `targetDir`
- * so packaged VSIX and sidecar deployments require zero `node_modules` at runtime.
+ * so packaged VSIX deployments require zero `node_modules` at runtime.
  * @param {string} targetDir
  * @param {{ runtimeBundleCode?: string }} [options={}]
  * @returns {void}
@@ -270,15 +269,6 @@ export function bundleMcpServerToDir(targetDir, options = {}) {
  */
 export function syncExtensionSources() {
   bundleSourcesToDir(EXT_SRC_DIR);
-}
-
-/**
- * Bundles `src/*.mjs` and `browser-runtime.bundle.js` into `plugin/sidecars/panel/src/`
- * so the installed Antigravity 2.0 sidecar runs with zero external `node_modules`.
- * @returns {void}
- */
-export function syncPluginSidecarSources() {
-  bundleSourcesToDir(PLUGIN_SIDECAR_SRC_DIR);
 }
 
 /**
