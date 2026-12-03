@@ -1,7 +1,7 @@
 /**
  * MCP App (SEP-1865) server for `.mdo` and `.opt.md` interactive documents.
  * Serves `ui://mdo/app.html` (`text/html;profile=mcp-app`), exposes:
- * - `open_mdo` (`aux_pane` + `global` entrypoints, model-callable)
+ * - `open_mdo` (`aux_pane` entrypoint, model-callable)
  * - `view_mdo_file` (`file` entrypoint for `.mdo` and `.opt.md` via `antigravity-file://`)
  * - app-only `mdo_list_files`, `mdo_read_file`, and `mdo_save_file` tools.
  */
@@ -30,7 +30,7 @@ export const MDO_APP_RESOURCE_URI = "ui://mdo/app.html";
 export const MDO_APP_MIME_TYPE = RESOURCE_MIME_TYPE;
 
 /**
- * Metadata for `open_mdo` (`aux_pane` and `global` entrypoints; remains visible to the model).
+ * Metadata for `open_mdo` (`aux_pane` entrypoint; remains visible to the model).
  * Note: Antigravity hides any tool with a `file` entrypoint from the model, so `file` lives on `view_mdo_file`.
  */
 export const OPEN_MDO_TOOL_META = Object.freeze({
@@ -40,7 +40,6 @@ export const OPEN_MDO_TOOL_META = Object.freeze({
   "com.google.antigravity/ui": Object.freeze({
     entrypoints: Object.freeze([
       Object.freeze({ type: "aux_pane", title: "MDO Explorer (MCP)" }),
-      Object.freeze({ type: "global", title: "MDO Explorer (MCP)" }),
     ]),
   }),
 });

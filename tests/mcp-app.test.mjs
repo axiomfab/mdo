@@ -245,7 +245,7 @@ test("MCP server — registers ui://mdo/app.html resource, open_mdo entrypoints 
     assert.doesNotMatch(htmlContent.text, /<link[^>]+href=/i, "Must not load external stylesheets under default CSP");
     assert.match(htmlContent.text, /MdoMcpAppSdk/);
 
-    // 2. Tool metadata: open_mdo (aux_pane + global, model-visible) vs view_mdo_file (file entrypoint) & app-only tools
+    // 2. Tool metadata: open_mdo (aux_pane, model-visible) vs view_mdo_file (file entrypoint) & app-only tools
     const toolsList = await client.listTools();
     const byName = new Map(toolsList.tools.map((t) => [t.name, t]));
 
@@ -255,7 +255,11 @@ test("MCP server — registers ui://mdo/app.html resource, open_mdo entrypoints 
     const entrypoints = openMdoTool._meta?.["com.google.antigravity/ui"]?.entrypoints;
     assert.ok(Array.isArray(entrypoints));
     assert.ok(entrypoints.some((e) => e.type === "aux_pane" && e.title === "MDO Explorer (MCP)"));
-    assert.ok(entrypoints.some((e) => e.type === "global" && e.title === "MDO Explorer (MCP)"));
+    assert.equal(
+      entrypoints.some((e) => e.type === "global"),
+      false,
+      "open_mdo must not declare global sidebar entrypoint"
+    );
     assert.equal(
       entrypoints.some((e) => e.type === "file"),
       false,
