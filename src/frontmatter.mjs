@@ -598,7 +598,8 @@ function parseYamlBlock(rawSource, lines, state, expectedIndent, path, offsets) 
         );
       }
 
-      const itemText = current.text.slice(1).trim();
+      const itemSpan = extractValueSpan(rawSource, current, 0);
+      const itemText = itemSpan.rawSlice;
       if (!itemText) {
         state.index += 1;
         state.lastConsumedIdx = Math.max(state.lastConsumedIdx, state.index - 1);
@@ -615,11 +616,23 @@ function parseYamlBlock(rawSource, lines, state, expectedIndent, path, offsets) 
       if (itemText.startsWith("{") && itemText.endsWith("}")) {
         try {
           list.push(JSON.parse(itemText));
-        } catch (err) {
-          const detail = err instanceof Error ? err.message : String(err);
-          throw new Error(
-            `CRITICAL: Frontmatter line ${current.lineNumber}: Invalid inline object in list (${detail}).`
-          );
+        } catch {
+          try {
+            const parsedInlineObj = parseScalarWithSpans(
+              itemText,
+              current.lineNumber,
+              itemSpan.startOffset
+            );
+            if (!isPlainObject(parsedInlineObj.value)) {
+              throw new Error("Expected a plain object.");
+            }
+            list.push(parsedInlineObj.value);
+          } catch (err) {
+            const detail = err instanceof Error ? err.message : String(err);
+            throw new Error(
+              `CRITICAL: Frontmatter line ${current.lineNumber}: Invalid inline object in list (${detail}).`
+            );
+          }
         }
         state.lastConsumedIdx = Math.max(state.lastConsumedIdx, state.index);
         state.index += 1;

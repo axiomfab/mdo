@@ -381,3 +381,57 @@ Body.
   assert.match(multilineRaw.slice(selSpan.startOffset, selSpan.endOffset), /- auth[\s\S]*- cors$/);
 });
 
+test("parseMdoDocument & serializeMdoDocument — supports inline YAML flow objects and block objects in numeric confidence lists (issue #80)", () => {
+  const raw = `---
+title: "Numeric Confidence Frontmatter"
+decisions:
+  ingest_workers:
+    label: "Ingest Workers"
+    type: integer
+    status: open
+    selected: null
+    min: 2
+    max: 16
+    step: 2
+    confidence:
+      - { value: 4, weight: 70 } # primary recommendation
+      - { value: 8, weight: 30 }
+  threshold:
+    label: "Threshold"
+    type: number
+    status: open
+    selected: null
+    min: -1.5
+    max: 1.5
+    step: 0.5
+    confidence:
+      - value: -0.5
+        weight: 60
+      - { value: 0.5, weight: 40 }
+---
+
+Body.
+`;
+  const parsed = parseMdoDocument(raw);
+  assert.deepEqual(parsed.metadata.decisions.ingest_workers.confidence, [
+    { value: 4, weight: 70 },
+    { value: 8, weight: 30 },
+  ]);
+  assert.deepEqual(parsed.metadata.decisions.threshold.confidence, [
+    { value: -0.5, weight: 60 },
+    { value: 0.5, weight: 40 },
+  ]);
+
+  const roundtripped = parseMdoDocument(serializeMdoDocument(parsed.metadata, parsed.body));
+  assert.deepEqual(roundtripped.metadata, parsed.metadata);
+
+  // Failure path: malformed inline YAML object in list fails fast
+  assert.throws(
+    () =>
+      parseMdoDocument(
+        "---\ntitle: Bad\nconfidence:\n  - { value: }\n---\nBody"
+      ),
+    /Invalid inline object in list/
+  );
+});
+

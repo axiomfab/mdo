@@ -224,6 +224,7 @@ function renderClientScript(initialPayload, browserRuntimeBundle, mcpAppRuntimeB
       formatConstraintExpr,
       computeConfidencePercentages,
       computePermutationConfidence,
+      computeNumericConfidence,
       isNumericDecision,
       isPermutationDecision,
       getDefaultSuggestedPermutation,
@@ -917,16 +918,22 @@ function renderClientScript(initialPayload, browserRuntimeBundle, mcpAppRuntimeB
           ? '<button type="button" data-clear-decision="' + escapeHtml(decisionId) + '" class="mdo-popover-clear-btn">Clear</button>'
           : "";
 
+        const numConfidence = computeNumericConfidence(d);
+        const numConfByVal = numConfidence
+          ? new Map(numConfidence.map((entry) => [entry.value, entry.percentage]))
+          : null;
+        const viableSet = Array.isArray(bounds.viableValues) ? new Set(bounds.viableValues) : null;
+        const isNumValueFeasible = (val) => (viableSet ? viableSet.has(val) : (val >= bounds.min && val <= bounds.max));
+
         const isSmallDomain = dom.count <= 8 && Array.isArray(dom.values);
         let bodyHtml = "";
         if (isSmallDomain) {
-          const viableSet = Array.isArray(bounds.viableValues) ? new Set(bounds.viableValues) : null;
           const chipsHtml = '<div class="mdo-numeric-chip-grid">' +
             dom.values.map((v) => {
               const isSel = activeNum === v;
               const isImp = isSel && isImpliedVal;
               const isExp = isSel && !isImp;
-              const isFeasible = viableSet ? viableSet.has(v) : (v >= bounds.min && v <= bounds.max);
+              const isFeasible = isNumValueFeasible(v);
               const chipCls = isExp
                 ? "mdo-option-selected"
                 : isImp
@@ -934,10 +941,12 @@ function renderClientScript(initialPayload, browserRuntimeBundle, mcpAppRuntimeB
                   : !isFeasible
                     ? "mdo-numeric-chip-infeasible"
                     : "";
+              const pct = numConfByVal && numConfByVal.has(v) ? numConfByVal.get(v) : null;
+              const pctPillHtml = typeof pct === "number" ? " " + renderConfidencePillHtml(pct) : "";
               return '<button type="button" data-pick-decision="' + escapeHtml(decisionId) + '" data-pick-number="' + escapeHtml(String(v)) + '" ' +
                 (isLocked ? 'data-disabled-opt="true" ' : "") +
                 'class="mdo-numeric-chip ' + chipCls + '">' +
-                escapeHtml(String(v)) + (!isFeasible ? " " + CONFLICT_ICON_SVG : "") + "</button>";
+                escapeHtml(String(v)) + pctPillHtml + (!isFeasible ? " " + CONFLICT_ICON_SVG : "") + "</button>";
             }).join("") +
             "</div>";
           bodyHtml = '<div class="mdo-numeric-body">' + chipsHtml + "</div>";
@@ -962,6 +971,50 @@ function renderClientScript(initialPayload, browserRuntimeBundle, mcpAppRuntimeB
             const feasibleEndPct = Math.max(feasibleStartPct, Math.min(100, (hiIdx / span) * 100));
             feasibleWidthPct = feasibleEndPct - feasibleStartPct;
           }
+          const getSliderPosPct = (val) => {
+            if (sliderMode === "value") {
+              const span = sliderMax - sliderMin;
+              return span > 0 ? Math.max(0, Math.min(100, ((val - sliderMin) / span) * 100)) : 0;
+            }
+            if (Array.isArray(dom.values) && dom.values.length > 1) {
+              const idx = dom.values.indexOf(val);
+              return idx >= 0 ? Math.max(0, Math.min(100, (idx / (dom.values.length - 1)) * 100)) : 0;
+            }
+            return 0;
+          };
+          const sliderMarkersHtml = numConfidence
+            ? numConfidence.map((entry) => {
+                const posPct = getSliderPosPct(entry.value);
+                const isFeasible = isNumValueFeasible(entry.value);
+                const tip = "Recommended: " + entry.value + " (" + entry.percentage + "%)" + (!isFeasible ? " — infeasible" : "");
+                return '<span class="mdo-numeric-slider-marker' + (!isFeasible ? " mdo-numeric-slider-marker-infeasible" : "") + '" data-numeric-marker="' + escapeHtml(String(entry.value)) + '" style="left:' + posPct.toFixed(2) + '%" title="' + escapeHtml(tip) + '" aria-hidden="true"></span>';
+              }).join("")
+            : "";
+          const presetsHtml = numConfidence && numConfidence.length > 0
+            ? '<div class="mdo-numeric-presets">' +
+                '<div class="mdo-hover-section-label">Recommended values</div>' +
+                '<div class="mdo-numeric-chip-grid">' +
+                  numConfidence.map((entry) => {
+                    const v = entry.value;
+                    const isSel = activeNum === v;
+                    const isImp = isSel && isImpliedVal;
+                    const isExp = isSel && !isImp;
+                    const isFeasible = isNumValueFeasible(v);
+                    const chipCls = isExp
+                      ? "mdo-option-selected"
+                      : isImp
+                        ? "mdo-option-implied"
+                        : !isFeasible
+                          ? "mdo-numeric-chip-infeasible"
+                          : "";
+                    return '<button type="button" data-pick-decision="' + escapeHtml(decisionId) + '" data-pick-number="' + escapeHtml(String(v)) + '" ' +
+                      (isLocked ? 'data-disabled-opt="true" ' : "") +
+                      'class="mdo-numeric-chip ' + chipCls + '">' +
+                      escapeHtml(String(v)) + " " + renderConfidencePillHtml(entry.percentage) + (!isFeasible ? " " + CONFLICT_ICON_SVG : "") + "</button>";
+                  }).join("") +
+                "</div>" +
+              "</div>"
+            : "";
           const feasibleLabel = bounds.min === bounds.max
             ? String(bounds.min)
             : String(bounds.min) + "–" + String(bounds.max);
@@ -977,12 +1030,14 @@ function renderClientScript(initialPayload, browserRuntimeBundle, mcpAppRuntimeB
               '<div class="mdo-numeric-slider-wrap">' +
                 '<div class="mdo-numeric-slider-track">' +
                   '<div class="mdo-numeric-slider-feasible" style="left:' + feasibleStartPct.toFixed(2) + '%;width:' + feasibleWidthPct.toFixed(2) + '%"></div>' +
+                  sliderMarkersHtml +
                 "</div>" +
                 '<input type="range" class="mdo-numeric-slider" data-numeric-slider="' + escapeHtml(decisionId) + '" data-slider-mode="' + sliderMode + '" min="' + escapeHtml(String(sliderMin)) + '" max="' + escapeHtml(String(sliderMax)) + '" step="' + escapeHtml(String(sliderStep)) + '" value="' + escapeHtml(String(sliderVal)) + '" aria-label="Slider for ' + escapeHtml(d.label) + '"' + (isLocked ? " disabled" : "") + " />" +
               "</div>" +
               '<div>' +
                 '<span class="mdo-numeric-feasible-label">feasible ' + escapeHtml(feasibleLabel) + "</span>" +
               "</div>" +
+              presetsHtml +
             "</div>";
         }
 

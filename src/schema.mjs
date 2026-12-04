@@ -38,13 +38,19 @@ export const MAX_PERMUTATION_ITEMS = 10;
  */
 
 /**
+ * @typedef {Object} NumericConfidenceEntry
+ * @property {number} value
+ * @property {number} weight
+ */
+
+/**
  * @typedef {Object} MdoDecisionConfig
  * @property {string} label
  * @property {"select" | "boolean" | "integer" | "number" | "permutation"} [type]
  * @property {"open" | "locked"} status
  * @property {string | number | string[] | null} selected
  * @property {string} rationale
- * @property {Record<string, number> | PermutationConfidenceEntry[]} [confidence]
+ * @property {Record<string, number> | PermutationConfidenceEntry[] | NumericConfidenceEntry[]} [confidence]
  * @property {Record<string, MdoOptionConfig>} [options]
  * @property {Record<string, MdoOptionConfig>} [items]
  * @property {number} [min]
@@ -378,13 +384,112 @@ export function computePermutationConfidence(decision) {
 }
 
 /**
+ * Validates an optional `confidence` candidate preset list on an `integer` or `number` decision.
+ * @param {unknown} rawConfidence
+ * @param {{ type?: string, min?: number, max?: number, step?: number, values?: number[] }} numericConfig
+ * @param {string} decisionId
+ * @returns {NumericConfidenceEntry[] | undefined}
+ */
+function validateNumericConfidence(rawConfidence, numericConfig, decisionId) {
+  if (rawConfidence === undefined) {
+    return undefined;
+  }
+  const decisionType = numericConfig.type === "number" ? "number" : "integer";
+  if (!Array.isArray(rawConfidence) || rawConfidence.length === 0) {
+    throw new TypeError(
+      `CRITICAL: decisions.${decisionId}.confidence on a '${decisionType}' decision must be a non-empty array of { value, weight } objects.`
+    );
+  }
+  const requireInt = decisionType === "integer";
+  /** @type {NumericConfidenceEntry[]} */
+  const normalized = [];
+  /** @type {Set<number>} */
+  const seenValues = new Set();
+  let total = 0;
+
+  for (let idx = 0; idx < rawConfidence.length; idx += 1) {
+    const entry = rawConfidence[idx];
+    const ctx = `decisions.${decisionId}.confidence[${idx}]`;
+    if (!isPlainObject(entry)) {
+      throw new TypeError(`CRITICAL: ${ctx} must be a plain object with 'value' and 'weight'.`);
+    }
+    for (const key of Object.keys(entry)) {
+      if (key !== "value" && key !== "weight") {
+        throw new Error(`CRITICAL: Unsupported key '${key}' in ${ctx} (allowed: value, weight).`);
+      }
+    }
+
+    const rawVal = entry.value;
+    if (typeof rawVal !== "number" || !Number.isFinite(rawVal)) {
+      throw new TypeError(`CRITICAL: ${ctx}.value must be a finite number.`);
+    }
+    if (requireInt && !Number.isSafeInteger(rawVal)) {
+      throw new TypeError(
+        `CRITICAL: ${ctx}.value must be a safe integer when type is 'integer' (got ${rawVal}).`
+      );
+    }
+    if (!isNumericDecisionValueValid(numericConfig, rawVal)) {
+      throw new Error(
+        `CRITICAL: ${ctx}.value (${rawVal}) is outside allowed domain for '${decisionId}'.`
+      );
+    }
+    const cleanVal = Object.is(rawVal, -0) ? 0 : rawVal;
+    if (seenValues.has(cleanVal)) {
+      throw new Error(`CRITICAL: ${ctx}.value duplicates an earlier candidate value ${cleanVal}.`);
+    }
+    seenValues.add(cleanVal);
+
+    const rawWeight = entry.weight;
+    if (typeof rawWeight !== "number" || !Number.isFinite(rawWeight) || rawWeight < 0) {
+      throw new TypeError(`CRITICAL: ${ctx}.weight must be a non-negative finite number.`);
+    }
+    const cleanWeight = Object.is(rawWeight, -0) ? 0 : rawWeight;
+    total += cleanWeight;
+    normalized.push({ value: cleanVal, weight: cleanWeight });
+  }
+
+  if (total <= 0) {
+    throw new Error(
+      `CRITICAL: decisions.${decisionId}.confidence must assign a positive weight to at least one candidate value.`
+    );
+  }
+
+  return normalized;
+}
+
+/**
+ * Computes rounded integer percentages (`0`–`100`) for an `integer` or `number` decision's `confidence` entries,
+ * sorted in descending weight order (preserving declaration order on ties), or `null` when omitted.
+ * @param {{ type?: string, confidence?: unknown, min?: number, max?: number, step?: number, values?: number[] }} decision
+ * @returns {Array<{ value: number, weight: number, percentage: number }> | null}
+ */
+export function computeNumericConfidence(decision) {
+  if (!isNumericDecision(decision) || decision.confidence === undefined) {
+    return null;
+  }
+  const validated = validateNumericConfidence(decision.confidence, decision, "numeric");
+  if (!validated) {
+    return null;
+  }
+  const total = validated.reduce((acc, entry) => acc + entry.weight, 0);
+  const withIndex = validated.map((entry, idx) => ({
+    value: entry.value,
+    weight: entry.weight,
+    percentage: Math.round((entry.weight / total) * 100),
+    idx,
+  }));
+  withIndex.sort((a, b) => (b.weight !== a.weight ? b.weight - a.weight : a.idx - b.idx));
+  return withIndex.map(({ value, weight, percentage }) => ({ value, weight, percentage }));
+}
+
+/**
  * Computes rounded integer percentages (`0`–`100`) from a decision's `confidence` weights,
- * or returns `null` when `decision.confidence` is omitted (or on `permutation` decisions, which use `computePermutationConfidence`).
+ * or returns `null` when `decision.confidence` is omitted (or on `permutation` / numeric decisions, which use `computePermutationConfidence` / `computeNumericConfidence`).
  * @param {{ type?: string, confidence?: unknown, options?: Record<string, unknown>, items?: Record<string, unknown> }} decision
  * @returns {Record<string, number> | null}
  */
 export function computeConfidencePercentages(decision) {
-  if (isNumericDecision(decision) && decision.confidence === undefined) {
+  if (isNumericDecision(decision)) {
     return null;
   }
   if (isPermutationDecision(decision)) {
@@ -760,11 +865,6 @@ export function validateMdoMetadata(rawMetadata) {
           `CRITICAL: decisions.${decisionId} with type '${decisionType}' cannot define 'options'; use 'min'/'max' or 'values'.`
         );
       }
-      if (rawDecision.confidence !== undefined) {
-        throw new Error(
-          `CRITICAL: decisions.${decisionId}.confidence is not supported on '${decisionType}' decisions.`
-        );
-      }
       const requireInt = decisionType === "integer";
       const attributes = parseOptionalOptionAttributes(
         rawDecision.attributes,
@@ -896,6 +996,11 @@ export function validateMdoMetadata(rawMetadata) {
         throw new Error(
           `CRITICAL: decisions.${decisionId} range (${maxVal} - ${minVal}) must be an exact multiple of step (${stepVal}).`
         );
+      }
+
+      const confidence = validateNumericConfidence(rawDecision.confidence, numericConfig, decisionId);
+      if (confidence !== undefined) {
+        numericConfig.confidence = confidence;
       }
 
       /** @type {number | null} */

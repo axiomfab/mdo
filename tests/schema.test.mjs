@@ -5,9 +5,11 @@ import {
   resolveDecisionState,
   computeConfidencePercentages,
   computePermutationConfidence,
+  computeNumericConfidence,
   MIN_PERMUTATION_ITEMS,
   MAX_PERMUTATION_ITEMS,
 } from "../src/schema.mjs";
+import { canLockDecision } from "../src/sat-solver.mjs";
 
 function makeValidMetadata() {
   return {
@@ -1150,6 +1152,207 @@ test("validateMdoMetadata & resolveDecisionState — supports explicit pinned sl
         pipeline: ["checkpoint", "prep", "build", "verify", "audit"],
       }),
     /must place pinned item 'checkpoint' at position 3/
+  );
+});
+
+test("validateMdoMetadata, computeNumericConfidence & resolveDecisionState — supports optional advisory confidence on integer and number decisions (issue #80)", () => {
+  const baseDecisions = {
+    mode: {
+      label: "Mode",
+      type: "select",
+      status: "locked",
+      selected: "tight",
+      options: {
+        tight: { label: "Tight" },
+        relaxed: { label: "Relaxed" },
+      },
+    },
+    ingest_workers: {
+      label: "Ingest Workers",
+      type: "integer",
+      status: "open",
+      selected: null,
+      min: 2,
+      max: 16,
+      step: 2,
+    },
+    cache_gb: {
+      label: "Cache GB",
+      type: "integer",
+      status: "open",
+      selected: null,
+      values: [8, 16, 32, 64],
+    },
+    decay_rate: {
+      label: "Decay Rate",
+      type: "number",
+      status: "open",
+      selected: null,
+      min: -1.0,
+      max: 1.0,
+      step: 0.5,
+    },
+  };
+  const constraints = [
+    "mode == tight => ingest_workers <= 6",
+    "mode == tight => cache_gb <= 16",
+  ];
+
+  const metaWithoutConf = validateMdoMetadata({
+    title: "Numeric Without Confidence",
+    decisions: baseDecisions,
+    constraints,
+  });
+  assert.equal(computeNumericConfidence(metaWithoutConf.decisions.ingest_workers), null);
+
+  const metaWithConf = validateMdoMetadata({
+    title: "Numeric With Confidence",
+    decisions: {
+      ...baseDecisions,
+      ingest_workers: {
+        ...baseDecisions.ingest_workers,
+        confidence: [
+          { value: 8, weight: 30 },
+          { value: 4, weight: 70 },
+        ],
+      },
+      cache_gb: {
+        ...baseDecisions.cache_gb,
+        confidence: [
+          { value: 32, weight: 1 },
+          { value: 16, weight: 1 },
+          { value: 8, weight: 0 },
+        ],
+      },
+      decay_rate: {
+        ...baseDecisions.decay_rate,
+        confidence: [
+          { value: -0.5, weight: 25 },
+          { value: 0.5, weight: 75 },
+        ],
+      },
+    },
+    constraints,
+  });
+
+  // Normalized descending order (preserving declaration order on ties) and computeConfidencePercentages returns null
+  assert.deepEqual(computeNumericConfidence(metaWithConf.decisions.ingest_workers), [
+    { value: 4, weight: 70, percentage: 70 },
+    { value: 8, weight: 30, percentage: 30 },
+  ]);
+  assert.deepEqual(computeNumericConfidence(metaWithConf.decisions.cache_gb), [
+    { value: 32, weight: 1, percentage: 50 },
+    { value: 16, weight: 1, percentage: 50 },
+    { value: 8, weight: 0, percentage: 0 },
+  ]);
+  assert.deepEqual(computeNumericConfidence(metaWithConf.decisions.decay_rate), [
+    { value: 0.5, weight: 75, percentage: 75 },
+    { value: -0.5, weight: 25, percentage: 25 },
+  ]);
+  assert.equal(computeConfidencePercentages(metaWithConf.decisions.ingest_workers), null);
+
+  // Solver independence: SAT/PB state, bounds, conflicts, and lock guards are completely unaffected by numeric confidence,
+  // and recommended values excluded by Phi /\ sigma (e.g. ingest_workers=8, cache_gb=32) remain pruned
+  const resolvedWithout = resolveDecisionState(metaWithoutConf);
+  const resolvedWith = resolveDecisionState(metaWithConf);
+  assert.deepEqual(resolvedWith.effectiveSelections, resolvedWithout.effectiveSelections);
+  assert.deepEqual(resolvedWith.impliedSelections, resolvedWithout.impliedSelections);
+  assert.deepEqual(resolvedWith.numericBounds, resolvedWithout.numericBounds);
+  assert.deepEqual(resolvedWith.conflicts, resolvedWithout.conflicts);
+  assert.equal(resolvedWith.isSatisfiable, resolvedWithout.isSatisfiable);
+  assert.equal(resolvedWith.effectiveSelections.ingest_workers, null);
+  assert.equal(resolvedWith.numericBounds.ingest_workers.max, 6);
+  assert.deepEqual(resolvedWith.numericBounds.cache_gb.viableValues, [8, 16]);
+  assert.equal(canLockDecision(metaWithConf, "ingest_workers", 4).canLock, true);
+  assert.equal(canLockDecision(metaWithConf, "ingest_workers", 8).canLock, false);
+  assert.equal(canLockDecision(metaWithConf, "cache_gb", 32).canLock, false);
+
+  // Failure paths: non-array, empty array, bad entry, extra key, non-integer on integer, out-of-domain, off-step, duplicate, negative/zero weight
+  const makeNumericDoc = (confidence, extra = {}) => ({
+    title: "Bad Numeric Confidence",
+    decisions: {
+      workers: {
+        label: "Workers",
+        type: "integer",
+        status: "open",
+        selected: null,
+        min: 2,
+        max: 16,
+        step: 2,
+        confidence,
+        ...extra,
+      },
+    },
+  });
+
+  assert.throws(
+    () => validateMdoMetadata(makeNumericDoc({ "4": 70 })),
+    { name: "TypeError", message: /non-empty array of \{ value, weight \} objects/ }
+  );
+  assert.throws(
+    () => validateMdoMetadata(makeNumericDoc([])),
+    { name: "TypeError", message: /non-empty array of \{ value, weight \} objects/ }
+  );
+  assert.throws(
+    () => validateMdoMetadata(makeNumericDoc([4])),
+    { name: "TypeError", message: /must be a plain object with 'value' and 'weight'/ }
+  );
+  assert.throws(
+    () => validateMdoMetadata(makeNumericDoc([{ value: 4, weight: 70, extra: 1 }])),
+    /Unsupported key 'extra'/
+  );
+  assert.throws(
+    () => validateMdoMetadata(makeNumericDoc([{ value: 4.5, weight: 70 }])),
+    { name: "TypeError", message: /must be a safe integer/ }
+  );
+  assert.throws(
+    () => validateMdoMetadata(makeNumericDoc([{ value: 5, weight: 70 }])),
+    /outside allowed domain/
+  );
+  assert.throws(
+    () => validateMdoMetadata(makeNumericDoc([{ value: 20, weight: 70 }])),
+    /outside allowed domain/
+  );
+  assert.throws(
+    () =>
+      validateMdoMetadata({
+        title: "Not In Values",
+        decisions: {
+          cache_gb: {
+            label: "Cache",
+            type: "integer",
+            status: "open",
+            selected: null,
+            values: [8, 16, 32],
+            confidence: [{ value: 24, weight: 100 }],
+          },
+        },
+      }),
+    /outside allowed domain/
+  );
+  assert.throws(
+    () =>
+      validateMdoMetadata(
+        makeNumericDoc([
+          { value: 4, weight: 50 },
+          { value: 4, weight: 50 },
+        ])
+      ),
+    /duplicates an earlier candidate value 4/
+  );
+  assert.throws(
+    () => validateMdoMetadata(makeNumericDoc([{ value: 4, weight: -10 }])),
+    { name: "TypeError", message: /must be a non-negative finite number/ }
+  );
+  assert.throws(
+    () =>
+      validateMdoMetadata(
+        makeNumericDoc([
+          { value: 4, weight: 0 },
+          { value: 8, weight: 0 },
+        ])
+      ),
+    /must assign a positive weight to at least one candidate value/
   );
 });
 

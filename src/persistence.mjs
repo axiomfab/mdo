@@ -7,7 +7,7 @@
 
 import { visit } from "unist-util-visit";
 import { formatCommentsYamlBlock } from "./frontmatter.mjs";
-import { computeConfidencePercentages, computePermutationConfidence } from "./schema.mjs";
+import { computeConfidencePercentages, computePermutationConfidence, computeNumericConfidence } from "./schema.mjs";
 import {
   parseConstraintExpr,
   collectConstraintDecisionIds,
@@ -1293,6 +1293,8 @@ function buildDecisionRecordsSection(metadata, resolved, materializedIds, eol) {
       continue;
     }
     if (isNumericDecision(dec)) {
+      const numConf = computeNumericConfidence(dec);
+      const matchedConf = numConf ? numConf.find((c) => c.value === optId) : undefined;
       const domainDesc = Array.isArray(dec.values)
         ? `[${dec.values.join(", ")}]`
         : dec.step !== undefined && dec.step !== 1
@@ -1302,6 +1304,7 @@ function buildDecisionRecordsSection(metadata, resolved, materializedIds, eol) {
       const numLines = [
         `### Decision — ${dec.label}: ${String(optId)}`,
         `- **Status:** ${statusLabel}`,
+        ...(matchedConf ? [`- **Confidence:** ${matchedConf.percentage}%`] : []),
         `- **Domain:** ${domainDesc}`,
         ...(chosenAttrs ? [`- **Attributes:** ${chosenAttrs}`] : []),
         ...(dec.rationale && dec.rationale.trim() ? [`- **Rationale:** ${dec.rationale.trim()}`] : []),

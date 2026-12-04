@@ -1305,6 +1305,21 @@ export function renderViewerStylesheet(options) {
       background: color-mix(in srgb, var(--success) 55%, transparent);
       pointer-events: none;
     }
+    .mdo-numeric-slider-marker {
+      position: absolute;
+      top: 50%;
+      width: 5px;
+      height: 5px;
+      border-radius: 999px;
+      transform: translate(-50%, -50%);
+      background: var(--primary);
+      box-shadow: 0 0 0 1px var(--card);
+      pointer-events: none;
+    }
+    .mdo-numeric-slider-marker-infeasible {
+      background: var(--mdo-muted-fg);
+      opacity: 0.5;
+    }
     .mdo-numeric-slider {
       position: relative;
       z-index: 1;
@@ -1367,6 +1382,12 @@ export function renderViewerStylesheet(options) {
       display: flex;
       flex-wrap: wrap;
       gap: 6px;
+    }
+    .mdo-numeric-presets {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      padding-top: 2px;
     }
     .mdo-numeric-chip {
       padding: 4px 10px;
