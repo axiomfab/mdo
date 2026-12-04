@@ -835,3 +835,44 @@ test("persistence & materialization for Mode B <Permutation>/<Item> preserves st
   assert.match(fullMat.output, /- \*\*Confidence:\*\* 30%/);
 });
 
+test("spliceMaterializeDecisions — emits normalized Confidence in numeric Decision Records when selected matches a confidence entry (issue #80)", () => {
+  const src = [
+    "---",
+    'title: "Numeric Confidence Materialization"',
+    "decisions:",
+    "  ingest_workers:",
+    '    label: "Ingest Workers"',
+    "    type: integer",
+    "    status: locked",
+    "    selected: 4",
+    "    min: 2",
+    "    max: 16",
+    "    step: 2",
+    "    confidence:",
+    "      - { value: 4, weight: 70 }",
+    "      - { value: 8, weight: 30 }",
+    "  batch_size:",
+    '    label: "Batch Size"',
+    "    type: integer",
+    "    status: locked",
+    "    selected: 64",
+    "    values: [8, 16, 32, 64]",
+    "    confidence:",
+    "      - { value: 16, weight: 80 }",
+    "      - { value: 32, weight: 20 }",
+    "---",
+    "",
+    'Run <Decision id="ingest_workers" /> workers with batch <Decision id="batch_size" />.',
+    "",
+  ].join("\n");
+
+  const mat = spliceMaterializeDecisions(src, {
+    parsedAst: parseMdoAst(src),
+    onlyLocked: true,
+  });
+  assert.equal(mat.isFullyMaterialized, true);
+  assert.match(mat.output, /### Decision — Ingest Workers: 4\n- \*\*Status:\*\* Locked\n- \*\*Confidence:\*\* 70%/);
+  // Selected value 64 is not in batch_size.confidence, so no Confidence line is emitted for it
+  assert.match(mat.output, /### Decision — Batch Size: 64\n- \*\*Status:\*\* Locked\n- \*\*Domain:\*\* \[8, 16, 32, 64\]/);
+});
+

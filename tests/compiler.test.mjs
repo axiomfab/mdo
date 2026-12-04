@@ -5729,6 +5729,169 @@ test("CLI validate --strict & Interactive HTML VM — explicit pinned permutatio
   }
 });
 
+test("numeric advisory confidence — CLI validate --strict and Interactive Preview UI chips, slider markers, pruning, and uncommitted state (issue #80)", () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "mdo-num-conf-"));
+  try {
+    const validDoc = [
+      "---",
+      'title: "Numeric Confidence Preview"',
+      "decisions:",
+      "  profile:",
+      '    label: "Profile"',
+      "    type: select",
+      "    status: open",
+      "    selected: tight",
+      "    options:",
+      '      tight: { label: "Tight" }',
+      '      relaxed: { label: "Relaxed" }',
+      "  cache_gb:",
+      '    label: "Cache GB"',
+      "    type: integer",
+      "    status: open",
+      "    selected: null",
+      "    values: [8, 16, 32, 64]",
+      "    confidence:",
+      "      - { value: 16, weight: 70 }",
+      "      - { value: 32, weight: 30 }",
+      "  ingest_workers:",
+      '    label: "Ingest Workers"',
+      "    type: integer",
+      "    status: open",
+      "    selected: null",
+      "    min: 2",
+      "    max: 20",
+      "    step: 2",
+      "    confidence:",
+      "      - { value: 4, weight: 70 }",
+      "      - { value: 16, weight: 30 }",
+      "constraints:",
+      '  - "profile == tight => cache_gb <= 16"',
+      '  - "profile == tight => ingest_workers <= 10"',
+      "---",
+      "",
+      'Profile <Decision id="profile" />, cache <Decision id="cache_gb" />, workers <Decision id="ingest_workers" />.',
+      "",
+    ].join("\n");
+
+    const validPath = path.join(tmpDir, "valid-num-conf.mdo");
+    fs.writeFileSync(validPath, validDoc, "utf8");
+    const logs = [];
+    runCli(["validate", validPath, "--strict"], { stdout: (m) => logs.push(m) });
+    assert.ok(logs.some((l) => /VALID/i.test(l)));
+
+    // Invalid numeric confidence (off-step value) fails CLI validate
+    const badPath = path.join(tmpDir, "bad-num-conf.mdo");
+    fs.writeFileSync(
+      badPath,
+      validDoc.replace("- { value: 4, weight: 70 }", "- { value: 5, weight: 70 }"),
+      "utf8"
+    );
+    assert.throws(
+      () => runCli(["validate", badPath, "--strict"], { stdout: () => {} }),
+      /outside allowed domain/
+    );
+
+    // Interactive Preview UI VM checks
+    const html = renderInteractiveHtml(validDoc, { vscodeWebview: true });
+    const scriptMatch = html.match(/<script>([\s\S]*?)<\/script>/);
+    assert.ok(scriptMatch);
+
+    const makeClassList = (initial = []) => {
+      const set = new Set(initial);
+      return {
+        add: (...names) => names.forEach((n) => set.add(n)),
+        remove: (...names) => names.forEach((n) => set.delete(n)),
+        toggle: (name, force) => {
+          const next = force === undefined ? !set.has(name) : Boolean(force);
+          if (next) set.add(name);
+          else set.delete(name);
+          return next;
+        },
+        contains: (name) => set.has(name),
+      };
+    };
+    const makeNode = (attrs = {}, classes = []) => {
+      const map = new Map(Object.entries(attrs));
+      return {
+        classList: makeClassList(classes),
+        style: {},
+        innerHTML: "",
+        textContent: "",
+        value: "",
+        getAttribute: (k) => (map.has(k) ? map.get(k) : null),
+        setAttribute: (k, v) => map.set(k, String(v)),
+        removeAttribute: (k) => map.delete(k),
+        getBoundingClientRect: () => ({ left: 20, right: 160, top: 40, bottom: 60, width: 140, height: 20 }),
+        querySelector: () => null,
+        querySelectorAll: () => [],
+        addEventListener: () => {},
+        focus: () => {},
+      };
+    };
+
+    const elements = new Map();
+    const getEl = (id) => {
+      if (!elements.has(id)) elements.set(id, makeNode({ id }));
+      return elements.get(id);
+    };
+    const documentListeners = {};
+    const ctx = vm.createContext({
+      console,
+      setTimeout,
+      clearTimeout,
+      acquireVsCodeApi: () => ({ postMessage: () => {} }),
+      document: {
+        getElementById: getEl,
+        querySelector: () => null,
+        querySelectorAll: () => [],
+        addEventListener: (type, fn) => {
+          documentListeners[type] = documentListeners[type] || [];
+          documentListeners[type].push(fn);
+        },
+      },
+      window: { innerWidth: 1024, innerHeight: 768, location: { search: "" }, addEventListener: () => {} },
+    });
+
+    vm.runInContext(scriptMatch[1], ctx);
+
+    // 1. Neither numeric decision is auto-committed when selected: null
+    const initialLive = ctx.computeLiveOutput();
+    assert.match(initialLive, /cache_gb:[\s\S]*?selected:\s*null\n/);
+    assert.match(initialLive, /ingest_workers:[\s\S]*?selected:\s*null\n/);
+
+    // 2. Small discrete domain (cache_gb, m=4 <= 8): renders confidence pills on 16 (70%) and 32 (30%),
+    //    and marks constrained-out 32 as mdo-numeric-chip-infeasible
+    const triggerEl = makeNode();
+    ctx.openDecisionMenu("cache_gb", triggerEl);
+    const cacheMenuHtml = getEl("decision-menu").innerHTML;
+    assert.match(cacheMenuHtml, /data-pick-number="16"[^>]*class="mdo-numeric-chip "[^>]*>16 <span class="mdo-confidence-pill"[^>]*>70%<\/span>/);
+    assert.match(cacheMenuHtml, /data-pick-number="32"[^>]*class="mdo-numeric-chip mdo-numeric-chip-infeasible"[^>]*>32 <span class="mdo-confidence-pill"[^>]*>30%<\/span>/);
+
+    // 3. Large slider domain (ingest_workers, m=10 > 8): renders slider markers + Recommended values chips,
+    //    marks infeasible 16 as pruned, and keeps readout Undecided
+    ctx.openDecisionMenu("ingest_workers", triggerEl);
+    const workersMenuHtml = getEl("decision-menu").innerHTML;
+    assert.match(workersMenuHtml, /mdo-numeric-undecided">Undecided</);
+    assert.match(workersMenuHtml, /data-numeric-marker="4"/);
+    assert.match(workersMenuHtml, /mdo-numeric-slider-marker-infeasible" data-numeric-marker="16"/);
+    assert.match(workersMenuHtml, /class="mdo-numeric-presets"/);
+    assert.match(workersMenuHtml, /Recommended values/);
+    assert.match(workersMenuHtml, /data-pick-number="4"[^>]*class="mdo-numeric-chip "[^>]*>4 <span class="mdo-confidence-pill"[^>]*>70%<\/span>/);
+    assert.match(workersMenuHtml, /data-pick-number="16"[^>]*class="mdo-numeric-chip mdo-numeric-chip-infeasible"[^>]*>16 <span class="mdo-confidence-pill"[^>]*>30%<\/span>/);
+
+    // 4. Clicking a recommended value chip commits selected = 4
+    const pickBtn = makeNode({
+      "data-pick-decision": "ingest_workers",
+      "data-pick-number": "4",
+    });
+    pickBtn.closest = (sel) => (sel === "[data-pick-number]" ? pickBtn : null);
+    for (const fn of documentListeners.click || []) fn({ target: pickBtn });
+    assert.match(ctx.computeLiveOutput(), /ingest_workers:[\s\S]*?selected:\s*4\n/);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
 
 
 

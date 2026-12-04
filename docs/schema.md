@@ -32,6 +32,7 @@ Documents must begin on line 1 with `---`, use 2-space indentation (tabs are for
 - `rationale` *(string, optional)* — Decision rationale shown in the dropdown/popover header and emitted in compiled Decision Records.
 - `confidence` *(optional)* — Relative non-negative preference weights with positive sum, normalized to `0%–100%` badges in UI and Decision Records:
   - `Record<string, number>` on `"select"` / `"boolean"` across option IDs (omitted options default to `0`).
+  - `Array<{ value: number, weight: number }>` on `"integer"` / `"number"` across distinct in-domain numbers (respecting `integer` type, `min`/`max`/`step` grid alignment, or `values` membership); strictly advisory outside $\Phi$ (never constrains SAT/PB bounds or commits `selected` when `selected: null`).
   - `Array<{ order: string[], weight: number }>` on `"permutation"` across valid item permutations; when `selected: null`, the highest-weight SAT-viable candidate order is surfaced as the initial preview order.
 - **Bounded Integer / Numeric Fields (`type: "integer" | "number"`):**
   - `min` & `max` *(number, mutually exclusive with `values`)* — Inclusive numeric bounds (`max > min`; safe integers when `type: "integer"`), with optional positive `step` (default `1`; `max - min` must be an exact multiple of `step`).

@@ -16,6 +16,7 @@ export {
   resolveDecisionState,
   computeConfidencePercentages,
   computePermutationConfidence,
+  computeNumericConfidence,
   MIN_PERMUTATION_ITEMS,
   MAX_PERMUTATION_ITEMS,
 } from "./schema.mjs";

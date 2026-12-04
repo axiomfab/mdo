@@ -198,13 +198,24 @@ export interface PermutationConfidencePercentageEntry {
   percentage: number;
 }
 
+export interface NumericConfidenceEntry {
+  value: number;
+  weight: number;
+}
+
+export interface NumericConfidencePercentageEntry {
+  value: number;
+  weight: number;
+  percentage: number;
+}
+
 export interface MdoDecisionConfig {
   label: string;
   type?: "select" | "boolean" | "integer" | "number" | "permutation";
   status: "open" | "locked";
   selected: string | number | string[] | null;
   rationale: string;
-  confidence?: Record<string, number> | PermutationConfidenceEntry[];
+  confidence?: Record<string, number> | PermutationConfidenceEntry[] | NumericConfidenceEntry[];
   options?: Record<string, MdoOptionConfig>;
   items?: Record<string, MdoOptionConfig>;
   min?: number;
