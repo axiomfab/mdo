@@ -13,6 +13,7 @@ import {
   parseConstraintExpr,
   isNumericDecision,
   isPermutationDecision,
+  isCyclicPermutation,
   getDefaultSuggestedPermutation,
   getNumericDomainInfo,
   getAdjacentNumericValue,
@@ -321,6 +322,17 @@ export function renderFormulaHast(expr, decisions) {
   };
 
   /**
+   * @param {Record<string, unknown>} n
+   * @returns {boolean}
+   */
+  function isAtomicOrderLinear(n) {
+    return (
+      isPlainObject(n.orderMeta) &&
+      (n.orderMeta.kind === "item_pos" || n.orderMeta.kind === "item_attr")
+    );
+  }
+
+  /**
    * @param {Record<string, unknown>} node
    * @returns {HastElementContent[]}
    */
@@ -332,7 +344,7 @@ export function renderFormulaHast(expr, decisions) {
         decDef && typeof decDef.label === "string" && decDef.label.trim()
           ? decDef.label.trim()
           : decId;
-      if (node.orderMeta.kind === "precedence") {
+      if (node.orderMeta.kind === "precedence" || node.orderMeta.kind === "transition") {
         const lId = String(node.orderMeta.leftItemId);
         const rId = String(node.orderMeta.rightItemId);
         const opWord = String(node.orderMeta.operator);
@@ -430,7 +442,7 @@ export function renderFormulaHast(expr, decisions) {
         child.type !== "number" &&
         child.type !== "num_var" &&
         !isPlainObject(child.attrMeta) &&
-        !isPlainObject(child.orderMeta) &&
+        !isAtomicOrderLinear(child) &&
         child.type !== "linear_mul";
       return needsParens
         ? [buildOpElement("-"), buildParenElement("("), ...renderAstTokens(child), buildParenElement(")")]
@@ -440,16 +452,19 @@ export function renderFormulaHast(expr, decisions) {
       if (!isPlainObject(node.left) || !isPlainObject(node.right)) {
         throw new Error("CRITICAL: Invalid 'linear_mul' AST node in renderFormulaHast.");
       }
+      if (node.implicitUnitCoeff === true) {
+        return renderAstTokens(node.right);
+      }
       const lAtomic =
         node.left.type === "number" ||
         node.left.type === "num_var" ||
         isPlainObject(node.left.attrMeta) ||
-        isPlainObject(node.left.orderMeta);
+        isAtomicOrderLinear(node.left);
       const rAtomic =
         node.right.type === "number" ||
         node.right.type === "num_var" ||
         isPlainObject(node.right.attrMeta) ||
-        isPlainObject(node.right.orderMeta);
+        isAtomicOrderLinear(node.right);
       const left = lAtomic
         ? renderAstTokens(node.left)
         : [buildParenElement("("), ...renderAstTokens(node.left), buildParenElement(")")];
@@ -472,7 +487,7 @@ export function renderFormulaHast(expr, decisions) {
       const needRParens =
         node.type === "linear_sub" &&
         !isPlainObject(node.right.attrMeta) &&
-        !isPlainObject(node.right.orderMeta) &&
+        !isAtomicOrderLinear(node.right) &&
         (node.right.type === "linear_add" || node.right.type === "linear_sub");
       const rightTokens = needRParens
         ? [buildParenElement("("), ...renderAstTokens(node.right), buildParenElement(")")]
@@ -515,6 +530,7 @@ export function renderFormulaHast(expr, decisions) {
         sideType !== "atom" &&
         sideType !== "not" &&
         sideType !== "pb" &&
+        sideType !== "perm_transition" &&
         sideType !== "number";
       const needsParens =
         isBinary && (sideType !== nodeType || nodeType === "implies" || nodeType === "iff");
@@ -605,7 +621,11 @@ export function resolveChoiceValue(node, metadata, resolved) {
     if (!Array.isArray(selectedId) || !decisionDef.items) {
       return null;
     }
-    return selectedId
+    const seqIds =
+      isCyclicPermutation(decisionDef) && selectedId.length > 0
+        ? [...selectedId, selectedId[0]]
+        : selectedId;
+    return seqIds
       .map((itemId) => decisionDef.items?.[itemId]?.label || itemId)
       .join(" → ");
   }
@@ -1018,6 +1038,7 @@ export function createMdoToHastHandlers(context) {
 
     if (isPerm) {
       const permItems = decisionDef.items || {};
+      const isCyclic = isCyclicPermutation(decisionDef);
       const effectiveOrder = Array.isArray(effectiveId) ? effectiveId : null;
       const permBounds = resolved?.permutationBounds?.[node.id];
       const displayOrder =
@@ -1029,6 +1050,9 @@ export function createMdoToHastHandlers(context) {
 
       /** @type {string[]} */
       const cardClasses = ["mdo-perm-card"];
+      if (isCyclic) {
+        cardClasses.push("mdo-perm-card-cyclic");
+      }
       if (hasConflict) {
         cardClasses.push("mdo-perm-card-conflict");
       } else if (isLocked) {
@@ -1043,6 +1067,17 @@ export function createMdoToHastHandlers(context) {
 
       /** @type {HastElementContent[]} */
       const headerLeftChildren = [];
+      if (isCyclic) {
+        headerLeftChildren.push({
+          type: "element",
+          tagName: "span",
+          properties: {
+            className: ["mdo-perm-cyclic-badge"],
+            title: "Cyclic permutation (wraps last item back to #1)",
+          },
+          children: [{ type: "text", value: "↻ Cyclic" }],
+        });
+      }
       if (hasConflict) {
         headerLeftChildren.push(buildConflictIconElement());
       } else if (isLocked) {
@@ -1317,6 +1352,7 @@ export function createMdoToHastHandlers(context) {
           className: ["mdo-decision", "mdo-decision-permutation"],
           dataDecisionId: node.id,
           dataDecisionType: "permutation",
+          ...(isCyclic ? { dataCyclic: "true" } : {}),
           dataStatus: decisionDef.status,
           dataSelected: activeSig,
           dataDisplayedOrder: displayOrder.join(","),
@@ -1979,6 +2015,7 @@ export function createMdoToHastHandlers(context) {
     }
 
     const permItems = decisionDef.items || {};
+    const isCyclic = isCyclicPermutation(decisionDef);
     const effectiveId = resolved
       ? (resolved.effectiveSelections[node.id] ?? null)
       : (decisionDef.selected ?? null);
@@ -2065,6 +2102,7 @@ export function createMdoToHastHandlers(context) {
           dataDecisionId: node.id,
           dataDecisionType: "permutation",
           dataPermMode: "block",
+          ...(isCyclic ? { dataCyclic: "true" } : {}),
           dataMaterialized: "true",
           dataSelected: displayOrder.join(","),
         },

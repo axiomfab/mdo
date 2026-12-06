@@ -5892,6 +5892,141 @@ test("numeric advisory confidence — CLI validate --strict and Interactive Prev
   }
 });
 
+test("cyclic permutations, next/adjacent predicates, and Boolean-indicator multiplication — CLI strict validation, compile, and interactive VM popover (issue #81)", () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "mdo-cyclic-perm-"));
+  try {
+    const mdoPath = path.join(tmpDir, "tour.mdo");
+    const mdoSource = [
+      "---",
+      'title: "Italian Cyclic Tour"',
+      "decisions:",
+      "  travel_by_air:",
+      '    label: "Travel by Air"',
+      "    type: boolean",
+      "    status: open",
+      "    selected: null",
+      "  travel_by_car:",
+      '    label: "Travel by Car"',
+      "    type: boolean",
+      "    status: open",
+      "    selected: null",
+      "  city_order:",
+      '    label: "City Loop"',
+      "    type: permutation",
+      "    cyclic: true",
+      "    status: open",
+      "    selected: null",
+      "    confidence:",
+      "      - order: [rome, florence, venice, milan]",
+      "        weight: 75",
+      "      - order: [rome, venice, florence, milan]",
+      "        weight: 25",
+      "    items:",
+      '      rome: { label: "Rome" }',
+      '      florence: { label: "Florence" }',
+      '      venice: { label: "Venice" }',
+      '      milan: { label: "Milan" }',
+      "constraints:",
+      '  - "travel_by_air <=> !travel_by_car"',
+      '  - "275 * travel_by_air * (city_order.rome adjacent city_order.florence) + 120 * travel_by_car * (city_order.rome adjacent city_order.florence) <= 900"',
+      "---",
+      "",
+      'Tour overview: <Choice id="city_order" />',
+      "",
+      'Transport: <Decision id="travel_by_air" /> / <Decision id="travel_by_car" />',
+      "",
+      '<Decision id="city_order" />',
+      "",
+      'Leg cost: <Value format="$0">275 * travel_by_air * (city_order.rome adjacent city_order.florence) + 120 * travel_by_car * (city_order.rome adjacent city_order.florence)</Value>',
+      "",
+      '<When expr="city_order.milan next city_order.rome">',
+      "Milan returns directly to Rome to close the loop.",
+      "</When>",
+      "",
+    ].join("\n");
+
+    fs.writeFileSync(mdoPath, mdoSource, "utf8");
+
+    // 1. CLI validate --strict passes with zero dead options or dead/tautological guards
+    const valRes = runCli(["validate", mdoPath, "--strict"], { stdout: () => {} });
+    assert.match(valRes.summary, /VALID: 'Italian Cyclic Tour'/);
+
+    // 2. Compile with wrap-around selection [rome, florence, venice, milan] & travel_by_air=true
+    const compiledMd = compileToMarkdown(mdoSource, {
+      overrides: {
+        travel_by_air: true,
+        travel_by_car: false,
+        city_order: ["rome", "florence", "venice", "milan"],
+      },
+    });
+    assert.match(compiledMd, /Tour overview: Rome → Florence → Venice → Milan → Rome/);
+    assert.match(compiledMd, /Leg cost: \$275/);
+    assert.match(compiledMd, /Milan returns directly to Rome to close the loop\./);
+
+    // 3. Interactive HTML + VM: renders ↻ Cyclic header badge and loop-closed preset sequences in popover
+    const html = renderInteractiveHtml(mdoSource, { vscodeWebview: true });
+    assert.match(html, /↻ Cyclic/);
+    assert.match(html, /\$0 – \$275/);
+
+    const scriptMatch = html.match(/<script>([\s\S]*?)<\/script>/);
+    assert.ok(scriptMatch, "Expected inline runtime script");
+
+    const makeNode = (attrs = {}) => {
+      const map = new Map(Object.entries(attrs));
+      return {
+        innerHTML: "",
+        textContent: "",
+        style: {},
+        classList: {
+          add: () => {},
+          remove: () => {},
+          toggle: () => {},
+          contains: () => false,
+        },
+        dataset: {},
+        disabled: false,
+        value: "",
+        getAttribute: (k) => (map.has(k) ? map.get(k) : null),
+        setAttribute: (k, v) => map.set(k, String(v)),
+        removeAttribute: (k) => map.delete(k),
+        getBoundingClientRect: () => ({ left: 20, right: 160, top: 40, bottom: 60, width: 140, height: 20 }),
+        querySelector: () => null,
+        querySelectorAll: () => [],
+        addEventListener: () => {},
+        focus: () => {},
+      };
+    };
+
+    const elements = new Map();
+    const getEl = (id) => {
+      if (!elements.has(id)) elements.set(id, makeNode({ id }));
+      return elements.get(id);
+    };
+    const ctx = vm.createContext({
+      console,
+      setTimeout,
+      clearTimeout,
+      acquireVsCodeApi: () => ({ postMessage: () => {} }),
+      document: {
+        getElementById: getEl,
+        querySelector: () => null,
+        querySelectorAll: () => [],
+        addEventListener: () => {},
+      },
+      window: { innerWidth: 1024, innerHeight: 768, location: { search: "" }, addEventListener: () => {} },
+    });
+
+    vm.runInContext(scriptMatch[1], ctx);
+    ctx.openDecisionMenu("city_order", makeNode());
+    const menuHtml = getEl("decision-menu").innerHTML;
+    assert.match(menuHtml, /mdo-perm-cyclic-badge[^>]*>↻ Cyclic<\/span>/);
+    assert.match(menuHtml, /Rome → Florence → Venice → Milan → Rome/);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+
 
 
 

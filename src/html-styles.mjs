@@ -1476,8 +1476,10 @@ export function renderViewerStylesheet(options) {
       gap: 6px;
       font-family: var(--mdo-font-sans);
     }
-    .mdo-perm-card-conflict .mdo-perm-header {
-      position: static;
+    .mdo-perm-card-conflict .mdo-perm-header,
+    .mdo-perm-card-cyclic .mdo-perm-header {
+      position: relative;
+      top: 0;
       justify-content: space-between;
       margin-bottom: 4px;
       margin-right: -30px;
@@ -1488,8 +1490,26 @@ export function renderViewerStylesheet(options) {
       gap: 5px;
       min-width: 0;
     }
-    .mdo-perm-card-conflict .mdo-perm-header-left {
+    .mdo-perm-card-conflict .mdo-perm-header-left,
+    .mdo-perm-card-cyclic .mdo-perm-header-left {
       display: inline-flex;
+    }
+    .mdo-perm-card-cyclic:not(.mdo-perm-card-conflict) .mdo-perm-header-left > :not(.mdo-perm-cyclic-badge) {
+      display: none;
+    }
+    .mdo-perm-cyclic-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 3px;
+      padding: 1px 6px;
+      border-radius: 999px;
+      font-family: var(--mdo-font-sans);
+      font-size: 11px;
+      font-weight: 500;
+      line-height: 1.35;
+      color: var(--mdo-muted-fg);
+      background: var(--mdo-surface-subtle, rgba(127, 127, 127, 0.12));
+      white-space: nowrap;
     }
     .mdo-perm-status-badge {
       font-size: var(--mdo-text-xs);

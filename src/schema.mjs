@@ -53,6 +53,7 @@ export const MAX_PERMUTATION_ITEMS = 10;
  * @property {Record<string, number> | PermutationConfidenceEntry[] | NumericConfidenceEntry[]} [confidence]
  * @property {Record<string, MdoOptionConfig>} [options]
  * @property {Record<string, MdoOptionConfig>} [items]
+ * @property {boolean} [cyclic]
  * @property {number} [min]
  * @property {number} [max]
  * @property {number} [step]
@@ -739,6 +740,11 @@ export function validateMdoMetadata(rawMetadata) {
           `CRITICAL: decisions.${decisionId} with type 'permutation' cannot define numeric domain fields ('min', 'max', 'step', or 'values').`
         );
       }
+      if (rawDecision.cyclic !== undefined && typeof rawDecision.cyclic !== "boolean") {
+        throw new TypeError(
+          `CRITICAL: decisions.${decisionId}.cyclic must be a boolean when provided.`
+        );
+      }
       /** @type {Record<string, MdoOptionConfig>} */
       const items = {};
       if (Array.isArray(rawDecision.items)) {
@@ -848,9 +854,16 @@ export function validateMdoMetadata(rawMetadata) {
         selected: selectedOrder,
         rationale,
         ...(confidence !== undefined ? { confidence } : {}),
+        ...(rawDecision.cyclic !== undefined ? { cyclic: rawDecision.cyclic } : {}),
         items,
       };
       continue;
+    }
+
+    if (rawDecision.cyclic !== undefined) {
+      throw new Error(
+        `CRITICAL: decisions.${decisionId} defines 'cyclic' with type '${decisionType}'; 'cyclic' is only supported on 'permutation' decisions.`
+      );
     }
 
     if (rawDecision.items !== undefined) {

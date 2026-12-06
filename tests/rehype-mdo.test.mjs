@@ -1526,4 +1526,70 @@ Outro prose.
   assert.doesNotMatch(anchorMatch[0], /data-perm-move=/);
 });
 
+test("cyclic permutation Choice loop closure, UI header badge, and next/adjacent formula HAST rendering (issue #81)", () => {
+  const cyclicDoc = `---
+title: "Italian Loop Tour"
+decisions:
+  travel_by_air:
+    label: "Travel by Air"
+    type: boolean
+    status: open
+    selected: null
+  city_order:
+    label: "City Loop"
+    type: permutation
+    cyclic: true
+    status: open
+    selected: [rome, florence, venice, milan]
+    items:
+      rome: { label: "Rome" }
+      florence: { label: "Florence" }
+      venice: { label: "Venice" }
+      milan: { label: "Milan" }
+  linear_route:
+    label: "Linear Route"
+    type: permutation
+    cyclic: false
+    status: open
+    selected: [rome, florence, venice, milan]
+    items:
+      rome: { label: "Rome" }
+      florence: { label: "Florence" }
+      venice: { label: "Venice" }
+      milan: { label: "Milan" }
+---
+
+Loop summary: <Choice id="city_order" />
+
+Linear summary: <Choice id="linear_route" />
+
+<Decision id="city_order" />
+`;
+
+  const parsed = parseMdoAst(cyclicDoc);
+  const html = renderMdastToHtml(parsed.tree, {
+    metadata: parsed.metadata,
+    resolved: parsed.constraintGraph.resolved,
+  });
+
+  // Cyclic <Choice /> closes the loop back to Rome; linear <Choice /> does not
+  assert.match(html, /Rome → Florence → Venice → Milan → Rome/);
+  assert.match(html, /Linear summary:[\s\S]*?>Rome → Florence → Venice → Milan<\/button>/);
+
+  // Mode A card carries data-cyclic="true", mdo-perm-card-cyclic, and ↻ Cyclic header badge
+  assert.match(html, /data-cyclic="true"/);
+  assert.match(html, /mdo-perm-card mdo-perm-card-cyclic/);
+  assert.match(html, /class="mdo-perm-cyclic-badge"[^>]*>↻ Cyclic<\/span>/);
+
+  // Formula HAST rendering supports next, adjacent, and Boolean-indicator multiplication
+  const formulaHtml = renderFormulaHtml(
+    "275 * travel_by_air * (city_order.rome adjacent city_order.florence) <= 900",
+    parsed.metadata.decisions
+  );
+  assert.match(formulaHtml, /adjacent/);
+  assert.match(formulaHtml, /Rome/);
+  assert.match(formulaHtml, /Florence/);
+});
+
+
 

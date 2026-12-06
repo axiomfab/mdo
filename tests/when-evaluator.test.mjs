@@ -1010,3 +1010,185 @@ test("When & Value evaluators on permutation decisions — modal truth when unde
   assert.equal(sumMs.value, 10);
 });
 
+test("When & Value evaluators — cyclic vs linear next/adjacent, Held-Karp tour bounds, cofactoring, and Boolean-indicator products (issue #81)", () => {
+  const makeRouteMeta = (cyclic, constraints = []) =>
+    validateMdoMetadata({
+      title: "Italian Route Cost",
+      decisions: {
+        travel_by_air: {
+          label: "Travel by Air",
+          type: "boolean",
+          status: "open",
+          selected: null,
+        },
+        travel_by_car: {
+          label: "Travel by Car",
+          type: "boolean",
+          status: "open",
+          selected: null,
+        },
+        city_order: {
+          label: "City Route",
+          type: "permutation",
+          cyclic,
+          status: "open",
+          selected: null,
+          items: {
+            rome: { label: "Rome" },
+            florence: { label: "Florence" },
+            venice: { label: "Venice" },
+            milan: { label: "Milan" },
+          },
+        },
+      },
+      constraints,
+    });
+
+  // 1. Modal <When> evaluation & clean cofactoring without __edge / __adj leakage
+  const constrainedCyclic = makeRouteMeta(true, ["city_order.milan next city_order.rome"]);
+  const entailedAdj = evaluateWhenExpression(
+    "city_order.rome adjacent city_order.milan",
+    constrainedCyclic
+  );
+  assert.equal(entailedAdj.status, "true");
+
+  const impossibleReverse = evaluateWhenExpression(
+    "city_order.rome next city_order.milan",
+    constrainedCyclic
+  );
+  assert.equal(impossibleReverse.status, "false");
+
+  const contingentGuard = evaluateWhenExpression(
+    "travel_by_air && (city_order.rome adjacent city_order.florence)",
+    constrainedCyclic
+  );
+  assert.equal(contingentGuard.status, "unknown");
+  assert.doesNotMatch(String(contingentGuard.residualExpression), /__edge|__adj|__tedge/);
+
+  // Partial materialization cofactoring:
+  // (a) Fixing travel_by_air=true leaves clean `city_order.rome adjacent city_order.florence`
+  const simpKeepEdge = simplifyWhenExpression(
+    "travel_by_air && (city_order.rome adjacent city_order.florence)",
+    makeRouteMeta(true),
+    { travel_by_air: true, travel_by_car: null, city_order: null }
+  );
+  assert.equal(simpKeepEdge.result, "expr");
+  assert.equal(simpKeepEdge.expression, "city_order.rome adjacent city_order.florence");
+
+  // (b) Fixing cyclic wrap-around order [florence, venice, milan, rome] folds `rome adjacent florence` to true!
+  const simpFoldWrapTrue = simplifyWhenExpression(
+    "travel_by_air && (city_order.rome adjacent city_order.florence)",
+    makeRouteMeta(true),
+    {
+      travel_by_air: null,
+      travel_by_car: null,
+      city_order: ["florence", "venice", "milan", "rome"],
+    }
+  );
+  assert.equal(simpFoldWrapTrue.result, "expr");
+  assert.equal(simpFoldWrapTrue.expression, "travel_by_air == true");
+
+  // (c) Same order [florence, venice, milan, rome] on LINEAR route folds `rome adjacent florence` to false!
+  const simpFoldLinearFalse = simplifyWhenExpression(
+    "travel_by_air && (city_order.rome adjacent city_order.florence)",
+    makeRouteMeta(false),
+    {
+      travel_by_air: null,
+      travel_by_car: null,
+      city_order: ["florence", "venice", "milan", "rome"],
+    }
+  );
+  assert.equal(simpFoldLinearFalse.result, "false");
+
+  // (d) Negated transition `!(city_order.rome next city_order.florence)` preserves parentheses on serialization
+  const simpNegEdge = simplifyWhenExpression(
+    "travel_by_air && !(city_order.rome next city_order.florence)",
+    makeRouteMeta(false),
+    { travel_by_air: true, travel_by_car: null, city_order: null }
+  );
+  assert.equal(simpNegEdge.result, "expr");
+  assert.equal(simpNegEdge.expression, "!(city_order.rome next city_order.florence)");
+
+  // 2. Held-Karp exact [min, max] TSP path & cycle bounds on 4 cities:
+  //    Symmetric pairwise distances:
+  //      rome-florence: 10, florence-venice: 10, venice-milan: 10
+  //      rome-venice: 50, florence-milan: 50, rome-milan: 100
+  const tourExpr = [
+    "10 * (city_order.rome adjacent city_order.florence)",
+    "10 * (city_order.florence adjacent city_order.venice)",
+    "10 * (city_order.venice adjacent city_order.milan)",
+    "50 * (city_order.rome adjacent city_order.venice)",
+    "50 * (city_order.florence adjacent city_order.milan)",
+    "100 * (city_order.rome adjacent city_order.milan)",
+  ].join(" + ");
+
+  // Linear Hamiltonian path (3 edges):
+  //   min = 10 + 10 + 10 = 30 ([rome, florence, venice, milan])
+  //   max = 50 + 100 + 50 = 200 ([florence, rome, milan, venice]: F-R=10? Wait: V-R=50, R-M=100, M-F=50 => 200!)
+  const linearTourBounds = evaluateValueExpression(tourExpr, makeRouteMeta(false));
+  assert.equal(linearTourBounds.status, "range");
+  assert.equal(linearTourBounds.min, 30);
+  assert.equal(linearTourBounds.max, 200);
+
+  // Cyclic Hamiltonian cycle (4 edges, wrapping slot 4 -> slot 1):
+  //   Cycle 1 (R-F-V-M-R): 10 + 10 + 10 + 100 = 130
+  //   Cycle 2 (R-F-M-V-R): 10 + 50 + 10 + 50 = 120 (minimum cycle!)
+  //   Cycle 3 (R-V-F-M-R): 50 + 10 + 50 + 100 = 210 (maximum cycle!)
+  const cyclicTourBounds = evaluateValueExpression(tourExpr, makeRouteMeta(true));
+  assert.equal(cyclicTourBounds.status, "range");
+  assert.equal(cyclicTourBounds.min, 120);
+  assert.equal(cyclicTourBounds.max, 210);
+
+  // Constrained cyclic tour: forbidding `rome adjacent milan` forces Cycle 2 (120) as the unique cost!
+  const constrainedCyclicBounds = evaluateValueExpression(
+    tourExpr,
+    makeRouteMeta(true, ["!(city_order.rome adjacent city_order.milan)"])
+  );
+  assert.equal(constrainedCyclicBounds.status, "resolved");
+  assert.equal(constrainedCyclicBounds.value, 120);
+
+  // 3. N = 2 cyclic <Value> with `adjacent` evaluates to exact 100 (never double-counted to 200)
+  const pairCyclicMeta = validateMdoMetadata({
+    title: "Pair Cyclic",
+    decisions: {
+      pair: {
+        label: "Pair",
+        type: "permutation",
+        cyclic: true,
+        status: "open",
+        selected: null,
+        items: ["rome", "florence"],
+      },
+    },
+  });
+  const pairVal = evaluateValueExpression("100 * (pair.rome adjacent pair.florence)", pairCyclicMeta);
+  assert.equal(pairVal.status, "resolved");
+  assert.equal(pairVal.value, 100);
+
+  // 4. Boolean-indicator multiplication in <Value> with cross-decision mutex constraint
+  const modalTourMeta = makeRouteMeta(true, ["travel_by_air <=> !travel_by_car"]);
+  const legCostExpr =
+    "275 * travel_by_air * (city_order.rome adjacent city_order.florence) + 120 * travel_by_car * (city_order.rome adjacent city_order.florence)";
+
+  // While all decisions are open: min = 0 (non-adjacent), max = 275 (air + adjacent; never 275+120=395!)
+  const openLegVal = evaluateValueExpression(legCostExpr, modalTourMeta);
+  assert.equal(openLegVal.status, "range");
+  assert.equal(openLegVal.min, 0);
+  assert.equal(openLegVal.max, 275);
+
+  // Once travel_by_car=true is selected (implying travel_by_air=false), range tightens to 0 – 120
+  const carLegVal = evaluateValueExpression(legCostExpr, modalTourMeta, { travel_by_car: true });
+  assert.equal(carLegVal.status, "range");
+  assert.equal(carLegVal.min, 0);
+  assert.equal(carLegVal.max, 120);
+
+  // Once cyclic wrap-around order [florence, venice, milan, rome] is also chosen, resolves to exact 120
+  const resolvedLegVal = evaluateValueExpression(legCostExpr, modalTourMeta, {
+    travel_by_car: true,
+    city_order: ["florence", "venice", "milan", "rome"],
+  });
+  assert.equal(resolvedLegVal.status, "resolved");
+  assert.equal(resolvedLegVal.value, 120);
+});
+
+
