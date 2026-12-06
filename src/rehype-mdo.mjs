@@ -182,9 +182,10 @@ function buildEffectiveSelections(metadata, resolved) {
  * with `.mdo-formula-atom` parameter boxes, relational operators, logical connectors, and parentheses.
  * @param {string} expr
  * @param {ValidatedMdoMetadata["decisions"]} decisions
+ * @param {Record<string, string>} [values]
  * @returns {HastElement}
  */
-export function renderFormulaHast(expr, decisions) {
+export function renderFormulaHast(expr, decisions, values) {
   if (typeof expr !== "string" || !expr.trim()) {
     throw new TypeError("CRITICAL: renderFormulaHast requires a non-empty formula string.");
   }
@@ -192,7 +193,7 @@ export function renderFormulaHast(expr, decisions) {
     throw new TypeError("CRITICAL: renderFormulaHast requires a decisions map.");
   }
 
-  const ast = parseConstraintExpr(expr.trim(), decisions);
+  const ast = parseConstraintExpr(expr.trim(), decisions, values);
 
   /**
    * @param {string} decId
@@ -337,6 +338,11 @@ export function renderFormulaHast(expr, decisions) {
    * @returns {HastElementContent[]}
    */
   function renderAstTokens(node) {
+    if (isPlainObject(node.valueMeta) && typeof node.valueMeta.name === "string") {
+      const name = node.valueMeta.name;
+      const rawExpr = typeof node.valueMeta.expression === "string" ? node.valueMeta.expression : name;
+      return [buildAttrElement(name, `${name} = ${rawExpr}`, null)];
+    }
     if (isPlainObject(node.orderMeta)) {
       const decId = String(node.orderMeta.decisionId);
       const decDef = decisions[decId];
@@ -422,7 +428,7 @@ export function renderFormulaHast(expr, decisions) {
       if (!child) {
         throw new Error("CRITICAL: Invalid 'not' AST node in renderFormulaHast.");
       }
-      if (child.type === "atom") {
+      if (child.type === "atom" && !isPlainObject(child.valueMeta)) {
         return [buildAtomElement(String(child.decisionId), String(child.optionId), true)];
       }
       return [
@@ -441,6 +447,7 @@ export function renderFormulaHast(expr, decisions) {
       const needsParens =
         child.type !== "number" &&
         child.type !== "num_var" &&
+        !isPlainObject(child.valueMeta) &&
         !isPlainObject(child.attrMeta) &&
         !isAtomicOrderLinear(child) &&
         child.type !== "linear_mul";
@@ -458,11 +465,13 @@ export function renderFormulaHast(expr, decisions) {
       const lAtomic =
         node.left.type === "number" ||
         node.left.type === "num_var" ||
+        isPlainObject(node.left.valueMeta) ||
         isPlainObject(node.left.attrMeta) ||
         isAtomicOrderLinear(node.left);
       const rAtomic =
         node.right.type === "number" ||
         node.right.type === "num_var" ||
+        isPlainObject(node.right.valueMeta) ||
         isPlainObject(node.right.attrMeta) ||
         isAtomicOrderLinear(node.right);
       const left = lAtomic
@@ -486,6 +495,7 @@ export function renderFormulaHast(expr, decisions) {
       const opSym = node.type === "linear_add" ? "+" : "-";
       const needRParens =
         node.type === "linear_sub" &&
+        !isPlainObject(node.right.valueMeta) &&
         !isPlainObject(node.right.attrMeta) &&
         !isAtomicOrderLinear(node.right) &&
         (node.right.type === "linear_add" || node.right.type === "linear_sub");
@@ -559,10 +569,11 @@ export function renderFormulaHast(expr, decisions) {
  * Renders a boolean expression into an HTML string using `renderFormulaHast` and `rehype-stringify`.
  * @param {string} expr
  * @param {ValidatedMdoMetadata["decisions"]} decisions
+ * @param {Record<string, string>} [values]
  * @returns {string}
  */
-export function renderFormulaHtml(expr, decisions) {
-  const formulaEl = renderFormulaHast(expr, decisions);
+export function renderFormulaHtml(expr, decisions, values) {
+  const formulaEl = renderFormulaHast(expr, decisions, values);
   const serializer = unified().use(rehypeStringify);
   return String(serializer.stringify({ type: "root", children: [formulaEl] }));
 }
@@ -1815,7 +1826,7 @@ export function createMdoToHastHandlers(context) {
                 dataWhenPeekToggle: inlineId,
                 dataDecisionIds: (() => {
                   try {
-                    const ids = collectExpressionDecisionIds(parseConstraintExpr(residualExpr, metadata.decisions));
+                    const ids = collectExpressionDecisionIds(parseConstraintExpr(residualExpr, metadata.decisions, metadata.values));
                     return ids.length > 0 ? ids.join(",") : undefined;
                   } catch {
                     return undefined;
@@ -1831,7 +1842,7 @@ export function createMdoToHastHandlers(context) {
                   properties: { className: ["mdo-when-inline-prefix"] },
                   children: [{ type: "text", value: "? if " }],
                 },
-                renderFormulaHast(residualExpr, metadata.decisions),
+                renderFormulaHast(residualExpr, metadata.decisions, metadata.values),
               ],
             },
             {
@@ -2676,7 +2687,7 @@ function isContingentInlineWhenElement(node) {
  * @returns {number | null}
  */
 function extractNumericLiteral(node) {
-  if (!isPlainObject(node) || isPlainObject(node.attrMeta) || isPlainObject(node.orderMeta)) {
+  if (!isPlainObject(node) || isPlainObject(node.valueMeta) || isPlainObject(node.attrMeta) || isPlainObject(node.orderMeta)) {
     return null;
   }
   if (node.type === "number" && typeof node.value === "number" && Number.isFinite(node.value)) {
@@ -2825,11 +2836,12 @@ function extractNumericRange(node, decisions) {
  * Returns `null` for multi-decision or non-atomic expressions.
  * @param {string} expr
  * @param {ValidatedMdoMetadata["decisions"]} decisions
+ * @param {Record<string, string>} [values]
  * @returns {{ decisionId: string, optionId: string, isBoolFalse: boolean, isNumeric?: boolean, numericLabel?: string } | null}
  */
-function extractSimpleAtom(expr, decisions) {
+function extractSimpleAtom(expr, decisions, values) {
   try {
-    const ast = parseConstraintExpr(expr, decisions);
+    const ast = parseConstraintExpr(expr, decisions, values);
     if (ast.type === "atom") {
       const decId = String(ast.decisionId);
       const optId = String(ast.optionId);
@@ -2892,7 +2904,7 @@ function isAllSimpleSharedAtoms(expressions, sharedDecisionId, metadata) {
     return false;
   }
   return expressions.every((expr) => {
-    const atom = extractSimpleAtom(expr, metadata.decisions);
+    const atom = extractSimpleAtom(expr, metadata.decisions, metadata.values);
     return atom !== null && atom.decisionId === sharedDecisionId;
   });
 }
@@ -2916,7 +2928,7 @@ function isWhitespaceHastText(node) {
  */
 function formatCompactBranchLabel(expr, readable, sharedDecisionId, metadata) {
   if (sharedDecisionId) {
-    const atom = extractSimpleAtom(expr, metadata.decisions);
+    const atom = extractSimpleAtom(expr, metadata.decisions, metadata.values);
     if (atom && atom.decisionId === sharedDecisionId) {
       if (atom.isNumeric && atom.numericLabel) {
         return atom.numericLabel;
@@ -2940,11 +2952,12 @@ function formatCompactBranchLabel(expr, readable, sharedDecisionId, metadata) {
  * Collects unique decision IDs referenced by a `<When>` expression.
  * @param {string} expr
  * @param {Record<string, unknown>} decisions
+ * @param {Record<string, string>} [values]
  * @returns {string[]}
  */
-function getExprDecisionIds(expr, decisions) {
+function getExprDecisionIds(expr, decisions, values) {
   try {
-    return collectExpressionDecisionIds(parseConstraintExpr(expr, /** @type {any} */ (decisions)));
+    return collectExpressionDecisionIds(parseConstraintExpr(expr, /** @type {any} */ (decisions), values));
   } catch {
     return [];
   }
@@ -2969,9 +2982,9 @@ function buildWhenGroupElement(group, groupId, metadata, selections) {
     const expr = expressions[0];
     const readable = String(branch.properties?.dataReadable || expr);
     const branchId = `${groupId}:0`;
-    const rawSingleAtom = extractSimpleAtom(expr, metadata.decisions);
+    const rawSingleAtom = extractSimpleAtom(expr, metadata.decisions, metadata.values);
     const singleAtom = rawSingleAtom && !rawSingleAtom.isNumeric ? rawSingleAtom : null;
-    const branchDecisionIds = getExprDecisionIds(expr, metadata.decisions);
+    const branchDecisionIds = getExprDecisionIds(expr, metadata.decisions, metadata.values);
     const branchDecisionIdsAttr = branchDecisionIds.length > 0 ? branchDecisionIds.join(",") : undefined;
 
     /** @type {HastElement} */
@@ -3009,7 +3022,7 @@ function buildWhenGroupElement(group, groupId, metadata, selections) {
             dataWhenBranch: branchId,
             ariaExpanded: "false",
           },
-          children: [renderFormulaHast(expr, metadata.decisions)],
+          children: [renderFormulaHast(expr, metadata.decisions, metadata.values)],
         };
 
     return {
@@ -3084,7 +3097,7 @@ function buildWhenGroupElement(group, groupId, metadata, selections) {
     const expr = expressions[bIdx];
     const readable = String(branch.properties?.dataReadable || expr);
     const branchId = `${groupId}:${bIdx}`;
-    const branchDecisionIds = getExprDecisionIds(expr, metadata.decisions);
+    const branchDecisionIds = getExprDecisionIds(expr, metadata.decisions, metadata.values);
     for (const id of branchDecisionIds) groupDecisionIdSet.add(id);
     const branchDecisionIdsAttr = branchDecisionIds.length > 0 ? branchDecisionIds.join(",") : undefined;
 
@@ -3095,7 +3108,7 @@ function buildWhenGroupElement(group, groupId, metadata, selections) {
         groupInfo.sharedDecisionId,
         metadata
       );
-      const atom = extractSimpleAtom(expr, metadata.decisions);
+      const atom = extractSimpleAtom(expr, metadata.decisions, metadata.values);
       const branchOptionId =
         atom && atom.decisionId === groupInfo.sharedDecisionId ? atom.optionId : "";
       const isNegatedBool = Boolean(atom && atom.isBoolFalse);
@@ -3135,7 +3148,7 @@ function buildWhenGroupElement(group, groupId, metadata, selections) {
             properties: { className: ["mdo-when-branch-chevron"], ariaHidden: "true" },
             children: [buildStrokeSvg16(["m6 4.5 3.5 3.5L6 11.5"], "11", "1.7")],
           },
-          renderFormulaHast(expr, metadata.decisions),
+          renderFormulaHast(expr, metadata.decisions, metadata.values),
         ],
       });
     }
@@ -3245,7 +3258,7 @@ function buildInlineWhenGroupElement(group, groupId, groupInfo, metadata) {
       branch.properties?.dataResidualExpression || branch.properties?.dataExpression || ""
     );
     const branchId = `${groupId}:${bIdx}`;
-    const atom = extractSimpleAtom(expr, metadata.decisions);
+    const atom = extractSimpleAtom(expr, metadata.decisions, metadata.values);
     const optionId = atom && atom.decisionId === decisionId ? atom.optionId : "";
 
     previewPanels.push({

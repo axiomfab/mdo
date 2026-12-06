@@ -161,6 +161,7 @@ export interface MdoFrontmatterOffsets {
   decisions: Record<string, DecisionFieldOffsets>;
   constraintsBlock?: OffsetSpan;
   constraintItems: OffsetSpan[];
+  valuesBlock?: OffsetSpan;
   commentsBlock?: OffsetSpan;
   closingFenceStartOffset: number;
 }
@@ -244,6 +245,7 @@ export interface ValidatedMdoMetadata {
   title: string;
   version: string;
   decisions: Record<string, MdoDecisionConfig>;
+  values?: Record<string, string>;
   constraints: string[];
   comments?: MdoCommentEntry[];
 }

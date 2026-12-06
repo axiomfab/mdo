@@ -19,6 +19,7 @@ Documents must begin on line 1 with `---`, use 2-space indentation (tabs are for
 - `title` *(string, required)* — Human-readable document title.
 - `version` *(string, optional, default `"0.1.0"`)* — Document version string.
 - `decisions` *(object, required)* — Map of `<decisionId>` keys (matching `/^[a-z][a-z0-9_]*$/`) to decision definitions.
+- `values` *(object, optional)* — Map of named expression macro IDs (matching `/^[a-z][a-z0-9_]*$/`, disjoint from `decisions` keys and reserved keywords `sum`, `pos`, `before`, `after`, `next`, `adjacent`, `true`, `false`) to non-empty expression strings (or finite numbers). Macros may compose other `values` entries as an acyclic DAG (circular chains fail validation) and can be referenced by name across `constraints:`, `<Constraint>`, `<When>`, and `<Value>` (non-linear macros such as `sum(kcal) / people` are valid in `<Value>` and rejected in SAT/PB constraints and `<When>`).
 - `constraints` *(string[], optional)* — Boolean and Pseudo-Boolean (weighted linear) constraint expressions checked by the built-in DPLL+PB solver.
 - `comments` *(object[], optional)* — Inline review threads persisted directly in frontmatter.
 
@@ -71,6 +72,7 @@ Supported Pseudo-Boolean (weighted linear) operators over numeric weights, `0`/`
 - `<decisionId>.<item>.<attr>` (numeric scalar attribute of a `"permutation"` item, enabling position-weighted linear expressions like `pipeline.auth.risk * pipeline.auth.pos <= 6`)
 - `<decisionId>.<attr>` (expands to the weighted sum over `<decisionId>`'s options or `decisionId * attributes.<attr>` for numeric decisions)
 - `sum(<attr>)` (sums `<decisionId>.<attr>` across all decisions that define `attributes.<attr>`, including the sum across all $N$ items on participating `"permutation"` decisions)
+- `<valueId>` (expands a frontmatter `values.<valueId>` named expression macro in place while preserving its macro name in formatted constraint messages and UI formula chips)
 - `<=`, `<`, `>=`, `>`, `==`, `!=` (linear comparisons, composable inside `&&`, `||`, `=>`, `<=>`, `!`)
 
 Example:
