@@ -1191,4 +1191,117 @@ test("When & Value evaluators — cyclic vs linear next/adjacent, Held-Karp tour
   assert.equal(resolvedLegVal.value, 120);
 });
 
+test("When & Value evaluators — frontmatter values: named expression macros, readable formatting, cofactoring, and non-linear <Value> bounds (issue #82)", () => {
+  const macroMeta = validateMdoMetadata({
+    title: "Named Values Evaluator Spec",
+    decisions: {
+      tier: {
+        label: "Tier",
+        status: "open",
+        selected: null,
+        options: {
+          basic: { label: "Basic", attributes: { cost: 40 } },
+          pro: { label: "Pro", attributes: { cost: 100 } },
+        },
+      },
+      addons: {
+        label: "Add-ons",
+        type: "boolean",
+        status: "open",
+        selected: null,
+      },
+      seats: {
+        label: "Seats",
+        type: "integer",
+        status: "open",
+        selected: null,
+        min: 2,
+        max: 4,
+      },
+    },
+    values: {
+      addon_fee: "20 * addons",
+      total_cost: "tier.cost + addon_fee",
+      cost_per_seat: "total_cost / seats",
+      is_enterprise: "tier == pro && addons",
+    },
+    constraints: [
+      "total_cost <= 120",
+    ],
+  });
+
+  // 1. <When> modal truth and readable formatting preserve macro names
+  const contingentWhen = evaluateWhenExpression("total_cost >= 100", macroMeta);
+  assert.equal(contingentWhen.status, "unknown");
+  assert.equal(contingentWhen.readable, "total_cost ≥ 100");
+  assert.equal(contingentWhen.residualExpression, "total_cost >= 100");
+
+  const entailedWhen = evaluateWhenExpression("total_cost <= 120", macroMeta);
+  assert.equal(entailedWhen.status, "true");
+
+  const impossibleWhen = evaluateWhenExpression("total_cost > 120", macroMeta);
+  assert.equal(impossibleWhen.status, "false");
+
+  // Boolean macro & negation formatting
+  const boolWhen = evaluateWhenExpression("!is_enterprise", macroMeta);
+  assert.equal(boolWhen.status, "unknown");
+  assert.equal(boolWhen.readable, "not (is_enterprise)");
+
+  // 2. Branch group exhaustiveness with named macros
+  const group = analyzeWhenBranchGroup(["total_cost <= 60", "total_cost > 60"], macroMeta);
+  assert.equal(group.mutuallyExclusive, true);
+  assert.equal(group.exhaustive, true);
+  assert.equal(group.cardinality, "exactly_one");
+
+  // 3. Partial materialization cofactoring:
+  //    (a) When macro is untouched by fixedSelections, macro name stays intact!
+  const keepMacro = simplifyWhenExpression("seats >= 3 && total_cost <= 60", macroMeta, {
+    seats: 4,
+    tier: null,
+    addons: null,
+  });
+  assert.equal(keepMacro.result, "expr");
+  assert.equal(keepMacro.expression, "total_cost <= 60");
+
+  //    (b) When a decision inside the macro IS fixed, cofactoring eliminates it cleanly
+  const cofactorMacro = simplifyWhenExpression("total_cost <= 100", macroMeta, {
+    tier: "pro",
+    addons: null,
+    seats: null,
+  });
+  assert.equal(cofactorMacro.result, "expr");
+  assert.doesNotMatch(String(cofactorMacro.expression), /tier/);
+
+  // 4. <Value> evaluation with composed linear & non-linear macros:
+  //    total_cost ranges from 40 (basic + !addons) to 120 (pro + addons)
+  const totalOpen = evaluateValueExpression("total_cost", macroMeta);
+  assert.equal(totalOpen.status, "range");
+  assert.equal(totalOpen.min, 40);
+  assert.equal(totalOpen.max, 120);
+
+  //    cost_per_seat = total_cost / seats ranges from 40/4 = 10 to 120/2 = 60
+  const perSeatOpen = evaluateValueExpression("cost_per_seat", macroMeta);
+  assert.equal(perSeatOpen.status, "range");
+  assert.equal(perSeatOpen.min, 10);
+  assert.equal(perSeatOpen.max, 60);
+
+  //    Resolved scalar once all referenced decisions are selected
+  const perSeatResolved = evaluateValueExpression(
+    "cost_per_seat",
+    macroMeta,
+    { tier: "pro", addons: true, seats: 4 },
+    { format: "$0.00" }
+  );
+  assert.equal(perSeatResolved.status, "resolved");
+  assert.equal(perSeatResolved.value, 30);
+  assert.equal(perSeatResolved.formatted, "$30.00");
+
+  // 5. Rejects non-linear macro inside <When>
+  assert.throws(
+    () => evaluateWhenExpression("cost_per_seat <= 25", macroMeta),
+    /Named value 'cost_per_seat' contains non-linear arithmetic/
+  );
+});
+
+
 

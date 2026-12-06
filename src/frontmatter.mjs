@@ -478,6 +478,13 @@ function parseMappingEntryFromLine(
         endLine: entryLine.lineNumber,
       };
       offsets.constraintItems.push(...parsedScalar.inlineItemSpans);
+    } else if (childPath.length === 1 && rawKey === "values") {
+      offsets.valuesBlock = {
+        startOffset: entryLine.lineStartOffset,
+        endOffset: entryLine.lineEndOffset,
+        startLine: entryLine.lineNumber,
+        endLine: entryLine.lineNumber,
+      };
     } else if (childPath.length === 1 && rawKey === "comments") {
       offsets.commentsBlock = {
         startOffset: entryLine.lineStartOffset,
@@ -555,6 +562,8 @@ function parseMappingEntryFromLine(
     }
   } else if (childPath.length === 1 && rawKey === "constraints") {
     offsets.constraintsBlock = blockSpan;
+  } else if (childPath.length === 1 && rawKey === "values") {
+    offsets.valuesBlock = blockSpan;
   } else if (childPath.length === 1 && rawKey === "comments") {
     offsets.commentsBlock = blockSpan;
   }

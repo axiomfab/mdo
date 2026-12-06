@@ -6026,6 +6026,182 @@ test("cyclic permutations, next/adjacent predicates, and Boolean-indicator multi
   }
 });
 
+test("frontmatter values: named expression macros — CLI strict validation, stats, solve, interactive HTML, partial materialization, and full compile (issue #82)", () => {
+  const valuesDoc = `---
+title: "Roadtrip Budget with Named Values"
+version: "0.1.0"
+decisions:
+  city_order:
+    label: "City Route"
+    type: permutation
+    cyclic: true
+    status: open
+    selected: null
+    items:
+      rome:
+        label: "Rome"
+      florence:
+        label: "Florence"
+      venice:
+        label: "Venice"
+      milan:
+        label: "Milan"
+  nights:
+    label: "Nights"
+    type: integer
+    status: open
+    selected: null
+    min: 2
+    max: 4
+  hotel_tier:
+    label: "Hotel Tier"
+    status: open
+    selected: null
+    options:
+      budget:
+        label: "Budget"
+        attributes:
+          nightly: 80
+      luxury:
+        label: "Luxury"
+        attributes:
+          nightly: 200
+values:
+  tour_km: "10 * (city_order.rome adjacent city_order.florence) + 10 * (city_order.florence adjacent city_order.venice) + 10 * (city_order.venice adjacent city_order.milan) + 50 * (city_order.rome adjacent city_order.venice) + 50 * (city_order.florence adjacent city_order.milan) + 100 * (city_order.rome adjacent city_order.milan)"
+  km_per_night: "tour_km / nights"
+  lodging_total: "hotel_tier.nightly * nights"
+  is_short_tour: "tour_km <= 130"
+constraints:
+  - "tour_km <= 130"
+  - "is_short_tour => nights >= 2"
+---
+
+# Roadtrip Plan
+
+Route: <Decision id="city_order" /> for <Decision id="nights" /> nights at <Decision id="hotel_tier" />.
+
+Total distance: **<Value>tour_km</Value> km** (<Value expr="km_per_night" format="0.0" /> km/night), lodging: **<Value expr="lodging_total" format="$0" />**.
+
+<Constraint expr="hotel_tier == luxury => nights <= 3" />
+
+<When expr="tour_km == 120">
+Optimal 120 km loop selected!
+</When>
+
+<When expr="tour_km == 130">
+Standard 130 km loop selected!
+</When>
+`;
+
+  const parsed = parseMdoAst(valuesDoc);
+  assert.equal(parsed.constraintGraph.resolved.isSatisfiable, true);
+  assert.equal(parsed.metadata.values?.tour_km, "10 * (city_order.rome adjacent city_order.florence) + 10 * (city_order.florence adjacent city_order.venice) + 10 * (city_order.venice adjacent city_order.milan) + 50 * (city_order.rome adjacent city_order.venice) + 50 * (city_order.florence adjacent city_order.milan) + 100 * (city_order.rome adjacent city_order.milan)");
+
+  // 1. CLI validate --strict, stats, and solve
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "mdo-issue82-"));
+  try {
+    const docPath = path.join(tmpDir, "roadtrip.mdo");
+    fs.writeFileSync(docPath, valuesDoc, "utf8");
+
+    const valLogs = [];
+    runCli(["validate", docPath, "--strict"], { stdout: (m) => valLogs.push(m) });
+    assert.match(valLogs[0], /VALID:/);
+
+    const statsLogs = [];
+    runCli(["stats", docPath, "--json"], { stdout: (m) => statsLogs.push(m) });
+    const statsJson = JSON.parse(statsLogs[0]);
+    assert.ok(statsJson.feasibleCount.count > 0);
+
+    const solveLogs = [];
+    runCli(["solve", docPath, "--json"], { stdout: (m) => solveLogs.push(m) });
+    const solveJson = JSON.parse(solveLogs[0]);
+    assert.equal(solveJson.satisfiable, true);
+    assert.ok(Array.isArray(solveJson.assignment.city_order));
+
+    // 2. Interactive HTML VM renders macro name chips and constrained <Value> ranges
+    const html = renderInteractiveHtml(valuesDoc, { vscodeWebview: true });
+    const scriptMatch = html.match(/<script>([\s\S]*?)<\/script>/);
+    assert.ok(scriptMatch, "Expected inline runtime script");
+    const makeNode = (attrs = {}) => {
+      const map = new Map(Object.entries(attrs));
+      return {
+        innerHTML: "",
+        textContent: "",
+        style: {},
+        classList: { add: () => {}, remove: () => {}, toggle: () => {}, contains: () => false },
+        dataset: {},
+        disabled: false,
+        value: "",
+        getAttribute: (k) => (map.has(k) ? map.get(k) : null),
+        setAttribute: (k, v) => map.set(k, String(v)),
+        removeAttribute: (k) => map.delete(k),
+        getBoundingClientRect: () => ({ left: 20, right: 160, top: 40, bottom: 60, width: 140, height: 20 }),
+        querySelector: () => null,
+        querySelectorAll: () => [],
+        addEventListener: () => {},
+        focus: () => {},
+      };
+    };
+    const elements = new Map();
+    const getEl = (id) => {
+      if (!elements.has(id)) elements.set(id, makeNode({ id }));
+      return elements.get(id);
+    };
+    const ctx = vm.createContext({
+      console,
+      setTimeout,
+      clearTimeout,
+      acquireVsCodeApi: () => ({ postMessage: () => {} }),
+      document: {
+        getElementById: getEl,
+        querySelector: () => null,
+        querySelectorAll: () => [],
+        addEventListener: () => {},
+      },
+      window: { innerWidth: 1024, innerHeight: 768, location: { search: "" }, addEventListener: () => {} },
+    });
+    vm.runInContext(scriptMatch[1], ctx);
+    const previewHtml = getEl("pane-interactive").innerHTML;
+    // tour_km is constrained to [120, 130] (the 210 km cycle is pruned by `tour_km <= 130`)
+    assert.match(previewHtml, /120 – 130/);
+    // km_per_night = tour_km / nights -> [120/4, 130/2] = [30.0, 65.0]
+    assert.match(previewHtml, /30\.0 – 65\.0/);
+    // Macro name `tour_km` renders cleanly in <When> formula chip
+    assert.match(previewHtml, />tour_km<\/span>/);
+
+    // 3. Partial materialization: materializing `hotel_tier` simplifies `lodging_total` in frontmatter
+    //    while keeping `tour_km` and `km_per_night` intact, and the resulting .mdo re-parses cleanly!
+    const partial = materializeDecisions(valuesDoc, {
+      decisionIds: ["hotel_tier"],
+      overrides: { hotel_tier: "budget" },
+    });
+    assert.equal(partial.isFullyMaterialized, false);
+    assert.match(partial.output, /tour_km:/);
+    assert.match(partial.output, /km_per_night:/);
+    assert.match(partial.output, /lodging_total: "80 \* nights"/);
+    const reparsedPartial = parseMdoAst(partial.output);
+    assert.equal(reparsedPartial.constraintGraph.resolved.isSatisfiable, true);
+
+    // 4. Full compilation strips frontmatter values: and emits exact scalars and unwrapped <When>
+    const compiled = compileToMarkdown(valuesDoc, {
+      overrides: {
+        city_order: ["rome", "florence", "milan", "venice"],
+        nights: 3,
+        hotel_tier: "budget",
+      },
+      requireAllSelected: true,
+    });
+    assert.doesNotMatch(compiled, /^---/);
+    assert.doesNotMatch(compiled, /\bvalues:/);
+    assert.match(compiled, /Total distance: \*\*120 km\*\* \(40\.0 km\/night\), lodging: \*\*\$240\*\*/);
+    assert.match(compiled, /Optimal 120 km loop selected!/);
+    assert.doesNotMatch(compiled, /Standard 130 km loop selected!/);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+
 
 
 

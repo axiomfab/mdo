@@ -1119,13 +1119,15 @@ function buildPermutationItemAttrAst(decisionId, itemId, attrName, decisionDef, 
  * Internal recursive-descent parser supporting both boolean formulas and linear/PB expressions.
  * @param {string} expr
  * @param {Record<string, any>} decisions
- * @param {{ requireBoolean: boolean }} mode
+ * @param {{ requireBoolean: boolean, allowBooleanResult?: boolean, values?: Record<string, string>, visiting?: string[] }} mode
  * @returns {Record<string, unknown>}
  */
 function parseExprInternal(expr, decisions, mode) {
   if (!satIsPlainObject(decisions)) {
     throw new TypeError("CRITICAL: decisions must be a plain object.");
   }
+  const namedValues = satIsPlainObject(mode.values) ? mode.values : null;
+  const visiting = Array.isArray(mode.visiting) ? mode.visiting : [];
   const tokens = tokenizeConstraintExpr(expr);
   let pos = 0;
 
@@ -1397,6 +1399,11 @@ function parseExprInternal(expr, decisions, mode) {
           `CRITICAL: Boolean formulas cannot be compared with '${operator}' in constraint '${expr}'; use '<=>' for equivalence.`
         );
       }
+      if (hasNonLinearValueAst(left) || hasNonLinearValueAst(right)) {
+        throw new Error(
+          `CRITICAL: Non-linear arithmetic is not supported inside comparison '${operator}' in expression '${expr}'.`
+        );
+      }
       // Catch invalid literal 1-based position bounds (e.g., 0-indexed `pos == 0` or `pos == 99`)
       const leftIsItemPos = satIsPlainObject(left.orderMeta) && left.orderMeta.kind === "item_pos";
       const rightIsItemPos = satIsPlainObject(right.orderMeta) && right.orderMeta.kind === "item_pos";
@@ -1628,6 +1635,48 @@ function parseExprInternal(expr, decisions, mode) {
           expr
         );
       }
+      if (
+        namedValues &&
+        Object.prototype.hasOwnProperty.call(namedValues, decTok.value) &&
+        !Object.prototype.hasOwnProperty.call(decisions, decTok.value)
+      ) {
+        if (opTok && opTok.type === "DOT") {
+          throw new Error(
+            `CRITICAL: Named value '${decTok.value}' in expression '${expr}' does not support property access ('.').`
+          );
+        }
+        const cycleIdx = visiting.indexOf(decTok.value);
+        if (cycleIdx !== -1) {
+          const cyclePath = [...visiting.slice(cycleIdx), decTok.value];
+          throw new Error(
+            `CRITICAL: Circular reference detected in frontmatter values: ${cyclePath.join(" -> ")}.`
+          );
+        }
+        const rawMacroExpr = namedValues[decTok.value];
+        if (typeof rawMacroExpr !== "string" || !rawMacroExpr.trim()) {
+          throw new TypeError(
+            `CRITICAL: Named value '${decTok.value}' must be a non-empty expression string.`
+          );
+        }
+        const expanded = parseExprInternal(rawMacroExpr.trim(), decisions, {
+          requireBoolean: false,
+          allowBooleanResult: true,
+          values: namedValues,
+          visiting: [...visiting, decTok.value],
+        });
+        if (mode.requireBoolean && hasNonLinearValueAst(expanded)) {
+          throw new Error(
+            `CRITICAL: Named value '${decTok.value}' contains non-linear arithmetic and cannot be used in constraint '${expr}'.`
+          );
+        }
+        return {
+          ...expanded,
+          valueMeta: {
+            name: decTok.value,
+            expression: rawMacroExpr.trim(),
+          },
+        };
+      }
       const decisionDef = decisions[decTok.value];
       if (isPermutationDecision(decisionDef)) {
         if (!opTok || opTok.type !== "DOT") {
@@ -1759,11 +1808,12 @@ function parseExprInternal(expr, decisions, mode) {
   if (mode.requireBoolean) {
     assertBooleanNode(ast);
   } else if (
-    ast.type === "pb" ||
-    ast.type === "and" ||
-    ast.type === "or" ||
-    ast.type === "implies" ||
-    ast.type === "iff"
+    mode.allowBooleanResult !== true &&
+    (ast.type === "pb" ||
+      ast.type === "and" ||
+      ast.type === "or" ||
+      ast.type === "implies" ||
+      ast.type === "iff")
   ) {
     throw new Error(
       `CRITICAL: Objective expression '${expr}' must be a weighted linear sum (not a boolean comparison).`
@@ -1776,10 +1826,29 @@ function parseExprInternal(expr, decisions, mode) {
  * Parses a boolean or Pseudo-Boolean constraint expression into an AST and validates references.
  * @param {string} expr
  * @param {Record<string, any>} decisions
+ * @param {Record<string, string>} [values]
  * @returns {Record<string, unknown>}
  */
-export function parseConstraintExpr(expr, decisions) {
-  return parseExprInternal(expr, decisions, { requireBoolean: true });
+export function parseConstraintExpr(expr, decisions, values) {
+  return parseExprInternal(expr, decisions, { requireBoolean: true, values });
+}
+
+/**
+ * Parses a frontmatter `values:` named expression macro (allowing boolean, linear, or non-linear arithmetic)
+ * while validating all references and rejecting circular macro chains.
+ * @param {string} expr
+ * @param {Record<string, any>} decisions
+ * @param {Record<string, string>} [values]
+ * @param {string} [macroName]
+ * @returns {Record<string, unknown>}
+ */
+export function parseNamedValueExpr(expr, decisions, values, macroName) {
+  return parseExprInternal(expr, decisions, {
+    requireBoolean: false,
+    allowBooleanResult: true,
+    values,
+    visiting: macroName ? [macroName] : [],
+  });
 }
 
 /**
@@ -1787,10 +1856,11 @@ export function parseConstraintExpr(expr, decisions) {
  * and returns its AST and normalized linear representation.
  * @param {string} expr
  * @param {Record<string, any>} decisions
+ * @param {Record<string, string>} [values]
  * @returns {{ ast: Record<string, unknown>, linear: { constant: number, terms: Array<{ coeff: number, expr: Record<string, unknown> }> } }}
  */
-export function parseLinearExpr(expr, decisions) {
-  const ast = parseExprInternal(expr, decisions, { requireBoolean: false });
+export function parseLinearExpr(expr, decisions, values) {
+  const ast = parseExprInternal(expr, decisions, { requireBoolean: false, values });
   const linear = normalizeLinearAst(ast);
   return { ast, linear };
 }
@@ -1801,10 +1871,11 @@ export function parseLinearExpr(expr, decisions) {
  * non-linear multiplication or division is present).
  * @param {string} expr
  * @param {Record<string, any>} decisions
+ * @param {Record<string, string>} [values]
  * @returns {{ ast: Record<string, unknown>, linear: { constant: number, terms: Array<{ coeff: number, expr: Record<string, unknown> }> } | null }}
  */
-export function parseValueExpr(expr, decisions) {
-  const ast = parseExprInternal(expr, decisions, { requireBoolean: false });
+export function parseValueExpr(expr, decisions, values) {
+  const ast = parseExprInternal(expr, decisions, { requireBoolean: false, values });
   const linear = hasNonLinearValueAst(ast) ? null : normalizeLinearAst(ast);
   return { ast, linear };
 }
@@ -1887,6 +1958,7 @@ export function formatConstraintAst(ast, decisions) {
     return (
       n.type === "number" ||
       n.type === "num_var" ||
+      satIsPlainObject(n.valueMeta) ||
       satIsPlainObject(n.attrMeta) ||
       (satIsPlainObject(n.orderMeta) &&
         (n.orderMeta.kind === "item_pos" || n.orderMeta.kind === "item_attr"))
@@ -1899,6 +1971,9 @@ export function formatConstraintAst(ast, decisions) {
    * @returns {string}
    */
   function fmt(node, parentType) {
+    if (satIsPlainObject(node.valueMeta) && typeof node.valueMeta.name === "string") {
+      return node.valueMeta.name;
+    }
     if (satIsPlainObject(node.orderMeta)) {
       const decId = String(node.orderMeta.decisionId);
       const d = decisions[decId];
@@ -1976,7 +2051,7 @@ export function formatConstraintAst(ast, decisions) {
     }
     if (node.type === "not") {
       const child = /** @type {Record<string, unknown>} */ (node.child);
-      if (child.type === "atom") {
+      if (child.type === "atom" && !satIsPlainObject(child.valueMeta)) {
         const decId = /** @type {string} */ (child.decisionId);
         const optId = /** @type {string} */ (child.optionId);
         const d = decisions[decId];
@@ -2064,13 +2139,14 @@ export function formatConstraintAst(ast, decisions) {
  * Formats a boolean or PB constraint expression into human-readable prose using decision and option labels.
  * @param {string} expr
  * @param {Record<string, any>} decisions
+ * @param {Record<string, string>} [values]
  * @returns {string}
  */
-export function formatConstraintExpr(expr, decisions) {
+export function formatConstraintExpr(expr, decisions, values) {
   if (!satIsPlainObject(decisions)) {
     throw new TypeError("CRITICAL: decisions must be a plain object in formatConstraintExpr.");
   }
-  const ast = parseConstraintExpr(expr, decisions);
+  const ast = parseConstraintExpr(expr, decisions, values);
   return formatConstraintAst(ast, decisions);
 }
 
@@ -3030,9 +3106,12 @@ export function compileMdoClauses(metadata) {
   }
 
   const exprList = Array.isArray(metadata.constraints) ? metadata.constraints : [];
+  const namedValues = satIsPlainObject(metadata.values)
+    ? /** @type {Record<string, string>} */ (metadata.values)
+    : undefined;
   for (let idx = 0; idx < exprList.length; idx += 1) {
     const expr = exprList[idx];
-    const ast = parseConstraintExpr(expr, decisions);
+    const ast = parseConstraintExpr(expr, decisions, namedValues);
     const readable = formatConstraintAst(ast, decisions);
     if (!astContainsPb(ast)) {
       const clauses = astToCnfClauses(ast);
@@ -5882,7 +5961,11 @@ export function checkStrictPhiViability(metadata, whenGuards = [], options = {})
     const line = typeof entry.line === "number" ? entry.line : undefined;
     const lineTag = line !== undefined ? ` (line ${line})` : "";
 
-    const ast = parseConstraintExpr(expr, decisions);
+    const ast = parseConstraintExpr(
+      expr,
+      decisions,
+      satIsPlainObject(metadata.values) ? /** @type {Record<string, string>} */ (metadata.values) : undefined
+    );
     const posCompiled = compileAstConstraints(ast, "__strict_when_pos", decisions);
     const canBeTrue = solveSatAssignment(
       decisions,
@@ -6060,6 +6143,9 @@ export function countSatSolutions(metadata, options = {}) {
   const subCompiled = compileMdoClauses({
     decisions: constrainedDecisions,
     constraints: metadata.constraints || [],
+    ...(satIsPlainObject(metadata.values)
+      ? { values: /** @type {Record<string, string>} */ (metadata.values) }
+      : {}),
   });
   const subConstraints = [
     ...subCompiled.domainClauses,

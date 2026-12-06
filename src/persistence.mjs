@@ -10,6 +10,7 @@ import { formatCommentsYamlBlock } from "./frontmatter.mjs";
 import { computeConfidencePercentages, computePermutationConfidence, computeNumericConfidence } from "./schema.mjs";
 import {
   parseConstraintExpr,
+  parseNamedValueExpr,
   collectConstraintDecisionIds,
   isNumericDecision,
   isPermutationDecision,
@@ -22,6 +23,7 @@ import { resolveChoiceValue } from "./rehype-mdo.mjs";
 import {
   evaluateWhenExpression,
   simplifyWhenExpression,
+  simplifyNamedValueExpression,
   evaluateValueExpression,
 } from "./when-evaluator.mjs";
 
@@ -565,7 +567,7 @@ export function spliceCommentsUpdate(rawSource, comments, parsedAst) {
  * @returns {boolean}
  */
 function constraintReferencesMaterializedDecision(expr, metadata, targetSet) {
-  const ast = parseConstraintExpr(expr, metadata.decisions);
+  const ast = parseConstraintExpr(expr, metadata.decisions, metadata.values);
   for (const id of collectConstraintDecisionIds(ast)) {
     if (targetSet.has(id)) {
       return true;
@@ -1557,6 +1559,53 @@ export function spliceMaterializeDecisions(rawSource, options = {}) {
               newText: replacement,
             });
           }
+        }
+      }
+    }
+
+    const valuesBlock = frontmatterOffsets.valuesBlock;
+    if (valuesBlock && metadata.values && Object.keys(metadata.values).length > 0) {
+      /** @type {Record<string, string | number | string[] | null>} */
+      const fixedForValues = {};
+      for (const id of allIds) {
+        fixedForValues[id] = targetSet.has(id)
+          ? (resolved.effectiveSelections[id] ?? null)
+          : null;
+      }
+      let anyValueTouched = false;
+      /** @type {Array<[string, string]>} */
+      const nextValueEntries = [];
+      for (const [valId, valExpr] of Object.entries(metadata.values)) {
+        const valAst = parseNamedValueExpr(valExpr, metadata.decisions, metadata.values, valId);
+        const refs = collectConstraintDecisionIds(valAst);
+        const touchesTarget = refs.some((id) => targetSet.has(id));
+        if (!touchesTarget) {
+          nextValueEntries.push([valId, valExpr]);
+          continue;
+        }
+        anyValueTouched = true;
+        const simplified = simplifyNamedValueExpression(valExpr, metadata, fixedForValues, valId);
+        if (simplified.result === "expr" && typeof simplified.expression === "string") {
+          nextValueEntries.push([valId, simplified.expression]);
+        }
+      }
+      if (anyValueTouched) {
+        if (nextValueEntries.length === 0) {
+          edits.push({
+            startOffset: valuesBlock.startOffset,
+            endOffset: valuesBlock.endOffset,
+            newText: "",
+          });
+        } else {
+          const replacement =
+            `values:${eol}` +
+            nextValueEntries.map(([k, v]) => `  ${k}: ${JSON.stringify(v)}`).join(eol) +
+            eol;
+          edits.push({
+            startOffset: valuesBlock.startOffset,
+            endOffset: valuesBlock.endOffset,
+            newText: replacement,
+          });
         }
       }
     }

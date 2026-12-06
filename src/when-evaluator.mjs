@@ -6,6 +6,7 @@
 
 import {
   parseConstraintExpr,
+  parseNamedValueExpr,
   parseValueExpr,
   hasNonLinearValueAst,
   formatConstraintExpr,
@@ -48,6 +49,7 @@ const EXPR_PRECEDENCE = {
   linear_add: 6,
   linear_sub: 6,
   linear_mul: 7,
+  linear_div: 7,
   linear_neg: 8,
   not: 8,
   number: 9,
@@ -340,8 +342,8 @@ export function evaluateFormulaKleene(ast, selections) {
  */
 export function evaluateWhenExpression(expr, metadata, selections) {
   const validMeta = assertDecisionsMetadata(metadata, "evaluateWhenExpression");
-  const ast = parseConstraintExpr(expr, validMeta.decisions);
-  const readable = formatConstraintExpr(expr, validMeta.decisions);
+  const ast = parseConstraintExpr(expr, validMeta.decisions, validMeta.values);
+  const readable = formatConstraintExpr(expr, validMeta.decisions, validMeta.values);
   const referencedDecisions = collectExpressionDecisionIds(ast);
   const effective = normalizeSelectionMap(validMeta, selections, "evaluateWhenExpression");
   const pendingDecisions = referencedDecisions.filter((id) => effective[id] === null);
@@ -365,7 +367,7 @@ export function evaluateWhenExpression(expr, metadata, selections) {
     if (status === "unknown") {
       const reduced = reduceContingentAst(ast, validMeta, effective, baseConstraints, false);
       residualExpression = reduced.type === "const" ? expr.trim() : serializeBooleanAst(reduced);
-      residualReadable = formatConstraintExpr(residualExpression, validMeta.decisions);
+      residualReadable = formatConstraintExpr(residualExpression, validMeta.decisions, validMeta.values);
     }
     return {
       status,
@@ -401,7 +403,7 @@ export function evaluateWhenExpression(expr, metadata, selections) {
   if (status === "unknown") {
     const reduced = reduceContingentAst(ast, validMeta, effective, baseConstraints, true);
     residualExpression = reduced.type === "const" ? expr.trim() : serializeBooleanAst(reduced);
-    residualReadable = formatConstraintExpr(residualExpression, validMeta.decisions);
+    residualReadable = formatConstraintExpr(residualExpression, validMeta.decisions, validMeta.values);
   }
 
   return {
@@ -451,7 +453,7 @@ export function analyzeWhenBranchGroup(expressions, metadata, selections) {
     if (typeof expr !== "string" || !expr.trim()) {
       throw new TypeError(`CRITICAL: expressions[${i}] must be a non-empty string.`);
     }
-    const ast = parseConstraintExpr(expr, validMeta.decisions);
+    const ast = parseConstraintExpr(expr, validMeta.decisions, validMeta.values);
     asts.push(ast);
     const reduced = reduceContingentAst(ast, validMeta, effective, baseConstraints, baseSat.satisfiable);
     if (reduced.type !== "const") {
@@ -551,9 +553,10 @@ function hasAnyResolvedAtom(node, resolveAtom, resolveNum = () => null) {
  * @param {Record<string, unknown>} node
  * @param {(decisionId: string, optionId: string) => boolean | null} resolveAtom
  * @param {(decisionId: string) => number | null} [resolveNum]
+ * @param {boolean} [preserveValueMacros=false]
  * @returns {Record<string, unknown>}
  */
-function simplifyAstWithAtomResolver(node, resolveAtom, resolveNum = () => null) {
+function simplifyAstWithAtomResolver(node, resolveAtom, resolveNum = () => null, preserveValueMacros = false) {
   if (node.type === "perm_transition") {
     const val = resolveAtom(String(node.auxVar), "true");
     return typeof val === "boolean" ? { type: "const", value: val } : node;
@@ -597,6 +600,19 @@ function simplifyAstWithAtomResolver(node, resolveAtom, resolveNum = () => null)
       return { type: "pb", operator: String(node.operator), left: leftSimp, right: rightSimp };
     }
   }
+  if (isPlainObject(node.valueMeta)) {
+    if (!hasAnyResolvedAtom(node, resolveAtom, resolveNum)) {
+      return node;
+    }
+    if (preserveValueMacros) {
+      const { valueMeta: _ignored, ...innerNode } = node;
+      const innerSimplified = simplifyAstWithAtomResolver(innerNode, resolveAtom, resolveNum, false);
+      if (innerSimplified.type === "const" || innerSimplified.type === "number") {
+        return innerSimplified;
+      }
+      return node;
+    }
+  }
   if (isPlainObject(node.attrMeta) && !hasAnyResolvedAtom(node, resolveAtom, resolveNum)) {
     return node;
   }
@@ -619,7 +635,8 @@ function simplifyAstWithAtomResolver(node, resolveAtom, resolveNum = () => null)
     const child = simplifyAstWithAtomResolver(
       /** @type {Record<string, unknown>} */ (node.child),
       resolveAtom,
-      resolveNum
+      resolveNum,
+      preserveValueMacros
     );
     if (child.type === "const") {
       return { type: "const", value: !child.value };
@@ -634,7 +651,8 @@ function simplifyAstWithAtomResolver(node, resolveAtom, resolveNum = () => null)
     const child = simplifyAstWithAtomResolver(
       /** @type {Record<string, unknown>} */ (node.child),
       resolveAtom,
-      resolveNum
+      resolveNum,
+      preserveValueMacros
     );
     if (child.type === "const") {
       const v = child.value ? -1 : 0;
@@ -650,17 +668,20 @@ function simplifyAstWithAtomResolver(node, resolveAtom, resolveNum = () => null)
   if (
     node.type === "linear_add" ||
     node.type === "linear_sub" ||
-    node.type === "linear_mul"
+    node.type === "linear_mul" ||
+    node.type === "linear_div"
   ) {
     const rawLeft = simplifyAstWithAtomResolver(
       /** @type {Record<string, unknown>} */ (node.left),
       resolveAtom,
-      resolveNum
+      resolveNum,
+      preserveValueMacros
     );
     const rawRight = simplifyAstWithAtomResolver(
       /** @type {Record<string, unknown>} */ (node.right),
       resolveAtom,
-      resolveNum
+      resolveNum,
+      preserveValueMacros
     );
     const left =
       rawLeft.type === "const"
@@ -673,9 +694,20 @@ function simplifyAstWithAtomResolver(node, resolveAtom, resolveNum = () => null)
     if (left.type === "number" && right.type === "number") {
       const lv = Number(left.value);
       const rv = Number(right.value);
+      if (node.type === "linear_div") {
+        if (rv !== 0) {
+          const val = cleanComputedNumber(lv / rv);
+          return { type: "number", value: val, raw: String(val) };
+        }
+        return { type: "linear_div", left, right };
+      }
       const val =
         node.type === "linear_add" ? lv + rv : node.type === "linear_sub" ? lv - rv : lv * rv;
       return { type: "number", value: val, raw: String(val) };
+    }
+    if (node.type === "linear_div") {
+      if (right.type === "number" && Number(right.value) === 1) return left;
+      return { type: "linear_div", left, right };
     }
     if (node.type === "linear_mul") {
       if ((left.type === "number" && Number(left.value) === 0) || (right.type === "number" && Number(right.value) === 0)) {
@@ -698,12 +730,14 @@ function simplifyAstWithAtomResolver(node, resolveAtom, resolveNum = () => null)
     const rawLeft = simplifyAstWithAtomResolver(
       /** @type {Record<string, unknown>} */ (node.left),
       resolveAtom,
-      resolveNum
+      resolveNum,
+      preserveValueMacros
     );
     const rawRight = simplifyAstWithAtomResolver(
       /** @type {Record<string, unknown>} */ (node.right),
       resolveAtom,
-      resolveNum
+      resolveNum,
+      preserveValueMacros
     );
     const left =
       rawLeft.type === "const"
@@ -754,12 +788,14 @@ function simplifyAstWithAtomResolver(node, resolveAtom, resolveNum = () => null)
   const left = simplifyAstWithAtomResolver(
     /** @type {Record<string, unknown>} */ (node.left),
     resolveAtom,
-    resolveNum
+    resolveNum,
+    preserveValueMacros
   );
   const right = simplifyAstWithAtomResolver(
     /** @type {Record<string, unknown>} */ (node.right),
     resolveAtom,
-    resolveNum
+    resolveNum,
+    preserveValueMacros
   );
 
   if (node.type === "and") {
@@ -1208,7 +1244,8 @@ function reduceContingentAst(ast, validMeta, effective, baseClauses, isBaseSatis
   const cofactored = simplifyAstWithAtomResolver(
     ast,
     (decId, optId) => atomTruth.get(`${decId}:${optId}`) ?? null,
-    (decId) => (typeof effective[decId] === "number" ? effective[decId] : null)
+    (decId) => (typeof effective[decId] === "number" ? effective[decId] : null),
+    true
   );
   return simplifyDomainChains(cofactored, validMeta, effective, baseClauses, isBaseSatisfiable);
 }
@@ -1270,6 +1307,9 @@ function serializeBooleanAst(node) {
     );
   }
 
+  if (isPlainObject(node.valueMeta) && typeof node.valueMeta.name === "string") {
+    return node.valueMeta.name;
+  }
   if (isPlainObject(node.orderMeta)) {
     const decId = String(node.orderMeta.decisionId);
     if (node.orderMeta.kind === "precedence" || node.orderMeta.kind === "transition") {
@@ -1301,17 +1341,19 @@ function serializeBooleanAst(node) {
   }
   if (node.type === "not") {
     const child = /** @type {Record<string, unknown>} */ (node.child);
-    if (child.type === "atom") {
+    if (child.type === "atom" && !isPlainObject(child.valueMeta)) {
       return `${String(child.decisionId)} != ${String(child.optionId)}`;
     }
-    const childPrec = EXPR_PRECEDENCE[String(child.type)] ?? 0;
+    const childPrec = isPlainObject(child.valueMeta)
+      ? EXPR_PRECEDENCE.atom
+      : EXPR_PRECEDENCE[String(child.type)] ?? 0;
     const inner = serializeBooleanAst(child);
     return childPrec < EXPR_PRECEDENCE.not ? `!(${inner})` : `!${inner}`;
   }
   if (node.type === "linear_neg") {
     const child = /** @type {Record<string, unknown>} */ (node.child);
     const childPrec =
-      isPlainObject(child.attrMeta) || isAtomicOrderLinear(child) || child.type === "num_var"
+      isPlainObject(child.valueMeta) || isPlainObject(child.attrMeta) || isAtomicOrderLinear(child) || child.type === "num_var"
         ? EXPR_PRECEDENCE.number
         : EXPR_PRECEDENCE[String(child.type)] ?? 0;
     const inner = serializeBooleanAst(child);
@@ -1323,16 +1365,39 @@ function serializeBooleanAst(node) {
     const lAtomic =
       left.type === "number" ||
       left.type === "num_var" ||
+      isPlainObject(left.valueMeta) ||
       isPlainObject(left.attrMeta) ||
       isAtomicOrderLinear(left);
     const rAtomic =
       right.type === "number" ||
       right.type === "num_var" ||
+      isPlainObject(right.valueMeta) ||
       isPlainObject(right.attrMeta) ||
       isAtomicOrderLinear(right);
     const lStr = lAtomic ? serializeBooleanAst(left) : `(${serializeBooleanAst(left)})`;
     const rStr = rAtomic ? serializeBooleanAst(right) : `(${serializeBooleanAst(right)})`;
     return `${lStr} * ${rStr}`;
+  }
+  if (node.type === "linear_div") {
+    const left = /** @type {Record<string, unknown>} */ (node.left);
+    const right = /** @type {Record<string, unknown>} */ (node.right);
+    const lAtomic =
+      left.type === "number" ||
+      left.type === "num_var" ||
+      isPlainObject(left.valueMeta) ||
+      isPlainObject(left.attrMeta) ||
+      isAtomicOrderLinear(left) ||
+      left.type === "linear_mul" ||
+      left.type === "linear_div";
+    const rAtomic =
+      right.type === "number" ||
+      right.type === "num_var" ||
+      isPlainObject(right.valueMeta) ||
+      isPlainObject(right.attrMeta) ||
+      isAtomicOrderLinear(right);
+    const lStr = lAtomic ? serializeBooleanAst(left) : `(${serializeBooleanAst(left)})`;
+    const rStr = rAtomic ? serializeBooleanAst(right) : `(${serializeBooleanAst(right)})`;
+    return `${lStr} / ${rStr}`;
   }
   if (node.type === "linear_add" || node.type === "linear_sub") {
     const sym = node.type === "linear_add" ? "+" : "-";
@@ -1340,7 +1405,7 @@ function serializeBooleanAst(node) {
     const right = /** @type {Record<string, unknown>} */ (node.right);
     const lStr = serializeBooleanAst(left);
     const rPrec =
-      isPlainObject(right.attrMeta) || isAtomicOrderLinear(right) || right.type === "num_var"
+      isPlainObject(right.valueMeta) || isPlainObject(right.attrMeta) || isAtomicOrderLinear(right) || right.type === "num_var"
         ? EXPR_PRECEDENCE.number
         : EXPR_PRECEDENCE[String(right.type)] ?? 0;
     const needRParens =
@@ -1390,7 +1455,7 @@ function serializeBooleanAst(node) {
  */
 export function simplifyWhenExpression(expr, metadata, fixedSelections) {
   const validMeta = assertDecisionsMetadata(metadata, "simplifyWhenExpression");
-  const ast = parseConstraintExpr(expr, validMeta.decisions);
+  const ast = parseConstraintExpr(expr, validMeta.decisions, validMeta.values);
   if (!isPlainObject(fixedSelections)) {
     throw new TypeError("CRITICAL: simplifyWhenExpression requires a fixedSelections plain object.");
   }
@@ -2446,6 +2511,28 @@ function evaluateNonLinearValueBounds(
 }
 
 /**
+ * Cofactors a frontmatter `values:` named expression macro against `fixedSelections` during partial materialization.
+ * @param {string} expr
+ * @param {ValidatedMdoMetadata} metadata
+ * @param {Record<string, string | number | boolean | string[] | null>} fixedSelections
+ * @param {string} [macroName]
+ * @returns {{ result: "const_bool" | "expr", expression: string | null }}
+ */
+export function simplifyNamedValueExpression(expr, metadata, fixedSelections, macroName) {
+  const validMeta = assertDecisionsMetadata(metadata, "simplifyNamedValueExpression");
+  const ast = parseNamedValueExpr(expr, validMeta.decisions, validMeta.values, macroName);
+  if (!isPlainObject(fixedSelections)) {
+    throw new TypeError("CRITICAL: simplifyNamedValueExpression requires a fixedSelections plain object.");
+  }
+  const normalizedFixed = normalizeSelectionMap(validMeta, fixedSelections, "simplifyNamedValueExpression");
+  const simplified = cofactorBooleanAst(ast, normalizedFixed);
+  if (simplified.type === "const") {
+    return { result: "const_bool", expression: null };
+  }
+  return { result: "expr", expression: serializeBooleanAst(simplified) };
+}
+
+/**
  * Evaluates a `<Value>` arithmetic/attribute expression against `metadata` and current `selections`.
  * Returns an exact scalar when all participating decisions are resolved (or all remaining options
  * yield the same value), or a `[min, max]` range when participating decisions remain open.
@@ -2464,7 +2551,7 @@ export function evaluateValueExpression(expr, metadata, selections, options) {
     parseValueFormat(format);
   }
   const validMeta = assertDecisionsMetadata(metadata, "evaluateValueExpression");
-  const { ast, linear } = parseValueExpr(expr, validMeta.decisions);
+  const { ast, linear } = parseValueExpr(expr, validMeta.decisions, validMeta.values);
   const referencedDecisions = collectExpressionDecisionIds(ast);
   const rawEffective = normalizeSelectionMap(validMeta, selections, "evaluateValueExpression");
   const hasGlobalConstraints = Array.isArray(validMeta.constraints) && validMeta.constraints.length > 0;

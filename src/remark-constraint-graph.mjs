@@ -227,7 +227,7 @@ export function remarkConstraintGraph(options = {}) {
         const whenNode = /** @type {WhenNode} */ (node);
         let parsedWhenAst;
         try {
-          parsedWhenAst = parseConstraintExpr(whenNode.expression, validatedMeta.decisions);
+          parsedWhenAst = parseConstraintExpr(whenNode.expression, validatedMeta.decisions, validatedMeta.values);
         } catch (err) {
           const msg = err instanceof Error ? err.message.replace(/^CRITICAL:\s*/, "") : String(err);
           throw new Error(
@@ -242,7 +242,7 @@ export function remarkConstraintGraph(options = {}) {
         const valNode = /** @type {ValueNode} */ (node);
         let parsedValue;
         try {
-          parsedValue = parseValueExpr(valNode.expression, validatedMeta.decisions);
+          parsedValue = parseValueExpr(valNode.expression, validatedMeta.decisions, validatedMeta.values);
         } catch (err) {
           const msg = err instanceof Error ? err.message.replace(/^CRITICAL:\s*/, "") : String(err);
           throw new Error(
@@ -255,7 +255,7 @@ export function remarkConstraintGraph(options = {}) {
 
       if (node.type === "constraint") {
         const cNode = /** @type {ConstraintNode} */ (node);
-        const parsedAst = parseConstraintExpr(cNode.expression, validatedMeta.decisions);
+        const parsedAst = parseConstraintExpr(cNode.expression, validatedMeta.decisions, validatedMeta.values);
         addConstraintDecisionIds(parsedAst, referencedSet);
         astNodes.push({
           expression: cNode.expression,
@@ -276,7 +276,7 @@ export function remarkConstraintGraph(options = {}) {
       /** @type {ConstraintGraphAstNodeEntry[]} */
       const fmEntries = [];
       for (const expr of validatedMeta.constraints) {
-        const parsedAst = parseConstraintExpr(expr, validatedMeta.decisions);
+        const parsedAst = parseConstraintExpr(expr, validatedMeta.decisions, validatedMeta.values);
         addConstraintDecisionIds(parsedAst, referencedSet);
         fmEntries.push({
           expression: expr,

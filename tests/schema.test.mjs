@@ -1459,4 +1459,159 @@ test("validateMdoMetadata — supports optional boolean cyclic on permutation de
   );
 });
 
+test("validateMdoMetadata & resolveDecisionState — supports frontmatter values: named expression macros and rejects cycles/collisions/invalid defs (issue #82)", () => {
+  const baseDecisions = {
+    lang: {
+      label: "Language",
+      status: "open",
+      selected: null,
+      options: {
+        cpp: { label: "C++", attributes: { cost: 100 } },
+        rust: { label: "Rust", attributes: { cost: 60 } },
+      },
+    },
+    store: {
+      label: "Store",
+      status: "open",
+      selected: null,
+      options: {
+        rocksdb: { label: "RocksDB", attributes: { cost: 50 } },
+        sqlite: { label: "SQLite", attributes: { cost: 20 } },
+      },
+    },
+    people: {
+      label: "People",
+      type: "integer",
+      status: "open",
+      selected: null,
+      min: 2,
+      max: 5,
+    },
+  };
+
+  // Happy path: DAG composition (declaration order independent), numeric literal, boolean macro, non-linear Value macro
+  const validMeta = validateMdoMetadata({
+    title: "Named Values Spec",
+    decisions: baseDecisions,
+    values: {
+      total_cost: "subtotal + base_fee",
+      subtotal: "sum(cost)",
+      base_fee: 10,
+      cost_per_person: "total_cost / people",
+      is_premium: "lang == cpp && store == rocksdb",
+    },
+    constraints: [
+      "total_cost <= 140",
+      "!is_premium || people >= 3",
+    ],
+  });
+
+  assert.deepEqual(validMeta.values, {
+    total_cost: "subtotal + base_fee",
+    subtotal: "sum(cost)",
+    base_fee: "10",
+    cost_per_person: "total_cost / people",
+    is_premium: "lang == cpp && store == rocksdb",
+  });
+
+  // Constraint `total_cost <= 140` enforces sum(cost) + 10 <= 140 => sum(cost) <= 130, so cpp(100)+rocksdb(50)=150 is forbidden
+  const resolved = resolveDecisionState(validMeta, { lang: "cpp" });
+  assert.equal(resolved.isSatisfiable, true);
+  assert.equal(resolved.effectiveSelections.store, "sqlite");
+
+  // Empty values: {} is allowed and omitted
+  const emptyVals = validateMdoMetadata({
+    title: "Empty Values",
+    decisions: baseDecisions,
+    values: {},
+  });
+  assert.equal(emptyVals.values, undefined);
+
+  // Failure paths:
+  // 1. Non-object values
+  assert.throws(
+    () => validateMdoMetadata({ title: "Bad", decisions: baseDecisions, values: ["a"] }),
+    { name: "TypeError", message: /metadata\.values must be a plain object/ }
+  );
+
+  // 2. Invalid value ID
+  assert.throws(
+    () => validateMdoMetadata({ title: "Bad", decisions: baseDecisions, values: { "Bad-Id": "10" } }),
+    /Invalid value ID 'Bad-Id'/
+  );
+
+  // 3. Reserved identifier
+  for (const reserved of ["sum", "pos", "before", "after", "next", "adjacent", "true", "false"]) {
+    assert.throws(
+      () => validateMdoMetadata({ title: "Bad", decisions: baseDecisions, values: { [reserved]: "10" } }),
+      new RegExp(`reserved identifier '${reserved}'`)
+    );
+  }
+
+  // 4. Collision with decision ID
+  assert.throws(
+    () => validateMdoMetadata({ title: "Bad", decisions: baseDecisions, values: { lang: "10" } }),
+    /collides with existing decision ID 'lang'/
+  );
+
+  // 5. Invalid macro value types (empty string, boolean, null, NaN)
+  for (const badExpr of ["", "   ", true, null, Number.NaN, []]) {
+    assert.throws(
+      () => validateMdoMetadata({ title: "Bad", decisions: baseDecisions, values: { fee: badExpr } }),
+      { name: "TypeError", message: /metadata\.values\.fee must be a non-empty expression string or finite number/ }
+    );
+  }
+
+  // 6. Self-referential and mutual cycles
+  assert.throws(
+    () => validateMdoMetadata({ title: "Self Cycle", decisions: baseDecisions, values: { a: "a + 1" } }),
+    /Circular reference detected in frontmatter values: a -> a/
+  );
+  assert.throws(
+    () =>
+      validateMdoMetadata({
+        title: "Mutual Cycle",
+        decisions: baseDecisions,
+        values: { a: "b + 1", b: "c + 1", c: "a + 1" },
+      }),
+    /Circular reference detected in frontmatter values: a -> b -> c -> a/
+  );
+
+  // 7. Property access on named value rejected
+  assert.throws(
+    () =>
+      validateMdoMetadata({
+        title: "Dot Access",
+        decisions: baseDecisions,
+        values: { subtotal: "sum(cost)" },
+        constraints: ["subtotal.cost <= 100"],
+      }),
+    /Named value 'subtotal'.*does not support property access/
+  );
+
+  // 8. Non-linear macro used inside constraints rejected
+  assert.throws(
+    () =>
+      validateMdoMetadata({
+        title: "Non-linear in Constraint",
+        decisions: baseDecisions,
+        values: { cost_per_person: "sum(cost) / people" },
+        constraints: ["cost_per_person <= 50"],
+      }),
+    /Named value 'cost_per_person' contains non-linear arithmetic and cannot be used in constraint/
+  );
+
+  // 9. Non-linear comparison inside a values macro itself rejected
+  assert.throws(
+    () =>
+      validateMdoMetadata({
+        title: "Non-linear Comparison Macro",
+        decisions: baseDecisions,
+        values: { cheap_per_person: "sum(cost) / people <= 50" },
+      }),
+    /Non-linear arithmetic is not supported inside comparison/
+  );
+});
+
+
 

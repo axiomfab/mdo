@@ -664,8 +664,8 @@ function renderClientScript(initialPayload, browserRuntimeBundle, mcpAppRuntimeB
         ? parsedAst.constraintGraph.expressions
         : (parsedAst.metadata.constraints || []);
       for (const expr of exprs) {
-        if (formatConstraintExpr(expr, parsedAst.metadata.decisions) === msg) {
-          return renderFormulaHtml(expr, parsedAst.metadata.decisions);
+        if (formatConstraintExpr(expr, parsedAst.metadata.decisions, parsedAst.metadata.values) === msg) {
+          return renderFormulaHtml(expr, parsedAst.metadata.decisions, parsedAst.metadata.values);
         }
       }
       return escapeHtml(msg);
@@ -719,7 +719,7 @@ function renderClientScript(initialPayload, browserRuntimeBundle, mcpAppRuntimeB
       const nonExprConflicts = [];
       for (const reason of conflictReasons) {
         const matchedExpr = allExprs.find(
-          (expr) => formatConstraintExpr(expr, parsedAst.metadata.decisions) === reason
+          (expr) => formatConstraintExpr(expr, parsedAst.metadata.decisions, parsedAst.metadata.values) === reason
         );
         if (matchedExpr) {
           conflictingExprSet.add(matchedExpr);
@@ -767,7 +767,7 @@ function renderClientScript(initialPayload, browserRuntimeBundle, mcpAppRuntimeB
           effectExprs.map((expr) => {
             const isConflicting = conflictingExprSet.has(expr);
             return '<div class="' + (isConflicting ? "mdo-constraint-conflict-row rounded px-2 py-1.5" : "mdo-formula-row") + '">' +
-              renderFormulaHtml(expr, parsedAst.metadata.decisions) + "</div>";
+              renderFormulaHtml(expr, parsedAst.metadata.decisions, parsedAst.metadata.values) + "</div>";
           }).join("") +
           "</div></div>"
         : "";

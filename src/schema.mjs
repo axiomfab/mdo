@@ -4,6 +4,7 @@
 
 import {
   parseConstraintExpr,
+  parseNamedValueExpr,
   resolveMdoSatState,
   isNumericDecision,
   isPermutationDecision,
@@ -13,6 +14,16 @@ import {
 } from "./sat-solver.mjs";
 
 const ID_PATTERN = /^[a-z][a-z0-9_]*$/;
+const RESERVED_VALUE_IDS = new Set([
+  "sum",
+  "pos",
+  "before",
+  "after",
+  "next",
+  "adjacent",
+  "true",
+  "false",
+]);
 export const MIN_PERMUTATION_ITEMS = 2;
 export const MAX_PERMUTATION_ITEMS = 10;
 
@@ -82,6 +93,7 @@ export const MAX_PERMUTATION_ITEMS = 10;
  * @property {string} title
  * @property {string} version
  * @property {Record<string, MdoDecisionConfig>} decisions
+ * @property {Record<string, string>} [values]
  * @property {string[]} constraints
  * @property {Array<{ id: string, target: string, text: string, quote?: string, author?: string, resolved: boolean, created_at?: string }>} [comments]
  */
@@ -1129,6 +1141,55 @@ export function validateMdoMetadata(rawMetadata) {
     };
   }
 
+  /** @type {Record<string, string> | undefined} */
+  let namedValues = undefined;
+  if (rawMetadata.values !== undefined) {
+    if (!isPlainObject(rawMetadata.values)) {
+      throw new TypeError(
+        "CRITICAL: metadata.values must be a plain object mapping value IDs to expression strings or finite numbers."
+      );
+    }
+    /** @type {Record<string, string>} */
+    const collectedValues = {};
+    for (const [valueId, rawExpr] of Object.entries(rawMetadata.values)) {
+      if (!ID_PATTERN.test(valueId)) {
+        throw new Error(
+          `CRITICAL: Invalid value ID '${valueId}' in metadata.values; must match ${ID_PATTERN}.`
+        );
+      }
+      if (RESERVED_VALUE_IDS.has(valueId)) {
+        throw new Error(
+          `CRITICAL: metadata.values.${valueId} uses reserved identifier '${valueId}'.`
+        );
+      }
+      if (Object.prototype.hasOwnProperty.call(decisions, valueId)) {
+        throw new Error(
+          `CRITICAL: metadata.values.${valueId} collides with existing decision ID '${valueId}'.`
+        );
+      }
+      if (typeof rawExpr === "number") {
+        if (!Number.isFinite(rawExpr)) {
+          throw new TypeError(
+            `CRITICAL: metadata.values.${valueId} must be a non-empty expression string or finite number.`
+          );
+        }
+        collectedValues[valueId] = String(Object.is(rawExpr, -0) ? 0 : rawExpr);
+      } else if (typeof rawExpr === "string" && rawExpr.trim()) {
+        collectedValues[valueId] = rawExpr.trim();
+      } else {
+        throw new TypeError(
+          `CRITICAL: metadata.values.${valueId} must be a non-empty expression string or finite number.`
+        );
+      }
+    }
+    for (const [valueId, expr] of Object.entries(collectedValues)) {
+      parseNamedValueExpr(expr, decisions, collectedValues, valueId);
+    }
+    if (Object.keys(collectedValues).length > 0) {
+      namedValues = collectedValues;
+    }
+  }
+
   /** @type {string[]} */
   const constraints = [];
   if (rawMetadata.constraints !== undefined) {
@@ -1140,7 +1201,7 @@ export function validateMdoMetadata(rawMetadata) {
       if (typeof expr !== "string" || !expr.trim()) {
         throw new TypeError(`CRITICAL: metadata.constraints[${i}] must be a non-empty string.`);
       }
-      parseConstraintExpr(expr.trim(), decisions);
+      parseConstraintExpr(expr.trim(), decisions, namedValues);
       constraints.push(expr.trim());
     }
   }
@@ -1182,6 +1243,7 @@ export function validateMdoMetadata(rawMetadata) {
     title: rawMetadata.title.trim(),
     version,
     decisions,
+    ...(namedValues !== undefined ? { values: namedValues } : {}),
     constraints,
     ...(comments.length > 0 ? { comments } : {}),
   };
