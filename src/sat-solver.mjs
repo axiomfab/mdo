@@ -17,6 +17,10 @@ const LINEAR_NODE_TYPES = new Set([
 const ONE_HOT_DOMAIN_LIMIT = 32;
 const BIT_AUX_PREFIX = "__bit:";
 const PERM_ROW_PREFIX = "__perm:";
+const PERM_EDGE_PREFIX = "__edge:";
+const PERM_ADJ_PREFIX = "__adj:";
+const PERM_TEDGE_PREFIX = "__tedge:";
+const PERM_INFIX_OPS = new Set(["before", "after", "next", "adjacent"]);
 const POW2 = Array.from({ length: 32 }, (_, k) => 2 ** k);
 
 const COMPARISON_TOKENS = {
@@ -313,6 +317,43 @@ export function isPermutationDecision(decisionDef) {
 }
 
 /**
+ * Checks whether a permutation decision uses cyclic topology (`cyclic: true`).
+ * @param {unknown} decisionDef
+ * @returns {boolean}
+ */
+export function isCyclicPermutation(decisionDef) {
+  return isPermutationDecision(decisionDef) && decisionDef.cyclic === true;
+}
+
+/**
+ * Evaluates directed `next` or undirected `adjacent` over a resolved permutation `order` (`string[]`).
+ * Handles cyclic wrap-around `(N -> 1)` when `cyclic === true` and `N = 2` cyclic `adjacent` as Boolean `true`.
+ * @param {string[]} order
+ * @param {string} leftItemId
+ * @param {string} rightItemId
+ * @param {"next" | "adjacent"} operator
+ * @param {boolean} cyclic
+ * @returns {boolean | null}
+ */
+export function evalPermutationTransition(order, leftItemId, rightItemId, operator, cyclic) {
+  if (!Array.isArray(order) || order.length < 2) {
+    return null;
+  }
+  const idxA = order.indexOf(leftItemId);
+  const idxB = order.indexOf(rightItemId);
+  if (idxA < 0 || idxB < 0) {
+    return null;
+  }
+  const n = order.length;
+  const forwardNext = idxB === idxA + 1 || (cyclic && idxA === n - 1 && idxB === 0);
+  if (operator === "next") {
+    return forwardNext;
+  }
+  const backwardNext = idxA === idxB + 1 || (cyclic && idxB === n - 1 && idxA === 0);
+  return forwardNext || backwardNext;
+}
+
+/**
  * Checks whether `rawVal` is a valid permutation (`string[]`) of all defined `items` on `decisionDef`.
  * @param {unknown} decisionDef
  * @param {unknown} rawVal
@@ -440,6 +481,78 @@ export function parsePermRowId(rawId) {
     return null;
   }
   return { decisionId, itemId };
+}
+
+/**
+ * Builds the canonical lazy auxiliary variable name for a `next` or `adjacent` transition predicate.
+ * Undirected `adjacent` canonicalizes `(min(a,b), max(a,b))` so symmetric pairs share one variable.
+ * @param {string} decisionId
+ * @param {"next" | "adjacent"} operator
+ * @param {string} leftItemId
+ * @param {string} rightItemId
+ * @param {boolean} cyclic
+ * @returns {string}
+ */
+export function makePermEdgeAuxVar(decisionId, operator, leftItemId, rightItemId, cyclic) {
+  const cycTag = cyclic ? "c" : "l";
+  if (operator === "adjacent") {
+    const first = leftItemId < rightItemId ? leftItemId : rightItemId;
+    const second = leftItemId < rightItemId ? rightItemId : leftItemId;
+    return `${PERM_ADJ_PREFIX}${decisionId}:${cycTag}:${first}:${second}`;
+  }
+  return `${PERM_EDGE_PREFIX}${decisionId}:${cycTag}:${leftItemId}:${rightItemId}`;
+}
+
+/**
+ * Builds the slot-level Tseitin variable `t_{v,a,b,p}` for `pos(a) == p && pos(b) == next(p)`.
+ * @param {string} decisionId
+ * @param {string} leftItemId
+ * @param {string} rightItemId
+ * @param {boolean} cyclic
+ * @param {number} slotP
+ * @returns {string}
+ */
+function makePermSlotEdgeAuxVar(decisionId, leftItemId, rightItemId, cyclic, slotP) {
+  const cycTag = cyclic ? "c" : "l";
+  return `${PERM_TEDGE_PREFIX}${decisionId}:${cycTag}:${leftItemId}:${rightItemId}:${slotP}`;
+}
+
+/**
+ * Parses a lazy transition auxiliary variable (`__edge:...` or `__adj:...`), or returns `null`.
+ * @param {unknown} rawAux
+ * @returns {{ operator: "next" | "adjacent", decisionId: string, leftItemId: string, rightItemId: string, cyclic: boolean } | null}
+ */
+export function parsePermEdgeAuxVar(rawAux) {
+  if (typeof rawAux !== "string") {
+    return null;
+  }
+  /** @type {"next" | "adjacent" | null} */
+  let operator = null;
+  let rest = "";
+  if (rawAux.startsWith(PERM_EDGE_PREFIX)) {
+    operator = "next";
+    rest = rawAux.slice(PERM_EDGE_PREFIX.length);
+  } else if (rawAux.startsWith(PERM_ADJ_PREFIX)) {
+    operator = "adjacent";
+    rest = rawAux.slice(PERM_ADJ_PREFIX.length);
+  } else {
+    return null;
+  }
+  const parts = rest.split(":");
+  if (parts.length !== 4) {
+    return null;
+  }
+  const [decisionId, cycTag, leftItemId, rightItemId] = parts;
+  if (!decisionId || !leftItemId || !rightItemId || (cycTag !== "c" && cycTag !== "l")) {
+    return null;
+  }
+  return {
+    operator,
+    decisionId,
+    leftItemId,
+    rightItemId,
+    cyclic: cycTag === "c",
+  };
 }
 
 /**
@@ -1024,13 +1137,82 @@ function parseExprInternal(expr, decisions, mode) {
   };
 
   /**
+   * Extracts `{ coeffAst, boolAst }` when `node` is a Boolean `{0, 1}` indicator or a product/quotient
+   * of pure numeric constants and a Boolean `{0, 1}` indicator; returns `null` for multi-valued linear
+   * nodes (`num_var`, option/decision `attrMeta`, `.pos` `orderMeta`, `linear_add`, `linear_sub`, etc.).
+   * @param {Record<string, unknown>} node
+   * @returns {{ coeffAst: Record<string, unknown> | null, boolAst: Record<string, unknown> } | null}
+   */
+  function extractScaledBooleanFactor(node) {
+    if (!satIsPlainObject(node)) {
+      return null;
+    }
+    if (!isLinearOnlyAst(node)) {
+      return { coeffAst: null, boolAst: node };
+    }
+    if (satIsPlainObject(node.attrMeta) || satIsPlainObject(node.orderMeta)) {
+      return null;
+    }
+    if (node.type === "linear_neg") {
+      const inner = extractScaledBooleanFactor(/** @type {Record<string, unknown>} */ (node.child));
+      if (!inner) {
+        return null;
+      }
+      const coeffAst = inner.coeffAst
+        ? { type: "linear_neg", child: inner.coeffAst }
+        : { type: "number", value: -1, raw: "-1" };
+      return { coeffAst, boolAst: inner.boolAst };
+    }
+    if (node.type === "linear_mul") {
+      const lNode = /** @type {Record<string, unknown>} */ (node.left);
+      const rNode = /** @type {Record<string, unknown>} */ (node.right);
+      if (node.implicitUnitCoeff === true && !isLinearOnlyAst(rNode)) {
+        return { coeffAst: null, boolAst: rNode };
+      }
+      if (isPureNumericAst(lNode)) {
+        const r = extractScaledBooleanFactor(rNode);
+        if (!r) return null;
+        const coeffAst = r.coeffAst
+          ? { type: "linear_mul", left: lNode, right: r.coeffAst }
+          : lNode;
+        return { coeffAst, boolAst: r.boolAst };
+      }
+      if (isPureNumericAst(rNode)) {
+        const l = extractScaledBooleanFactor(lNode);
+        if (!l) return null;
+        const coeffAst = l.coeffAst
+          ? { type: "linear_mul", left: l.coeffAst, right: rNode }
+          : rNode;
+        return { coeffAst, boolAst: l.boolAst };
+      }
+      return null;
+    }
+    if (node.type === "linear_div") {
+      const lNode = /** @type {Record<string, unknown>} */ (node.left);
+      const rNode = /** @type {Record<string, unknown>} */ (node.right);
+      if (!isPureNumericAst(rNode)) {
+        return null;
+      }
+      const l = extractScaledBooleanFactor(lNode);
+      if (!l) {
+        return null;
+      }
+      const coeffAst = l.coeffAst
+        ? { type: "linear_div", left: l.coeffAst, right: rNode }
+        : { type: "linear_div", left: { type: "number", value: 1, raw: "1" }, right: rNode };
+      return { coeffAst, boolAst: l.boolAst };
+    }
+    return null;
+  }
+
+  /**
    * @param {Record<string, unknown>} node
    * @returns {void}
    */
   function assertNotBarePermItem(node) {
     if (satIsPlainObject(node) && node.type === "perm_item_ref") {
       throw new Error(
-        `CRITICAL: Item reference '${String(node.decisionId)}.${String(node.itemId)}' in constraint '${expr}' must be followed by '.pos', '.<attr>', 'before', or 'after'.`
+        `CRITICAL: Item reference '${String(node.decisionId)}.${String(node.itemId)}' in constraint '${expr}' must be followed by '.pos', '.<attr>', 'before', 'after', 'next', or 'adjacent'.`
       );
     }
   }
@@ -1106,12 +1288,12 @@ function parseExprInternal(expr, decisions, mode) {
     const opTok = peek();
 
     if (left.type === "perm_item_ref") {
-      if (!opTok || opTok.type !== "IDENT" || (opTok.value !== "before" && opTok.value !== "after")) {
+      if (!opTok || opTok.type !== "IDENT" || !PERM_INFIX_OPS.has(opTok.value)) {
         throw new Error(
-          `CRITICAL: Item reference '${String(left.decisionId)}.${String(left.itemId)}' in constraint '${expr}' must be followed by '.pos', '.<attr>', 'before', or 'after'.`
+          `CRITICAL: Item reference '${String(left.decisionId)}.${String(left.itemId)}' in constraint '${expr}' must be followed by '.pos', '.<attr>', 'before', 'after', 'next', or 'adjacent'.`
         );
       }
-      const opWord = /** @type {"before" | "after"} */ (consume().value);
+      const opWord = /** @type {"before" | "after" | "next" | "adjacent"} */ (consume().value);
       const right = parseSum();
       if (right.type !== "perm_item_ref") {
         throw new Error(
@@ -1122,7 +1304,7 @@ function parseExprInternal(expr, decisions, mode) {
       if (
         trailing &&
         (Object.prototype.hasOwnProperty.call(COMPARISON_TOKENS, trailing.type) ||
-          (trailing.type === "IDENT" && (trailing.value === "before" || trailing.value === "after")))
+          (trailing.type === "IDENT" && PERM_INFIX_OPS.has(trailing.value)))
       ) {
         throw new Error(
           `CRITICAL: Chained comparisons are not supported in constraint '${expr}'; combine comparisons with '&&'.`
@@ -1138,11 +1320,36 @@ function parseExprInternal(expr, decisions, mode) {
         );
       }
       if (leftItemId === rightItemId) {
+        const selfVerb =
+          opWord === "before" || opWord === "after"
+            ? `ordered '${opWord}' itself`
+            : `'${opWord}' to itself`;
         throw new Error(
-          `CRITICAL: Item '${leftDecId}.${leftItemId}' cannot be ordered '${opWord}' itself in constraint '${expr}'.`
+          `CRITICAL: Item '${leftDecId}.${leftItemId}' cannot be ${selfVerb} in constraint '${expr}'.`
         );
       }
       const decDef = decisions[leftDecId];
+      if (opWord === "next" || opWord === "adjacent") {
+        const cyclic = isCyclicPermutation(decDef);
+        const auxVar = makePermEdgeAuxVar(leftDecId, opWord, leftItemId, rightItemId, cyclic);
+        return {
+          type: "perm_transition",
+          operator: opWord,
+          decisionId: leftDecId,
+          leftItemId,
+          rightItemId,
+          cyclic,
+          auxVar,
+          orderMeta: {
+            kind: "transition",
+            operator: opWord,
+            decisionId: leftDecId,
+            leftItemId,
+            rightItemId,
+            cyclic,
+          },
+        };
+      }
       const leftPos = buildPermutationItemPosAst(leftDecId, leftItemId, decDef, expr);
       const rightPos = buildPermutationItemPosAst(rightDecId, rightItemId, decDef, expr);
       return {
@@ -1160,7 +1367,7 @@ function parseExprInternal(expr, decisions, mode) {
       };
     }
 
-    if (opTok && opTok.type === "IDENT" && (opTok.value === "before" || opTok.value === "after")) {
+    if (opTok && opTok.type === "IDENT" && PERM_INFIX_OPS.has(opTok.value)) {
       throw new Error(
         `CRITICAL: Operator '${opTok.value}' in constraint '${expr}' requires '<decisionId>.<itemId>' item references on both sides.`
       );
@@ -1175,7 +1382,7 @@ function parseExprInternal(expr, decisions, mode) {
       if (
         trailingCmp &&
         (Object.prototype.hasOwnProperty.call(COMPARISON_TOKENS, trailingCmp.type) ||
-          (trailingCmp.type === "IDENT" && (trailingCmp.value === "before" || trailingCmp.value === "after")))
+          (trailingCmp.type === "IDENT" && PERM_INFIX_OPS.has(trailingCmp.value)))
       ) {
         throw new Error(
           `CRITICAL: Chained comparisons are not supported in constraint '${expr}'; combine comparisons with '&&'.`
@@ -1240,10 +1447,45 @@ function parseExprInternal(expr, decisions, mode) {
       const right = parseUnary();
       assertNotBarePermItem(right);
       if (opTok.type === "STAR") {
-        if (!isPureNumericAst(left) && !isPureNumericAst(right) && mode.requireBoolean) {
-          throw new Error(
-            `CRITICAL: Non-linear multiplication is not supported in constraint '${expr}' (use '&&' for conjunctions).`
-          );
+        if (!isPureNumericAst(left) && !isPureNumericAst(right)) {
+          const lBool = extractScaledBooleanFactor(left);
+          const rBool = extractScaledBooleanFactor(right);
+          if (lBool && rBool) {
+            const combinedBool = {
+              type: "and",
+              left: lBool.boolAst,
+              right: rBool.boolAst,
+            };
+            const combinedCoeff =
+              lBool.coeffAst && rBool.coeffAst
+                ? { type: "linear_mul", left: lBool.coeffAst, right: rBool.coeffAst }
+                : (lBool.coeffAst || rBool.coeffAst);
+            left = combinedCoeff
+              ? { type: "linear_mul", left: combinedCoeff, right: combinedBool }
+              : {
+                  type: "linear_mul",
+                  left: { type: "number", value: 1, raw: "1" },
+                  right: combinedBool,
+                  implicitUnitCoeff: true,
+                };
+            continue;
+          }
+          if (mode.requireBoolean) {
+            throw new Error(
+              `CRITICAL: Non-linear multiplication is not supported in constraint '${expr}' (use '&&' for conjunctions).`
+            );
+          }
+        } else if (
+          left.type === "linear_mul" &&
+          left.implicitUnitCoeff === true &&
+          isPureNumericAst(right)
+        ) {
+          left = {
+            type: "linear_mul",
+            left: right,
+            right: /** @type {Record<string, unknown>} */ (left.right),
+          };
+          continue;
         }
         left = { type: "linear_mul", left, right };
       } else {
@@ -1590,6 +1832,12 @@ export function collectConstraintDecisionIds(astNode) {
     if (satIsPlainObject(node.orderMeta) && typeof node.orderMeta.decisionId === "string") {
       ids.add(node.orderMeta.decisionId);
     }
+    if (node.type === "perm_transition") {
+      if (typeof node.decisionId === "string") {
+        ids.add(node.decisionId);
+      }
+      return;
+    }
     if ((node.type === "atom" || node.type === "num_var") && typeof node.decisionId === "string") {
       const permInfo = parsePermRowId(node.decisionId);
       ids.add(permInfo ? permInfo.decisionId : node.decisionId);
@@ -1655,7 +1903,7 @@ export function formatConstraintAst(ast, decisions) {
       const decId = String(node.orderMeta.decisionId);
       const d = decisions[decId];
       const dLabel = d && typeof d.label === "string" && d.label.trim() ? d.label.trim() : decId;
-      if (node.orderMeta.kind === "precedence") {
+      if (node.orderMeta.kind === "precedence" || node.orderMeta.kind === "transition") {
         const lId = String(node.orderMeta.leftItemId);
         const rId = String(node.orderMeta.rightItemId);
         const opWord = String(node.orderMeta.operator);
@@ -1670,7 +1918,12 @@ export function formatConstraintAst(ast, decisions) {
             ? rItem.label.trim()
             : rId;
         const text = `${dLabel}: ${lLabel} ${opWord} ${rLabel}`;
-        return parentType !== null && parentType !== "pb" ? `(${text})` : text;
+        return parentType !== null &&
+          parentType !== "pb" &&
+          parentType !== "not" &&
+          parentType !== "linear_mul"
+          ? `(${text})`
+          : text;
       }
       if (node.orderMeta.kind === "item_pos") {
         const itemId = String(node.orderMeta.itemId);
@@ -1746,6 +1999,9 @@ export function formatConstraintAst(ast, decisions) {
     if (node.type === "linear_mul") {
       const left = /** @type {Record<string, unknown>} */ (node.left);
       const right = /** @type {Record<string, unknown>} */ (node.right);
+      if (node.implicitUnitCoeff === true) {
+        return fmt(right, parentType);
+      }
       const lAtomic = isAtomicLinearNode(left);
       const rAtomic = isAtomicLinearNode(right);
       const lStr = lAtomic ? fmt(left, "linear_mul") : `(${fmt(left, "linear_mul")})`;
@@ -2005,6 +2261,27 @@ export function normalizeLinearAst(node) {
       } else {
         simpleMap.set(key, { coeff: term.coeff, expr: e });
       }
+    } else if (e.type === "perm_transition" && typeof e.auxVar === "string") {
+      const key = `edge:${e.auxVar}`;
+      const prev = simpleMap.get(key);
+      if (prev) {
+        prev.coeff += term.coeff;
+      } else {
+        simpleMap.set(key, { coeff: term.coeff, expr: e });
+      }
+    } else if (
+      e.type === "not" &&
+      satIsPlainObject(e.child) &&
+      e.child.type === "perm_transition" &&
+      typeof e.child.auxVar === "string"
+    ) {
+      const key = `negedge:${e.child.auxVar}`;
+      const prev = simpleMap.get(key);
+      if (prev) {
+        prev.coeff += term.coeff;
+      } else {
+        simpleMap.set(key, { coeff: term.coeff, expr: e });
+      }
     } else {
       complexTerms.push({ coeff: term.coeff, expr: e });
     }
@@ -2038,6 +2315,9 @@ export function astToCnfClauses(ast) {
       throw new Error(
         "CRITICAL: Pseudo-Boolean expressions cannot be converted to pure CNF clauses; use compileAstConstraints()."
       );
+    }
+    if (node.type === "perm_transition") {
+      return { type: "aux", auxVar: String(node.auxVar) };
     }
     if (node.type === "atom" || node.type === "aux") {
       return node;
@@ -2301,11 +2581,21 @@ export function compileAstConstraints(ast, auxPrefix = "__aux", decisions) {
   }
 
   if (!astContainsPb(ast)) {
+    const cnfClauses = astToCnfClauses(ast);
+    /** @type {Set<string>} */
+    const pureAuxSet = new Set();
+    for (const c of cnfClauses) {
+      for (const lit of c) {
+        if (typeof lit.auxVar === "string") {
+          pureAuxSet.add(lit.auxVar);
+        }
+      }
+    }
     return {
-      clauses: astToCnfClauses(ast),
+      clauses: cnfClauses,
       pbConstraints: [],
       pbReified: [],
-      auxVars: [],
+      auxVars: Array.from(pureAuxSet),
     };
   }
 
@@ -2431,7 +2721,27 @@ export function compileAstConstraints(ast, auxPrefix = "__aux", decisions) {
         }
       } else {
         const expr = item.expr;
-        if (expr.type === "atom") {
+        if (expr.type === "perm_transition") {
+          const edgeAux = String(expr.auxVar);
+          registerAux(edgeAux);
+          compiledTerms.push({
+            coeff,
+            auxVar: edgeAux,
+            negated: false,
+          });
+        } else if (
+          expr.type === "not" &&
+          satIsPlainObject(expr.child) &&
+          expr.child.type === "perm_transition"
+        ) {
+          const edgeAux = String(expr.child.auxVar);
+          registerAux(edgeAux);
+          compiledTerms.push({
+            coeff,
+            auxVar: edgeAux,
+            negated: true,
+          });
+        } else if (expr.type === "atom") {
           compiledTerms.push({
             coeff,
             decisionId: String(expr.decisionId),
@@ -2505,6 +2815,11 @@ export function compileAstConstraints(ast, auxPrefix = "__aux", decisions) {
    * @returns {Record<string, unknown>}
    */
   function replacePbsWithAux(node) {
+    if (node.type === "perm_transition") {
+      const edgeAux = String(node.auxVar);
+      registerAux(edgeAux);
+      return { type: "aux", auxVar: edgeAux };
+    }
     if (node.type === "atom" || node.type === "aux") {
       return node;
     }
@@ -2757,10 +3072,26 @@ export function compileMdoClauses(metadata) {
 function evalSolverLiteral(lit, selections, aux = {}, viable) {
   if (lit.auxVar) {
     const val = aux[lit.auxVar];
-    if (val === null || val === undefined) {
-      return null;
+    if (val !== null && val !== undefined) {
+      return lit.negated ? !val : val;
     }
-    return lit.negated ? !val : val;
+    const edgeInfo = parsePermEdgeAuxVar(lit.auxVar);
+    if (edgeInfo) {
+      const permSel = selections[edgeInfo.decisionId];
+      if (Array.isArray(permSel)) {
+        const isTrue = evalPermutationTransition(
+          permSel,
+          edgeInfo.leftItemId,
+          edgeInfo.rightItemId,
+          edgeInfo.operator,
+          edgeInfo.cyclic
+        );
+        if (typeof isTrue === "boolean") {
+          return lit.negated ? !isTrue : isTrue;
+        }
+      }
+    }
+    return null;
   }
   const decId = /** @type {string} */ (lit.decisionId);
   const optId = /** @type {string} */ (lit.optionId);
@@ -3106,6 +3437,19 @@ export function evaluateConstraintAstKleene(ast, decisions, selections) {
    * @returns {boolean | null}
    */
   function evalNode(node) {
+    if (node.type === "perm_transition") {
+      const permSel = realSelections[String(node.decisionId)];
+      if (!Array.isArray(permSel)) {
+        return null;
+      }
+      return evalPermutationTransition(
+        permSel,
+        String(node.leftItemId),
+        String(node.rightItemId),
+        /** @type {"next" | "adjacent"} */ (node.operator),
+        Boolean(node.cyclic)
+      );
+    }
     if (node.type === "atom") {
       const sel = solverAssigned[String(node.decisionId)];
       return sel === null || sel === undefined ? null : String(sel) === String(node.optionId);
@@ -3288,6 +3632,96 @@ function preparePbSolverState(decisions, allConstraints, fixedSelections) {
   const { clauses, pbConstraints, pbReified, auxVars: rawAuxVars } = unpackConstraints(allConstraints);
   /** @type {Set<string>} */
   const auxVarSet = new Set(rawAuxVars);
+
+  // Lazily couple only referenced `adjacent` and `next` transition variables to the slot matrix `l_{v,i,p}`
+  for (const auxName of Array.from(auxVarSet)) {
+    const info = parsePermEdgeAuxVar(auxName);
+    if (!info || info.operator !== "adjacent") continue;
+    if (!Object.prototype.hasOwnProperty.call(decisions, info.decisionId)) continue;
+    const eAB = makePermEdgeAuxVar(
+      info.decisionId,
+      "next",
+      info.leftItemId,
+      info.rightItemId,
+      info.cyclic
+    );
+    const eBA = makePermEdgeAuxVar(
+      info.decisionId,
+      "next",
+      info.rightItemId,
+      info.leftItemId,
+      info.cyclic
+    );
+    auxVarSet.add(eAB);
+    auxVarSet.add(eBA);
+    clauses.push([{ auxVar: eAB, negated: true }, { auxVar: auxName, negated: false }]);
+    clauses.push([{ auxVar: eBA, negated: true }, { auxVar: auxName, negated: false }]);
+    clauses.push([
+      { auxVar: auxName, negated: true },
+      { auxVar: eAB, negated: false },
+      { auxVar: eBA, negated: false },
+    ]);
+  }
+
+  for (const auxName of Array.from(auxVarSet)) {
+    const info = parsePermEdgeAuxVar(auxName);
+    if (!info || info.operator !== "next") continue;
+    const dec = decisions[info.decisionId];
+    if (!isPermutationDecision(dec) || !satIsPlainObject(dec.items)) continue;
+    const count = Object.keys(dec.items).length;
+    if (count < 2) continue;
+    const rowA = makePermRowId(info.decisionId, info.leftItemId);
+    const rowB = makePermRowId(info.decisionId, info.rightItemId);
+    const maxStartSlot = info.cyclic ? count : count - 1;
+
+    if (maxStartSlot === 1) {
+      clauses.push([{ auxVar: auxName, negated: true }, { decisionId: rowA, optionId: "1", negated: false }]);
+      clauses.push([{ auxVar: auxName, negated: true }, { decisionId: rowB, optionId: "2", negated: false }]);
+      clauses.push([
+        { decisionId: rowA, optionId: "1", negated: true },
+        { decisionId: rowB, optionId: "2", negated: true },
+        { auxVar: auxName, negated: false },
+      ]);
+      continue;
+    }
+
+    /** @type {string[]} */
+    const tVars = [];
+    for (let p = 1; p <= maxStartSlot; p += 1) {
+      const nextP = (p % count) + 1;
+      const tVar = makePermSlotEdgeAuxVar(
+        info.decisionId,
+        info.leftItemId,
+        info.rightItemId,
+        info.cyclic,
+        p
+      );
+      auxVarSet.add(tVar);
+      tVars.push(tVar);
+      clauses.push([{ auxVar: tVar, negated: true }, { decisionId: rowA, optionId: String(p), negated: false }]);
+      clauses.push([{ auxVar: tVar, negated: true }, { decisionId: rowB, optionId: String(nextP), negated: false }]);
+      clauses.push([
+        { decisionId: rowA, optionId: String(p), negated: true },
+        { decisionId: rowB, optionId: String(nextP), negated: true },
+        { auxVar: tVar, negated: false },
+      ]);
+      clauses.push([{ auxVar: tVar, negated: true }, { auxVar: auxName, negated: false }]);
+    }
+    clauses.push([
+      { auxVar: auxName, negated: true },
+      ...tVars.map((tv) => ({ auxVar: tv, negated: false })),
+    ]);
+    if (!info.cyclic) {
+      clauses.push([
+        { auxVar: auxName, negated: true },
+        { decisionId: rowA, optionId: String(count), negated: true },
+      ]);
+      clauses.push([
+        { auxVar: auxName, negated: true },
+        { decisionId: rowB, optionId: "1", negated: true },
+      ]);
+    }
+  }
 
   // Discover which permutation decisions are referenced by active clauses or PB terms (lazy 0ms idle skip)
   /** @type {Set<string>} */
@@ -4495,6 +4929,8 @@ export function resolveMdoSatState(metadata, overrides = {}) {
     for (const lit of r.literals) {
       const p = parsePermRowId(lit.decisionId);
       if (p) referencedPermDecisionSet.add(p.decisionId);
+      const e = parsePermEdgeAuxVar(lit.auxVar);
+      if (e) referencedPermDecisionSet.add(e.decisionId);
     }
   }
   for (const pbRule of pbRules) {
@@ -4741,9 +5177,12 @@ export function resolveMdoSatState(metadata, overrides = {}) {
         new Set(
           rule.literals
             .map((l) => {
-              if (typeof l.decisionId !== "string") return null;
-              const perm = parsePermRowId(l.decisionId);
-              return perm ? perm.decisionId : l.decisionId;
+              if (typeof l.decisionId === "string") {
+                const perm = parsePermRowId(l.decisionId);
+                return perm ? perm.decisionId : l.decisionId;
+              }
+              const edge = parsePermEdgeAuxVar(l.auxVar);
+              return edge ? edge.decisionId : null;
             })
             .filter((id) => typeof id === "string" && Object.prototype.hasOwnProperty.call(decisions, id))
         )
@@ -4965,7 +5404,9 @@ export function evaluateOptionCandidate(metadata, currentSelections, decisionId,
     const touchesCandidate = rule.literals.some((l) => {
       if (l.decisionId === decisionId) return true;
       const perm = parsePermRowId(l.decisionId);
-      return Boolean(perm && perm.decisionId === decisionId);
+      if (perm && perm.decisionId === decisionId) return true;
+      const edge = parsePermEdgeAuxVar(l.auxVar);
+      return Boolean(edge && edge.decisionId === decisionId);
     });
     if (!touchesCandidate) continue;
     const allFalse = rule.literals.every((lit) => evalSolverLiteral(lit, testSelections) === false);
@@ -5367,6 +5808,8 @@ export function checkStrictPhiViability(metadata, whenGuards = [], options = {})
     for (const lit of r.literals) {
       const p = parsePermRowId(lit.decisionId);
       if (p) referencedPermDecisionSet.add(p.decisionId);
+      const e = parsePermEdgeAuxVar(lit.auxVar);
+      if (e) referencedPermDecisionSet.add(e.decisionId);
     }
   }
   for (const pbRule of pbRules) {
@@ -5577,6 +6020,8 @@ export function countSatSolutions(metadata, options = {}) {
       if (typeof lit.auxVar === "string") {
         const b = parseBitAuxVar(lit.auxVar);
         if (b) constrainedIds.add(b.decisionId);
+        const e = parsePermEdgeAuxVar(lit.auxVar);
+        if (e) constrainedIds.add(e.decisionId);
       }
     }
   }

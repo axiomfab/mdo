@@ -227,6 +227,7 @@ function renderClientScript(initialPayload, browserRuntimeBundle, mcpAppRuntimeB
       computeNumericConfidence,
       isNumericDecision,
       isPermutationDecision,
+      isCyclicPermutation,
       getDefaultSuggestedPermutation,
       getNumericDomainInfo,
       getNumericValueAtIndex,
@@ -812,6 +813,7 @@ function renderClientScript(initialPayload, browserRuntimeBundle, mcpAppRuntimeB
 
       if (isPermutationDecision(d)) {
         const permItems = d.items || {};
+        const isCyclic = isCyclicPermutation(d);
         const activeOrder = Array.isArray(activeOptId) ? activeOptId : null;
         const impliedOrder = resolved.impliedSelections && Array.isArray(resolved.impliedSelections[decisionId])
           ? resolved.impliedSelections[decisionId]
@@ -845,7 +847,8 @@ function renderClientScript(initialPayload, browserRuntimeBundle, mcpAppRuntimeB
               permPresets.map((preset) => {
                 const sig = preset.order.join(",");
                 const isCur = activeSig === sig;
-                const seqLabel = preset.order.map((id) => (permItems[id] ? permItems[id].label : id)).join(" → ");
+                const seqOrder = isCyclic && preset.order.length > 0 ? preset.order.concat([preset.order[0]]) : preset.order;
+                const seqLabel = seqOrder.map((id) => (permItems[id] ? permItems[id].label : id)).join(" → ");
                 return '<button type="button" data-decision-id="' + escapeHtml(decisionId) + '" data-perm-preset="' + escapeHtml(sig) + '" class="mdo-perm-popover-preset-row' + (isCur ? " mdo-perm-popover-preset-active" : "") + '"><span class="mdo-perm-popover-preset-seq">' + escapeHtml(seqLabel) + '</span>' + renderConfidencePillHtml(preset.percentage) + "</button>";
               }).join("") +
             "</div>"
@@ -864,8 +867,11 @@ function renderClientScript(initialPayload, browserRuntimeBundle, mcpAppRuntimeB
         if (typeof menu.setAttribute === "function") {
           menu.setAttribute("aria-label", d.label);
         }
+        const cyclicBadgeHtml = isCyclic
+          ? '<span class="mdo-perm-cyclic-badge" title="Cyclic permutation (wraps last item back to #1)">↻ Cyclic</span>'
+          : "";
         menu.innerHTML =
-          '<div class="mdo-popover-header"><span class="mdo-popover-title">' + escapeHtml(d.label) + "</span>" + clearBtnHtml + "</div>" +
+          '<div class="mdo-popover-header"><span class="mdo-popover-title">' + escapeHtml(d.label) + "</span>" + cyclicBadgeHtml + clearBtnHtml + "</div>" +
           rationaleHtml +
           conflictHtml +
           '<div class="mdo-numeric-body">' + statusLine + presetsHtml + "</div>" +

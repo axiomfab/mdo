@@ -13,6 +13,7 @@ import {
   collectConstraintDecisionIds,
   isNumericDecision,
   isPermutationDecision,
+  isCyclicPermutation,
   isValidPermutationSelection,
   getDefaultSuggestedPermutation,
   isNumericDecisionValueValid,
@@ -1275,7 +1276,8 @@ function buildDecisionRecordsSection(metadata, resolved, materializedIds, eol) {
       const permConf = computePermutationConfidence(dec);
       const chosenSig = optId.join(",");
       const matchedPreset = permConf ? permConf.find((p) => p.order.join(",") === chosenSig) : undefined;
-      const headerSequence = optId.map((itemId) => permItems[itemId]?.label || itemId).join(" → ");
+      const seqIds = isCyclicPermutation(dec) && optId.length > 0 ? [...optId, optId[0]] : optId;
+      const headerSequence = seqIds.map((itemId) => permItems[itemId]?.label || itemId).join(" → ");
       const orderedLines = optId.map((itemId, idx) => {
         const itemDef = permItems[itemId];
         const itemLine = formatRejectedAlternativeLine(itemDef, undefined).replace(/^  - /, `  ${idx + 1}. `);

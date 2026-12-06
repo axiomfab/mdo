@@ -876,3 +876,63 @@ test("spliceMaterializeDecisions — emits normalized Confidence in numeric Deci
   assert.match(mat.output, /### Decision — Batch Size: 64\n- \*\*Status:\*\* Locked\n- \*\*Domain:\*\* \[8, 16, 32, 64\]/);
 });
 
+test("spliceMaterializeDecisions — cyclic permutation Choice loop closure, partial When cofactoring, Value indicator product, and Decision Records (issue #81)", () => {
+  const src = [
+    "---",
+    'title: "Cyclic Tour Materialization"',
+    "decisions:",
+    "  travel_by_air:",
+    '    label: "Travel by Air"',
+    "    type: boolean",
+    "    status: locked",
+    "    selected: true",
+    "  city_order:",
+    '    label: "City Tour"',
+    "    type: permutation",
+    "    cyclic: true",
+    "    status: open",
+    "    selected: [florence, venice, milan, rome]",
+    "    items:",
+    '      rome: { label: "Rome" }',
+    '      florence: { label: "Florence" }',
+    '      venice: { label: "Venice" }',
+    '      milan: { label: "Milan" }',
+    "constraints:",
+    '  - "275 * travel_by_air * (city_order.rome adjacent city_order.florence) <= 900"',
+    "---",
+    "",
+    'Active loop: <Choice id="city_order" />.',
+    "",
+    'Leg cost: $<Value format="0.00">275 * travel_by_air * (city_order.rome adjacent city_order.florence)</Value>.',
+    "",
+    '<When expr="travel_by_air && (city_order.rome next city_order.florence)">',
+    "Rome wraps directly back to Florence on the return leg.",
+    "</When>",
+    "",
+  ].join("\n");
+
+  // 1. Partial materialization of locked travel_by_air=true cofactors <When> to `city_order.rome next city_order.florence`
+  const partial = spliceMaterializeDecisions(src, {
+    parsedAst: parseMdoAst(src),
+    onlyLocked: true,
+  });
+  assert.equal(partial.isFullyMaterialized, false);
+  assert.match(partial.output, /<When expr="city_order\.rome next city_order\.florence">/);
+
+  // 2. Full materialization unwraps the wrap-around <When>, materializes <Choice /> with loop closure,
+  //    resolves <Value> to 275.00, and formats the Decision Record header with loop closure
+  const full = spliceMaterializeDecisions(src, {
+    parsedAst: parseMdoAst(src),
+    onlyLocked: false,
+  });
+  assert.equal(full.isFullyMaterialized, true);
+  assert.match(full.output, /Active loop: Florence → Venice → Milan → Rome → Florence\./);
+  assert.match(full.output, /Leg cost: \$275\.00\./);
+  assert.match(full.output, /Rome wraps directly back to Florence on the return leg\./);
+  assert.match(
+    full.output,
+    /### Decision — City Tour: Florence → Venice → Milan → Rome → Florence/
+  );
+});
+
+

@@ -218,6 +218,7 @@ export interface MdoDecisionConfig {
   confidence?: Record<string, number> | PermutationConfidenceEntry[] | NumericConfidenceEntry[];
   options?: Record<string, MdoOptionConfig>;
   items?: Record<string, MdoOptionConfig>;
+  cyclic?: boolean;
   min?: number;
   max?: number;
   step?: number;

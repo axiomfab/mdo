@@ -17,9 +17,12 @@ import {
   resolveMdoSatState,
   isNumericDecision,
   isPermutationDecision,
+  isCyclicPermutation,
   isValidPermutationSelection,
+  evalPermutationTransition,
   makePermRowId,
   parsePermRowId,
+  parsePermEdgeAuxVar,
   getNumericDomainInfo,
   getNumericValueAtIndex,
   isNumericDecisionValueValid,
@@ -41,6 +44,7 @@ const EXPR_PRECEDENCE = {
   or: 3,
   and: 4,
   pb: 5,
+  perm_transition: 5,
   linear_add: 6,
   linear_sub: 6,
   linear_mul: 7,
@@ -182,6 +186,24 @@ export function evaluateFormulaKleene(ast, selections) {
    * @returns {boolean | null}
    */
   function evalNode(node) {
+    if (node.type === "perm_transition") {
+      const decId = String(node.decisionId);
+      const permSel = selections[decId];
+      if (permSel === null || permSel === undefined) {
+        return null;
+      }
+      if (!Array.isArray(permSel)) {
+        throw new TypeError(`CRITICAL: Selection for permutation '${decId}' must be an array or null.`);
+      }
+      return evalPermutationTransition(
+        permSel,
+        String(node.leftItemId),
+        String(node.rightItemId),
+        /** @type {"next" | "adjacent"} */ (node.operator),
+        Boolean(node.cyclic)
+      );
+    }
+
     if (node.type === "atom") {
       const decId = node.decisionId;
       const optId = node.optionId;
@@ -505,6 +527,9 @@ function hasAnyResolvedAtom(node, resolveAtom, resolveNum = () => null) {
   if (!isPlainObject(node)) {
     return false;
   }
+  if (node.type === "perm_transition") {
+    return resolveAtom(String(node.auxVar), "true") !== null;
+  }
   if (node.type === "atom") {
     return resolveAtom(String(node.decisionId), String(node.optionId)) !== null;
   }
@@ -529,6 +554,10 @@ function hasAnyResolvedAtom(node, resolveAtom, resolveNum = () => null) {
  * @returns {Record<string, unknown>}
  */
 function simplifyAstWithAtomResolver(node, resolveAtom, resolveNum = () => null) {
+  if (node.type === "perm_transition") {
+    const val = resolveAtom(String(node.auxVar), "true");
+    return typeof val === "boolean" ? { type: "const", value: val } : node;
+  }
   if (isPlainObject(node.orderMeta)) {
     if (node.orderMeta.kind === "item_attr") {
       return node;
@@ -867,6 +896,7 @@ function simplifyDomainChains(ast, validMeta, effective, baseClauses, isBaseSati
       node.type === "const" ||
       node.type === "atom" ||
       node.type === "pb" ||
+      node.type === "perm_transition" ||
       node.type === "number" ||
       node.type === "num_var"
     ) {
@@ -1052,6 +1082,13 @@ function reduceContingentAst(ast, validMeta, effective, baseClauses, isBaseSatis
    * @returns {void}
    */
   function collectAtoms(node) {
+    if (node.type === "perm_transition" && typeof node.auxVar === "string") {
+      const key = `${node.auxVar}:true`;
+      if (!atomMap.has(key)) {
+        atomMap.set(key, { decisionId: node.auxVar, optionId: "true" });
+      }
+      return;
+    }
     if (node.type === "atom" && typeof node.decisionId === "string" && typeof node.optionId === "string") {
       const key = `${node.decisionId}:${node.optionId}`;
       if (!atomMap.has(key)) {
@@ -1074,6 +1111,44 @@ function reduceContingentAst(ast, validMeta, effective, baseClauses, isBaseSatis
   /** @type {Map<string, boolean | null>} */
   const atomTruth = new Map();
   for (const [key, { decisionId, optionId }] of atomMap.entries()) {
+    const edgeInfo = parsePermEdgeAuxVar(decisionId);
+    if (edgeInfo) {
+      const permFixed = effective[edgeInfo.decisionId];
+      if (Array.isArray(permFixed)) {
+        atomTruth.set(
+          key,
+          evalPermutationTransition(
+            permFixed,
+            edgeInfo.leftItemId,
+            edgeInfo.rightItemId,
+            edgeInfo.operator,
+            edgeInfo.cyclic
+          )
+        );
+        continue;
+      }
+      if (!isBaseSatisfiable) {
+        atomTruth.set(key, null);
+        continue;
+      }
+      const canBeTrue = solveSatAssignment(
+        validMeta.decisions,
+        [...baseClauses, [{ auxVar: decisionId, negated: false }]],
+        effective
+      ).satisfiable;
+      if (!canBeTrue) {
+        atomTruth.set(key, false);
+        continue;
+      }
+      const canBeFalse = solveSatAssignment(
+        validMeta.decisions,
+        [...baseClauses, [{ auxVar: decisionId, negated: true }]],
+        effective
+      ).satisfiable;
+      atomTruth.set(key, !canBeFalse ? true : null);
+      continue;
+    }
+
     const permInfo = parsePermRowId(decisionId);
     if (permInfo) {
       const permFixed = effective[permInfo.decisionId];
@@ -1148,6 +1223,20 @@ function cofactorBooleanAst(node, fixedSelections) {
   return simplifyAstWithAtomResolver(
     node,
     (decId, optId) => {
+      const edgeInfo = parsePermEdgeAuxVar(decId);
+      if (edgeInfo) {
+        const permFixed = fixedSelections[edgeInfo.decisionId];
+        if (!Array.isArray(permFixed)) {
+          return null;
+        }
+        return evalPermutationTransition(
+          permFixed,
+          edgeInfo.leftItemId,
+          edgeInfo.rightItemId,
+          edgeInfo.operator,
+          edgeInfo.cyclic
+        );
+      }
       const permInfo = parsePermRowId(decId);
       if (permInfo) {
         const permFixed = fixedSelections[permInfo.decisionId];
@@ -1170,9 +1259,20 @@ function cofactorBooleanAst(node, fixedSelections) {
  * @returns {string}
  */
 function serializeBooleanAst(node) {
+  /**
+   * @param {Record<string, unknown>} n
+   * @returns {boolean}
+   */
+  function isAtomicOrderLinear(n) {
+    return (
+      isPlainObject(n.orderMeta) &&
+      (n.orderMeta.kind === "item_pos" || n.orderMeta.kind === "item_attr")
+    );
+  }
+
   if (isPlainObject(node.orderMeta)) {
     const decId = String(node.orderMeta.decisionId);
-    if (node.orderMeta.kind === "precedence") {
+    if (node.orderMeta.kind === "precedence" || node.orderMeta.kind === "transition") {
       return `${decId}.${String(node.orderMeta.leftItemId)} ${String(node.orderMeta.operator)} ${decId}.${String(node.orderMeta.rightItemId)}`;
     }
     if (node.orderMeta.kind === "item_pos") {
@@ -1211,7 +1311,7 @@ function serializeBooleanAst(node) {
   if (node.type === "linear_neg") {
     const child = /** @type {Record<string, unknown>} */ (node.child);
     const childPrec =
-      isPlainObject(child.attrMeta) || isPlainObject(child.orderMeta) || child.type === "num_var"
+      isPlainObject(child.attrMeta) || isAtomicOrderLinear(child) || child.type === "num_var"
         ? EXPR_PRECEDENCE.number
         : EXPR_PRECEDENCE[String(child.type)] ?? 0;
     const inner = serializeBooleanAst(child);
@@ -1224,12 +1324,12 @@ function serializeBooleanAst(node) {
       left.type === "number" ||
       left.type === "num_var" ||
       isPlainObject(left.attrMeta) ||
-      isPlainObject(left.orderMeta);
+      isAtomicOrderLinear(left);
     const rAtomic =
       right.type === "number" ||
       right.type === "num_var" ||
       isPlainObject(right.attrMeta) ||
-      isPlainObject(right.orderMeta);
+      isAtomicOrderLinear(right);
     const lStr = lAtomic ? serializeBooleanAst(left) : `(${serializeBooleanAst(left)})`;
     const rStr = rAtomic ? serializeBooleanAst(right) : `(${serializeBooleanAst(right)})`;
     return `${lStr} * ${rStr}`;
@@ -1240,7 +1340,7 @@ function serializeBooleanAst(node) {
     const right = /** @type {Record<string, unknown>} */ (node.right);
     const lStr = serializeBooleanAst(left);
     const rPrec =
-      isPlainObject(right.attrMeta) || isPlainObject(right.orderMeta) || right.type === "num_var"
+      isPlainObject(right.attrMeta) || isAtomicOrderLinear(right) || right.type === "num_var"
         ? EXPR_PRECEDENCE.number
         : EXPR_PRECEDENCE[String(right.type)] ?? 0;
     const needRParens =
@@ -1416,6 +1516,188 @@ export function formatValueNumber(num, format) {
 }
 
 /**
+ * Exact Held-Karp bitmask DP (`O(N^2 2^N)` for `N <= 10`) computing `[min, max]` bounds and witness
+ * permutations over slot weights `slotWeights[item][slot]` and directed transition weights `edgeWeights[a][b]`.
+ * When `wrapCyclic` is `true`, fixes slot 0 across viable starting items so wrap-around edge `(N -> 1)` is exact.
+ * @param {string[]} itemIds
+ * @param {Int32Array} slotAllowedMask
+ * @param {Float64Array[]} slotWeights
+ * @param {Float64Array[]} edgeWeights
+ * @param {boolean} wrapCyclic
+ * @returns {{ min: number, max: number, minPerm: string[], maxPerm: string[] } | null}
+ */
+function solveHeldKarpPermBounds(itemIds, slotAllowedMask, slotWeights, edgeWeights, wrapCyclic) {
+  const count = itemIds.length;
+  const stateCount = 1 << count;
+  const fullMask = stateCount - 1;
+
+  /** @type {number[][]} */
+  const masksByPopcount = Array.from({ length: count + 1 }, () => []);
+  for (let m = 1; m < stateCount; m += 1) {
+    let pop = 0;
+    let tmp = m;
+    while (tmp !== 0) {
+      tmp &= tmp - 1;
+      pop += 1;
+    }
+    masksByPopcount[pop].push(m);
+  }
+
+  /**
+   * @param {Int8Array} parent
+   * @param {number} lastItem
+   * @returns {string[]}
+   */
+  function reconstructPerm(parent, lastItem) {
+    /** @type {string[]} */
+    const perm = new Array(count);
+    let curMask = fullMask;
+    let curItem = lastItem;
+    for (let slot = count - 1; slot >= 0; slot -= 1) {
+      perm[slot] = itemIds[curItem];
+      const prevItem = parent[curMask * count + curItem];
+      curMask ^= 1 << curItem;
+      curItem = prevItem;
+    }
+    return perm;
+  }
+
+  /**
+   * @param {number} fixedStartIdx `-1` for linear / non-wrapping pass, or `0..count-1` for cyclic start anchor
+   * @returns {{ min: number, max: number, minPerm: string[], maxPerm: string[] } | null}
+   */
+  function runPass(fixedStartIdx) {
+    if (fixedStartIdx >= 0 && (slotAllowedMask[0] & (1 << fixedStartIdx)) === 0) {
+      return null;
+    }
+    const dpMin = new Float64Array(stateCount * count).fill(Infinity);
+    const dpMax = new Float64Array(stateCount * count).fill(-Infinity);
+    const parentMin = new Int8Array(stateCount * count).fill(-1);
+    const parentMax = new Int8Array(stateCount * count).fill(-1);
+
+    if (fixedStartIdx >= 0) {
+      const m0 = 1 << fixedStartIdx;
+      const st0 = m0 * count + fixedStartIdx;
+      dpMin[st0] = slotWeights[fixedStartIdx][0];
+      dpMax[st0] = slotWeights[fixedStartIdx][0];
+    } else {
+      for (let s = 0; s < count; s += 1) {
+        if ((slotAllowedMask[0] & (1 << s)) !== 0) {
+          const m0 = 1 << s;
+          const st0 = m0 * count + s;
+          dpMin[st0] = slotWeights[s][0];
+          dpMax[st0] = slotWeights[s][0];
+        }
+      }
+    }
+
+    const startBit = fixedStartIdx >= 0 ? 1 << fixedStartIdx : 0;
+    for (let slot = 1; slot < count; slot += 1) {
+      const allowedAtSlot = slotAllowedMask[slot];
+      if (allowedAtSlot === 0) {
+        return null;
+      }
+      const masks = masksByPopcount[slot];
+      for (let mIdx = 0; mIdx < masks.length; mIdx += 1) {
+        const mask = masks[mIdx];
+        if (startBit !== 0 && (mask & startBit) === 0) continue;
+        const availBase = allowedAtSlot & ~mask;
+        if (availBase === 0) continue;
+
+        let prevBits = mask;
+        while (prevBits !== 0) {
+          const prevLsb = prevBits & -prevBits;
+          prevBits ^= prevLsb;
+          const prevIdx = 31 - Math.clz32(prevLsb);
+          const curState = mask * count + prevIdx;
+          const cMin = dpMin[curState];
+          const cMax = dpMax[curState];
+          if (cMin === Infinity && cMax === -Infinity) continue;
+
+          let avail = availBase;
+          while (avail !== 0) {
+            const nextLsb = avail & -avail;
+            avail ^= nextLsb;
+            const nextIdx = 31 - Math.clz32(nextLsb);
+            const nextMask = mask | nextLsb;
+            const nextState = nextMask * count + nextIdx;
+            const stepW = slotWeights[nextIdx][slot] + edgeWeights[prevIdx][nextIdx];
+            if (cMin !== Infinity && cMin + stepW < dpMin[nextState]) {
+              dpMin[nextState] = cMin + stepW;
+              parentMin[nextState] = prevIdx;
+            }
+            if (cMax !== -Infinity && cMax + stepW > dpMax[nextState]) {
+              dpMax[nextState] = cMax + stepW;
+              parentMax[nextState] = prevIdx;
+            }
+          }
+        }
+      }
+    }
+
+    let bestMin = Infinity;
+    let bestMax = -Infinity;
+    let bestMinLast = -1;
+    let bestMaxLast = -1;
+    for (let lastIdx = 0; lastIdx < count; lastIdx += 1) {
+      if (fixedStartIdx >= 0 && lastIdx === fixedStartIdx) continue;
+      const endState = fullMask * count + lastIdx;
+      const wrapW = fixedStartIdx >= 0 ? edgeWeights[lastIdx][fixedStartIdx] : 0;
+      if (dpMin[endState] !== Infinity && dpMin[endState] + wrapW < bestMin) {
+        bestMin = dpMin[endState] + wrapW;
+        bestMinLast = lastIdx;
+      }
+      if (dpMax[endState] !== -Infinity && dpMax[endState] + wrapW > bestMax) {
+        bestMax = dpMax[endState] + wrapW;
+        bestMaxLast = lastIdx;
+      }
+    }
+
+    if (bestMinLast < 0 || bestMaxLast < 0) {
+      return null;
+    }
+    return {
+      min: bestMin,
+      max: bestMax,
+      minPerm: reconstructPerm(parentMin, bestMinLast),
+      maxPerm: reconstructPerm(parentMax, bestMaxLast),
+    };
+  }
+
+  if (!wrapCyclic) {
+    return runPass(-1);
+  }
+
+  let globalMin = Infinity;
+  let globalMax = -Infinity;
+  /** @type {string[] | null} */
+  let globalMinPerm = null;
+  /** @type {string[] | null} */
+  let globalMaxPerm = null;
+  for (let s = 0; s < count; s += 1) {
+    const res = runPass(s);
+    if (!res) continue;
+    if (res.min < globalMin) {
+      globalMin = res.min;
+      globalMinPerm = res.minPerm;
+    }
+    if (res.max > globalMax) {
+      globalMax = res.max;
+      globalMaxPerm = res.maxPerm;
+    }
+  }
+  if (!globalMinPerm || !globalMaxPerm) {
+    return null;
+  }
+  return {
+    min: globalMin,
+    max: globalMax,
+    minPerm: globalMinPerm,
+    maxPerm: globalMaxPerm,
+  };
+}
+
+/**
  * Evaluates a normalized linear `{ constant, terms }` expression into `{ min, max }`
  * given `validMeta`, `effective` selections, and optional `satResolved` bounds.
  * @param {{ constant: number, terms: Array<{ coeff: number, expr: Record<string, unknown> }> }} linear
@@ -1429,9 +1711,44 @@ function evaluateLinearBounds(linear, validMeta, effective, satResolved) {
   const singleDecTerms = new Map();
   /** @type {Array<{ coeff: number, expr: Record<string, unknown> }>} */
   const multiDecTerms = [];
+  /** @type {Array<{ coeff: number, expr: Record<string, unknown> }>} */
+  const allPendingTerms = [];
 
+  let baseConst = linear.constant;
+
+  // Cofactor fixed selections out of Boolean-indicator products first so single-open-decision terms
+  // (e.g. `275 * travel_by_air * (city_order.rome adjacent city_order.florence)` once `travel_by_air` is chosen)
+  // fold directly into `singleDecTerms` and Held-Karp DP.
   for (const term of linear.terms) {
-    const decIds = collectConstraintDecisionIds(term.expr);
+    if (term.coeff === 0) continue;
+    if (term.expr.type === "num_var") {
+      const decId = String(term.expr.decisionId);
+      const fixedNum = effective[decId];
+      if (typeof fixedNum === "number") {
+        baseConst += term.coeff * fixedNum;
+        continue;
+      }
+      let list = singleDecTerms.get(decId);
+      if (!list) {
+        list = [];
+        singleDecTerms.set(decId, list);
+      }
+      list.push(term);
+      allPendingTerms.push(term);
+      continue;
+    }
+
+    const simp = cofactorBooleanAst(term.expr, effective);
+    if (simp.type === "const") {
+      if (simp.value === true) {
+        baseConst += term.coeff;
+      }
+      continue;
+    }
+
+    const cofactoredTerm = { coeff: term.coeff, expr: simp };
+    allPendingTerms.push(cofactoredTerm);
+    const decIds = collectConstraintDecisionIds(simp);
     if (decIds.length === 1) {
       const decId = decIds[0];
       let list = singleDecTerms.get(decId);
@@ -1439,14 +1756,14 @@ function evaluateLinearBounds(linear, validMeta, effective, satResolved) {
         list = [];
         singleDecTerms.set(decId, list);
       }
-      list.push(term);
+      list.push(cofactoredTerm);
     } else {
-      multiDecTerms.push(term);
+      multiDecTerms.push(cofactoredTerm);
     }
   }
 
   /**
-   * Evaluates a list of linear terms at a candidate selection map where `decId` is fixed.
+   * Evaluates a list of linear terms at a candidate selection map.
    * @param {Array<{ coeff: number, expr: Record<string, unknown> }>} terms
    * @param {Record<string, string | number | string[] | null>} candidateSel
    * @returns {number}
@@ -1466,16 +1783,170 @@ function evaluateLinearBounds(linear, validMeta, effective, satResolved) {
     return sum;
   }
 
-  let minVal = linear.constant;
-  let maxVal = linear.constant;
+  /** @type {Array<unknown> | null} */
+  let cachedBaseConstraints = null;
+  const getBaseConstraints = () => {
+    if (!cachedBaseConstraints) {
+      const { domainClauses, constraintRules, pbRules } = compileMdoClauses(validMeta);
+      cachedBaseConstraints = [
+        ...domainClauses,
+        ...constraintRules.map((r) => r.literals),
+        ...pbRules,
+      ];
+    }
+    return cachedBaseConstraints;
+  };
+
+  /**
+   * Tightens `[loFloat, hiFloat]` for `terms` over `Phi /\ effective` via witness-guided PB binary search.
+   * @param {Array<{ coeff: number, expr: Record<string, unknown> }>} terms
+   * @param {number} loFloat
+   * @param {number} hiFloat
+   * @param {boolean} needMin
+   * @param {boolean} needMax
+   * @returns {{ min: number, max: number }}
+   */
+  function tightenViaPbBinarySearch(terms, loFloat, hiFloat, needMin, needMax) {
+    if ((!needMin && !needMax) || hiFloat - loFloat <= 1e-11 || terms.length === 0) {
+      return { min: loFloat, max: hiFloat };
+    }
+    if (satResolved && !satResolved.isSatisfiable) {
+      return { min: loFloat, max: hiFloat };
+    }
+
+    let scale = 1;
+    for (let d = 0; d <= 6; d += 1) {
+      const candScale = 10 ** d;
+      let allInt = true;
+      for (const t of terms) {
+        const scaledCoeff = t.coeff * candScale;
+        if (Math.abs(scaledCoeff - Math.round(scaledCoeff)) > 1e-7) {
+          allInt = false;
+          break;
+        }
+        if (t.expr.type === "num_var" && isPlainObject(t.expr.domain)) {
+          const stepOrMin =
+            typeof t.expr.domain.step === "number" ? t.expr.domain.step : Number(t.expr.domain.min);
+          if (Math.abs(scaledCoeff * stepOrMin - Math.round(scaledCoeff * stepOrMin)) > 1e-7) {
+            allInt = false;
+            break;
+          }
+        }
+      }
+      scale = candScale;
+      if (allInt) break;
+    }
+
+    const loInt = Math.round(loFloat * scale);
+    const hiInt = Math.round(hiFloat * scale);
+    if (!Number.isSafeInteger(loInt) || !Number.isSafeInteger(hiInt)) {
+      return { min: loFloat, max: hiFloat };
+    }
+
+    const baseConstraints = getBaseConstraints();
+    /** @type {Record<string, string | number | string[]> | null} */
+    let witness =
+      satResolved && satResolved.isSatisfiable && satResolved.validCompletion
+        ? satResolved.validCompletion
+        : null;
+    if (!witness) {
+      const initProbe = solveSatAssignment(validMeta.decisions, baseConstraints, effective);
+      if (!initProbe.satisfiable || !initProbe.assignment) {
+        return { min: loFloat, max: hiFloat };
+      }
+      witness = initProbe.assignment;
+    }
+
+    /** @type {Array<{ intCoeff: number, expr: Record<string, unknown> }>} */
+    const intTermEntries = [];
+    /** @type {Array<Record<string, unknown>>} */
+    const sumNodes = [];
+    for (const t of terms) {
+      const iw = Math.round(t.coeff * scale);
+      if (iw === 0) continue;
+      intTermEntries.push({ intCoeff: iw, expr: t.expr });
+      sumNodes.push({
+        type: "linear_mul",
+        left: { type: "number", value: iw },
+        right: t.expr,
+      });
+    }
+    if (sumNodes.length === 0) {
+      return { min: 0, max: 0 };
+    }
+    const intTermsAst = sumNodes.reduce((acc, cur) => ({ type: "linear_add", left: acc, right: cur }));
+
+    const evalIntAt = (/** @type {Record<string, string | number | string[] | null>} */ assign) => {
+      let total = 0;
+      for (const entry of intTermEntries) {
+        if (entry.expr.type === "num_var") {
+          const v = assign[String(entry.expr.decisionId)];
+          if (typeof v === "number") {
+            total += Math.round(entry.intCoeff * v);
+          }
+        } else if (evaluateFormulaKleene(entry.expr, assign) === true) {
+          total += entry.intCoeff;
+        }
+      }
+      return total;
+    };
+
+    const witnessVal = Math.max(loInt, Math.min(hiInt, evalIntAt(witness)));
+    let refinedMin = loFloat;
+    let refinedMax = hiFloat;
+
+    if (needMin) {
+      let lo = loInt;
+      let hi = witnessVal;
+      while (lo < hi) {
+        const mid = Math.floor((lo + hi) / 2);
+        const ub = compileAstConstraints(
+          { type: "pb", operator: "<=", left: intTermsAst, right: { type: "number", value: mid } },
+          "__val_lin_ub",
+          validMeta.decisions
+        );
+        const probe = solveSatAssignment(validMeta.decisions, [...baseConstraints, ub], effective);
+        if (probe.satisfiable && probe.assignment) {
+          hi = Math.min(mid, evalIntAt(probe.assignment));
+        } else {
+          lo = mid + 1;
+        }
+      }
+      refinedMin = hi / scale;
+    }
+
+    if (needMax) {
+      let lo = witnessVal;
+      let hi = hiInt;
+      while (lo < hi) {
+        const mid = Math.ceil((lo + hi) / 2);
+        const lb = compileAstConstraints(
+          { type: "pb", operator: ">=", left: intTermsAst, right: { type: "number", value: mid } },
+          "__val_lin_lb",
+          validMeta.decisions
+        );
+        const probe = solveSatAssignment(validMeta.decisions, [...baseConstraints, lb], effective);
+        if (probe.satisfiable && probe.assignment) {
+          lo = Math.max(mid, evalIntAt(probe.assignment));
+        } else {
+          hi = mid - 1;
+        }
+      }
+      refinedMax = lo / scale;
+    }
+
+    return { min: refinedMin, max: refinedMax };
+  }
+
+  let pendingMin = 0;
+  let pendingMax = 0;
 
   for (const [decId, terms] of singleDecTerms.entries()) {
     const decDef = validMeta.decisions[decId];
     const selectedOpt = effective[decId];
     if (selectedOpt !== null && selectedOpt !== undefined) {
       const fixedContrib = sumAssignedTerms(terms, effective);
-      minVal += fixedContrib;
-      maxVal += fixedContrib;
+      baseConst += fixedContrib;
       continue;
     }
 
@@ -1483,226 +1954,116 @@ function evaluateLinearBounds(linear, validMeta, effective, satResolved) {
       const items = isPlainObject(decDef.items) ? decDef.items : {};
       const itemIds = Object.keys(items);
       const count = itemIds.length;
+      const cyclic = isCyclicPermutation(decDef);
       const permBounds = satResolved?.permutationBounds?.[decId];
-      // Build exact bitmask DP over viable item-slot assignments (count <= 10 -> 2^N <= 1024 states)
-      const weights = Array.from({ length: count }, () => new Float64Array(count));
+
+      const slotWeights = Array.from({ length: count }, () => new Float64Array(count));
+      const edgeWeights = Array.from({ length: count }, () => new Float64Array(count));
+      let permConstOffset = 0;
+      let hasEdgeWeights = false;
       let extraMin = 0;
       let extraMax = 0;
+      let hasExtraTerms = false;
+
       for (const t of terms) {
+        const isNegated = t.expr.type === "not" && isPlainObject(t.expr.child);
+        const inner = isNegated ? /** @type {Record<string, unknown>} */ (t.expr.child) : t.expr;
+        const effCoeff = isNegated ? -t.coeff : t.coeff;
+        const negConst = isNegated ? t.coeff : 0;
+
         if (
-          t.expr.type === "atom" &&
-          typeof t.expr.decisionId === "string" &&
-          typeof t.expr.optionId === "string"
+          inner.type === "atom" &&
+          typeof inner.decisionId === "string" &&
+          typeof inner.optionId === "string"
         ) {
-          const pInfo = parsePermRowId(t.expr.decisionId);
+          const pInfo = parsePermRowId(inner.decisionId);
           if (pInfo && pInfo.decisionId === decId) {
             const iIdx = itemIds.indexOf(pInfo.itemId);
-            const pIdx = Number(t.expr.optionId) - 1;
+            const pIdx = Number(inner.optionId) - 1;
             if (iIdx >= 0 && pIdx >= 0 && pIdx < count) {
-              weights[iIdx][pIdx] += t.coeff;
+              permConstOffset += negConst;
+              slotWeights[iIdx][pIdx] += effCoeff;
               continue;
             }
           }
+        } else if (inner.type === "perm_transition" && inner.decisionId === decId) {
+          const iA = itemIds.indexOf(String(inner.leftItemId));
+          const iB = itemIds.indexOf(String(inner.rightItemId));
+          if (iA >= 0 && iB >= 0 && iA !== iB) {
+            permConstOffset += negConst;
+            if (inner.operator === "next") {
+              edgeWeights[iA][iB] += effCoeff;
+              hasEdgeWeights = true;
+            } else if (count === 2 && Boolean(inner.cyclic)) {
+              // N = 2 cyclic: `a adjacent b` is Boolean `true` (1) for both orderings without double-counting
+              permConstOffset += effCoeff;
+            } else {
+              edgeWeights[iA][iB] += effCoeff;
+              edgeWeights[iB][iA] += effCoeff;
+              hasEdgeWeights = true;
+            }
+            continue;
+          }
         }
+
+        hasExtraTerms = true;
         extraMin += Math.min(0, t.coeff);
         extraMax += Math.max(0, t.coeff);
       }
 
-      const viableMasks = new Int32Array(count);
-      const fullSlotsMask = (1 << count) - 1;
+      const slotAllowedMask = new Int32Array(count);
       for (let i = 0; i < count; i += 1) {
         const vp = permBounds?.viablePositions?.[itemIds[i]];
         if (Array.isArray(vp) && vp.length > 0) {
-          let m = 0;
           for (const p of vp) {
-            if (p >= 1 && p <= count) m |= 1 << (p - 1);
+            if (p >= 1 && p <= count) {
+              slotAllowedMask[p - 1] |= 1 << i;
+            }
           }
-          viableMasks[i] = m || fullSlotsMask;
         } else {
-          viableMasks[i] = fullSlotsMask;
-        }
-      }
-
-      const stateCount = 1 << count;
-      const dpMin = new Float64Array(stateCount).fill(Infinity);
-      const dpMax = new Float64Array(stateCount).fill(-Infinity);
-      const prevSlotMin = new Int32Array(stateCount).fill(-1);
-      const prevSlotMax = new Int32Array(stateCount).fill(-1);
-      dpMin[0] = 0;
-      dpMax[0] = 0;
-      for (let mask = 0; mask < stateCount - 1; mask += 1) {
-        if (dpMin[mask] === Infinity) continue;
-        // Count set bits = index of next item to assign
-        let iIdx = 0;
-        let tmp = mask;
-        while (tmp !== 0) {
-          tmp &= tmp - 1;
-          iIdx += 1;
-        }
-        if (iIdx >= count) continue;
-        let avail = viableMasks[iIdx] & ~mask;
-        while (avail !== 0) {
-          const lsb = avail & -avail;
-          avail ^= lsb;
-          const pIdx = 31 - Math.clz32(lsb);
-          const nextMask = mask | lsb;
-          const w = weights[iIdx][pIdx];
-          if (dpMin[mask] + w < dpMin[nextMask]) {
-            dpMin[nextMask] = dpMin[mask] + w;
-            prevSlotMin[nextMask] = pIdx;
-          }
-          if (dpMax[mask] + w > dpMax[nextMask]) {
-            dpMax[nextMask] = dpMax[mask] + w;
-            prevSlotMax[nextMask] = pIdx;
+          for (let p = 0; p < count; p += 1) {
+            slotAllowedMask[p] |= 1 << i;
           }
         }
       }
 
-      if (Number.isFinite(dpMin[fullSlotsMask]) && Number.isFinite(dpMax[fullSlotsMask])) {
-        let permMin = dpMin[fullSlotsMask];
-        let permMax = dpMax[fullSlotsMask];
+      const hk = solveHeldKarpPermBounds(
+        itemIds,
+        slotAllowedMask,
+        slotWeights,
+        edgeWeights,
+        cyclic && hasEdgeWeights
+      );
 
-        if (
-          satResolved &&
-          satResolved.isSatisfiable &&
-          extraMin === 0 &&
-          extraMax === 0 &&
-          permMax - permMin > 1e-11
-        ) {
-          /** @type {string[]} */
-          const minPerm = new Array(count);
-          /** @type {string[]} */
-          const maxPerm = new Array(count);
-          let curMinMask = fullSlotsMask;
-          let curMaxMask = fullSlotsMask;
-          for (let iIdx = count - 1; iIdx >= 0; iIdx -= 1) {
-            const pMin = prevSlotMin[curMinMask];
-            if (pMin >= 0) {
-              minPerm[pMin] = itemIds[iIdx];
-              curMinMask ^= 1 << pMin;
-            }
-            const pMax = prevSlotMax[curMaxMask];
-            if (pMax >= 0) {
-              maxPerm[pMax] = itemIds[iIdx];
-              curMaxMask ^= 1 << pMax;
-            }
-          }
+      if (hk) {
+        let decMin = permConstOffset + hk.min + extraMin;
+        let decMax = permConstOffset + hk.max + extraMax;
 
-          const { domainClauses, constraintRules, pbRules } = compileMdoClauses(validMeta);
-          const baseConstraints = [
-            ...domainClauses,
-            ...constraintRules.map((r) => r.literals),
-            ...pbRules,
-          ];
-          const minOk = solveSatAssignment(validMeta.decisions, baseConstraints, {
-            ...effective,
-            [decId]: minPerm,
-          }).satisfiable;
-          const maxOk = solveSatAssignment(validMeta.decisions, baseConstraints, {
-            ...effective,
-            [decId]: maxPerm,
-          }).satisfiable;
-
-          if (!minOk || !maxOk) {
-            let scale = 1;
-            for (let d = 0; d <= 6; d += 1) {
-              const candScale = 10 ** d;
-              let allInt = true;
-              for (let i = 0; i < count && allInt; i += 1) {
-                for (let p = 0; p < count; p += 1) {
-                  const scaledVal = weights[i][p] * candScale;
-                  if (Math.abs(scaledVal - Math.round(scaledVal)) > 1e-7) {
-                    allInt = false;
-                    break;
-                  }
-                }
-              }
-              scale = candScale;
-              if (allInt) break;
-            }
-
-            /** @type {Array<Record<string, unknown>>} */
-            const sumNodes = [];
-            const intWeights = Array.from({ length: count }, (_, i) =>
-              Int32Array.from({ length: count }, (__, p) => Math.round(weights[i][p] * scale))
-            );
-            for (let i = 0; i < count; i += 1) {
-              for (let p = 0; p < count; p += 1) {
-                const iw = intWeights[i][p];
-                if (iw === 0) continue;
-                sumNodes.push({
-                  type: "linear_mul",
-                  left: { type: "number", value: iw },
-                  right: {
-                    type: "atom",
-                    decisionId: makePermRowId(decId, itemIds[i]),
-                    optionId: String(p + 1),
-                  },
-                });
-              }
-            }
-            const intTermsAst =
-              sumNodes.length === 0
-                ? { type: "number", value: 0 }
-                : sumNodes.reduce((acc, cur) => ({ type: "linear_add", left: acc, right: cur }));
-
-            const evalIntW = (/** @type {string[]} */ order) => {
-              let total = 0;
-              for (let pIdx = 0; pIdx < order.length; pIdx += 1) {
-                const iIdx = itemIds.indexOf(order[pIdx]);
-                if (iIdx >= 0) total += intWeights[iIdx][pIdx];
-              }
-              return total;
-            };
-
-            const witnessPerm = Array.isArray(satResolved.validCompletion?.[decId])
-              ? /** @type {string[]} */ (satResolved.validCompletion[decId])
-              : permBounds?.suggestedOrder;
-
-            if (!minOk && Array.isArray(witnessPerm)) {
-              let lo = Math.round(permMin * scale);
-              let hi = evalIntW(witnessPerm);
-              while (lo < hi) {
-                const mid = Math.floor((lo + hi) / 2);
-                const ub = compileAstConstraints(
-                  { type: "pb", operator: "<=", left: intTermsAst, right: { type: "number", value: mid } },
-                  "__val_perm_ub",
-                  validMeta.decisions
-                );
-                const probe = solveSatAssignment(validMeta.decisions, [...baseConstraints, ub], effective);
-                if (probe.satisfiable && probe.assignment && Array.isArray(probe.assignment[decId])) {
-                  hi = Math.min(mid, evalIntW(/** @type {string[]} */ (probe.assignment[decId])));
-                } else {
-                  lo = mid + 1;
-                }
-              }
-              permMin = hi / scale;
-            }
-
-            if (!maxOk && Array.isArray(witnessPerm)) {
-              let lo = evalIntW(witnessPerm);
-              let hi = Math.round(permMax * scale);
-              while (lo < hi) {
-                const mid = Math.ceil((lo + hi) / 2);
-                const lb = compileAstConstraints(
-                  { type: "pb", operator: ">=", left: intTermsAst, right: { type: "number", value: mid } },
-                  "__val_perm_lb",
-                  validMeta.decisions
-                );
-                const probe = solveSatAssignment(validMeta.decisions, [...baseConstraints, lb], effective);
-                if (probe.satisfiable && probe.assignment && Array.isArray(probe.assignment[decId])) {
-                  lo = Math.max(mid, evalIntW(/** @type {string[]} */ (probe.assignment[decId])));
-                } else {
-                  hi = mid - 1;
-                }
-              }
-              permMax = lo / scale;
+        if (decMax - decMin > 1e-11) {
+          if (hasExtraTerms) {
+            const tightened = tightenViaPbBinarySearch(terms, decMin, decMax, true, true);
+            decMin = tightened.min;
+            decMax = tightened.max;
+          } else if (satResolved && satResolved.isSatisfiable) {
+            const baseConstraints = getBaseConstraints();
+            const minOk = solveSatAssignment(validMeta.decisions, baseConstraints, {
+              ...effective,
+              [decId]: hk.minPerm,
+            }).satisfiable;
+            const maxOk = solveSatAssignment(validMeta.decisions, baseConstraints, {
+              ...effective,
+              [decId]: hk.maxPerm,
+            }).satisfiable;
+            if (!minOk || !maxOk) {
+              const tightened = tightenViaPbBinarySearch(terms, decMin, decMax, !minOk, !maxOk);
+              decMin = tightened.min;
+              decMax = tightened.max;
             }
           }
         }
 
-        minVal += permMin + extraMin;
-        maxVal += permMax + extraMax;
+        pendingMin += decMin;
+        pendingMax += decMax;
       }
       continue;
     }
@@ -1714,8 +2075,8 @@ function evaluateLinearBounds(linear, validMeta, effective, satResolved) {
         const netSlope = terms.reduce((s, t) => s + t.coeff, 0);
         const lo = b ? b.min : dom.min;
         const hi = b ? b.max : dom.max;
-        minVal += Math.min(netSlope * lo, netSlope * hi);
-        maxVal += Math.max(netSlope * lo, netSlope * hi);
+        pendingMin += Math.min(netSlope * lo, netSlope * hi);
+        pendingMax += Math.max(netSlope * lo, netSlope * hi);
         continue;
       }
       const sampleVals = b?.viableValues || dom.values || [b ? b.min : dom.min, b ? b.max : dom.max];
@@ -1727,12 +2088,15 @@ function evaluateLinearBounds(linear, validMeta, effective, satResolved) {
         if (valSum < decMin) decMin = valSum;
         if (valSum > decMax) decMax = valSum;
       }
-      if (Number.isFinite(decMin)) minVal += decMin;
-      if (Number.isFinite(decMax)) maxVal += decMax;
+      if (Number.isFinite(decMin)) pendingMin += decMin;
+      if (Number.isFinite(decMax)) pendingMax += decMax;
       continue;
     }
 
-    const optionIds = Object.keys(decDef.options || {});
+    const disabled = satResolved?.isSatisfiable ? satResolved.disabledOptions?.[decId] : null;
+    const allOptions = Object.keys(decDef.options || {});
+    const viableOptions = disabled ? allOptions.filter((o) => !disabled[o]) : allOptions;
+    const optionIds = viableOptions.length > 0 ? viableOptions : allOptions;
     let decMin = Infinity;
     let decMax = -Infinity;
     for (const optId of optionIds) {
@@ -1742,25 +2106,37 @@ function evaluateLinearBounds(linear, validMeta, effective, satResolved) {
       if (optSum > decMax) decMax = optSum;
     }
     if (Number.isFinite(decMin)) {
-      minVal += decMin;
+      pendingMin += decMin;
     }
     if (Number.isFinite(decMax)) {
-      maxVal += decMax;
+      pendingMax += decMax;
     }
   }
 
   for (const term of multiDecTerms) {
     const val = evaluateFormulaKleene(term.expr, effective);
     if (val === true) {
-      minVal += term.coeff;
-      maxVal += term.coeff;
+      pendingMin += term.coeff;
+      pendingMax += term.coeff;
     } else if (val === null) {
-      minVal += Math.min(0, term.coeff);
-      maxVal += Math.max(0, term.coeff);
+      pendingMin += Math.min(0, term.coeff);
+      pendingMax += Math.max(0, term.coeff);
     }
   }
 
-  return { min: minVal, max: maxVal };
+  if (multiDecTerms.length > 0 && pendingMax - pendingMin > 1e-11) {
+    const tightenedAll = tightenViaPbBinarySearch(
+      allPendingTerms,
+      pendingMin,
+      pendingMax,
+      true,
+      true
+    );
+    pendingMin = tightenedAll.min;
+    pendingMax = tightenedAll.max;
+  }
+
+  return { min: baseConst + pendingMin, max: baseConst + pendingMax };
 }
 
 /**
@@ -2092,7 +2468,24 @@ export function evaluateValueExpression(expr, metadata, selections, options) {
   const referencedDecisions = collectExpressionDecisionIds(ast);
   const rawEffective = normalizeSelectionMap(validMeta, selections, "evaluateValueExpression");
   const hasGlobalConstraints = Array.isArray(validMeta.constraints) && validMeta.constraints.length > 0;
-  const satResolved = hasGlobalConstraints ? resolveMdoSatState(validMeta, rawEffective) : null;
+  let satResolved = null;
+  if (hasGlobalConstraints) {
+    if (selections === undefined) {
+      satResolved = resolveMdoSatState(validMeta, {});
+    } else {
+      /** @type {Record<string, any>} */
+      const mappedDecisions = {};
+      for (const [id, dec] of Object.entries(validMeta.decisions)) {
+        const sel = rawEffective[id];
+        mappedDecisions[id] = {
+          ...dec,
+          selected: sel,
+          status: sel === null ? "open" : dec.status === "open" ? "provisional" : dec.status,
+        };
+      }
+      satResolved = resolveMdoSatState({ ...validMeta, decisions: mappedDecisions }, {});
+    }
+  }
   const effective =
     satResolved && satResolved.isSatisfiable ? satResolved.effectiveSelections : rawEffective;
   const pendingDecisions = referencedDecisions.filter(

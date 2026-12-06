@@ -1356,3 +1356,107 @@ test("validateMdoMetadata, computeNumericConfidence & resolveDecisionState — s
   );
 });
 
+test("validateMdoMetadata — supports optional boolean cyclic on permutation decisions and rejects invalid cyclic declarations (issue #81)", () => {
+  const validCyclic = validateMdoMetadata({
+    title: "Cyclic Tour",
+    decisions: {
+      city_order: {
+        label: "City Tour",
+        type: "permutation",
+        cyclic: true,
+        status: "open",
+        selected: ["rome", "florence", "venice"],
+        items: {
+          rome: { label: "Rome" },
+          florence: { label: "Florence" },
+          venice: { label: "Venice" },
+        },
+      },
+      linear_order: {
+        label: "Linear Route",
+        cyclic: false,
+        status: "open",
+        selected: null,
+        items: ["rome", "florence"],
+      },
+    },
+  });
+  assert.equal(validCyclic.decisions.city_order.cyclic, true);
+  assert.equal(validCyclic.decisions.linear_order.cyclic, false);
+
+  // Rejects non-boolean cyclic on permutation
+  for (const badVal of ["true", 1, null, {}]) {
+    assert.throws(
+      () =>
+        validateMdoMetadata({
+          title: "Bad Cyclic Type",
+          decisions: {
+            p: {
+              label: "Tour",
+              type: "permutation",
+              cyclic: badVal,
+              status: "open",
+              selected: null,
+              items: ["a", "b"],
+            },
+          },
+        }),
+      { name: "TypeError", message: /decisions\.p\.cyclic must be a boolean/ }
+    );
+  }
+
+  // Rejects cyclic on non-permutation decisions (select, boolean, integer, number)
+  assert.throws(
+    () =>
+      validateMdoMetadata({
+        title: "Cyclic on Select",
+        decisions: {
+          s: {
+            label: "Select",
+            type: "select",
+            cyclic: true,
+            status: "open",
+            selected: null,
+            options: { a: { label: "A" }, b: { label: "B" } },
+          },
+        },
+      }),
+    /'cyclic' is only supported on 'permutation' decisions/
+  );
+  assert.throws(
+    () =>
+      validateMdoMetadata({
+        title: "Cyclic on Boolean",
+        decisions: {
+          b: {
+            label: "Flag",
+            type: "boolean",
+            cyclic: false,
+            status: "open",
+            selected: null,
+          },
+        },
+      }),
+    /'cyclic' is only supported on 'permutation' decisions/
+  );
+  assert.throws(
+    () =>
+      validateMdoMetadata({
+        title: "Cyclic on Integer",
+        decisions: {
+          n: {
+            label: "N",
+            type: "integer",
+            cyclic: true,
+            status: "open",
+            selected: null,
+            min: 1,
+            max: 5,
+          },
+        },
+      }),
+    /'cyclic' is only supported on 'permutation' decisions/
+  );
+});
+
+

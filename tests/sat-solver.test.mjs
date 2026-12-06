@@ -313,7 +313,11 @@ test("tokenizeConstraintExpr & parseConstraintExpr support Pseudo-Boolean weight
   assert.throws(() => tokenizeConstraintExpr("12abc <= 1"), /Invalid number literal/);
   assert.throws(() => parseConstraintExpr("2 * (lang == cpp) + 1", meta.decisions), /must be compared/);
   assert.throws(() => parseConstraintExpr("1 <= (lang == cpp) <= 2", meta.decisions), /Chained comparisons/);
-  assert.throws(() => parseConstraintExpr("(lang == cpp) * (state_store == rocksdb) <= 1", meta.decisions), /Non-linear multiplication/);
+  // Boolean-indicator multiplication folds b1 * b2 over {0, 1} into 1 * (b1 && b2) (issue #81)
+  const boolProdAst = parseConstraintExpr("(lang == cpp) * (state_store == rocksdb) <= 1", meta.decisions);
+  assert.equal(boolProdAst.type, "pb");
+  // Bare Boolean-indicator product without comparison is rejected as an uncompared linear expression
+  assert.throws(() => parseConstraintExpr("(lang == cpp) * (state_store == rocksdb)", meta.decisions), /must be compared/);
   assert.throws(() => parseConstraintExpr("(lang == cpp) == (state_store == rocksdb)", meta.decisions), /use '<=>' for equivalence/);
   assert.throws(() => parseLinearExpr("2 * (lang == cpp) <= 3", meta.decisions), /must be a weighted linear sum/);
 
@@ -1315,4 +1319,253 @@ test("checkStrictPhiViability & resolveMdoSatState — explicit pinned items pas
   const afterFlag = resolveMdoSatState(conditionalPinMeta, { flag: "true" });
   assert.deepEqual(afterFlag.permutationBounds.p.pinnedPositions, { a: 1 });
 });
+
+test("cyclic permutations, next/adjacent predicates, N=2 cyclic edge case, and Boolean-indicator multiplication (issue #81)", () => {
+  const makeTourMeta = (cyclic, constraints = []) => ({
+    decisions: {
+      travel_by_air: {
+        label: "Travel by Air",
+        type: "boolean",
+        status: "open",
+        selected: null,
+        options: { true: { label: "True" }, false: { label: "False" } },
+      },
+      travel_by_car: {
+        label: "Travel by Car",
+        type: "boolean",
+        status: "open",
+        selected: null,
+        options: { true: { label: "True" }, false: { label: "False" } },
+      },
+      nights: {
+        label: "Nights",
+        type: "integer",
+        status: "open",
+        selected: null,
+        min: 2,
+        max: 7,
+      },
+      hotel: {
+        label: "Hotel Tier",
+        type: "select",
+        status: "open",
+        selected: null,
+        options: {
+          budget: { label: "Budget", attributes: { rate: 100 } },
+          luxury: { label: "Luxury", attributes: { rate: 300 } },
+        },
+      },
+      city_order: {
+        label: "City Route",
+        type: "permutation",
+        cyclic,
+        status: "open",
+        selected: null,
+        items: {
+          rome: { label: "Rome" },
+          florence: { label: "Florence" },
+          venice: { label: "Venice" },
+          milan: { label: "Milan" },
+        },
+      },
+    },
+    constraints,
+  });
+
+  // 1. Exact solution counts on 4-city permutation (4! = 24):
+  //    Linear: `rome next florence` holds at slots (1,2), (2,3), (3,4) => 3 * 2! = 6 orderings (x 2*2*6*2 = 48 other choices => 288)
+  //    Cyclic: `rome next florence` ALSO holds at wrap-around (4,1) => 4 * 2! = 8 orderings (x 48 => 384)
+  const linearNextCount = countSatSolutions(makeTourMeta(false, ["city_order.rome next city_order.florence"]));
+  assert.deepEqual(linearNextCount, { count: 6 * 48, exact: true });
+
+  const cyclicNextCount = countSatSolutions(makeTourMeta(true, ["city_order.rome next city_order.florence"]));
+  assert.deepEqual(cyclicNextCount, { count: 8 * 48, exact: true });
+
+  //    Linear `rome adjacent florence` = 12 orderings; Cyclic `rome adjacent florence` = 16 orderings
+  const linearAdjCount = countSatSolutions(makeTourMeta(false, ["city_order.rome adjacent city_order.florence"]));
+  assert.deepEqual(linearAdjCount, { count: 12 * 48, exact: true });
+
+  const cyclicAdjCount = countSatSolutions(makeTourMeta(true, ["city_order.rome adjacent city_order.florence"]));
+  assert.deepEqual(cyclicAdjCount, { count: 16 * 48, exact: true });
+
+  // Wrap-around order [florence, venice, milan, rome] has rome at #4 and florence at #1:
+  // Violates linear `rome next florence` but satisfies cyclic `rome next florence`!
+  const wrapOrder = ["florence", "venice", "milan", "rome"];
+  const linWrapState = resolveMdoSatState(makeTourMeta(false, ["city_order.rome next city_order.florence"]), {
+    city_order: wrapOrder,
+  });
+  assert.equal(linWrapState.isSatisfiable, false);
+  assert.deepEqual(linWrapState.conflicts, ["City Route: Rome next Florence"]);
+  assert.deepEqual(linWrapState.decisionConflicts.city_order, ["City Route: Rome next Florence"]);
+
+  const cycWrapState = resolveMdoSatState(makeTourMeta(true, ["city_order.rome next city_order.florence"]), {
+    city_order: wrapOrder,
+  });
+  assert.equal(cycWrapState.isSatisfiable, true);
+  assert.deepEqual(cycWrapState.conflicts, []);
+
+  // 2. N = 2 cyclic vs linear edge case (Boolean `true` without double-counting!)
+  const makePairMeta = (cyclic, constraints) => ({
+    decisions: {
+      pair: {
+        label: "Two Cities",
+        type: "permutation",
+        cyclic,
+        status: "open",
+        selected: null,
+        items: {
+          rome: { label: "Rome" },
+          florence: { label: "Florence" },
+        },
+      },
+    },
+    constraints,
+  });
+
+  assert.deepEqual(countSatSolutions(makePairMeta(false, ["pair.rome next pair.florence"])), {
+    count: 1,
+    exact: true,
+  });
+  // In N = 2 cyclic: [rome, florence] wraps 1->2->1 (rome->florence at p=1 AND florence->rome at p=2),
+  // and [florence, rome] wraps 1->2->1 (florence->rome at p=1 AND rome->florence at p=2)!
+  assert.deepEqual(countSatSolutions(makePairMeta(true, ["pair.rome next pair.florence"])), {
+    count: 2,
+    exact: true,
+  });
+  assert.deepEqual(countSatSolutions(makePairMeta(true, ["pair.rome adjacent pair.florence"])), {
+    count: 2,
+    exact: true,
+  });
+  // Weighted PB indicator on N = 2 cyclic `adjacent` evaluates to 200 * 1 = 200 (never double-counted as 400!)
+  const pairNoDoubleCount = resolveMdoSatState(
+    makePairMeta(true, ["200 * (pair.rome adjacent pair.florence) <= 200"]),
+    { pair: ["rome", "florence"] }
+  );
+  assert.equal(pairNoDoubleCount.isSatisfiable, true);
+  const pairTooTight = resolveMdoSatState(
+    makePairMeta(true, ["200 * (pair.rome adjacent pair.florence) <= 199"]),
+    { pair: ["rome", "florence"] }
+  );
+  assert.equal(pairTooTight.isSatisfiable, false);
+
+  // Strict validation catches `<When expr="pair.rome adjacent pair.florence">` on N = 2 cyclic as tautological_when
+  const strictPairCheck = checkStrictPhiViability(makePairMeta(true, []), [
+    { expression: "pair.rome adjacent pair.florence", line: 10 },
+  ]);
+  assert.equal(strictPairCheck.ok, false);
+  assert.equal(strictPairCheck.violations[0].kind, "tautological_when");
+
+  // 3. Lazy Tseitin allocation: referencing 1 adjacent pair allocates only its 1 __adj + 2 __edge vars in compiled AST
+  const singleAdjAst = parseConstraintExpr(
+    "275 * (city_order.rome adjacent city_order.florence) + 50 * (city_order.florence adjacent city_order.rome) <= 400",
+    makeTourMeta(true).decisions
+  );
+  const singleAdjCompiled = compileAstConstraints(singleAdjAst, "__test_lazy", makeTourMeta(true).decisions);
+  assert.equal(singleAdjCompiled.auxVars.length, 1);
+  assert.match(singleAdjCompiled.auxVars[0], /^__adj:city_order:c:florence:rome$/);
+
+  // 4. Boolean-indicator multiplication in PB constraints & symmetric K_3 conflict attribution
+  const multiIndicatorMeta = makeTourMeta(true, [
+    "275 * travel_by_air * (city_order.rome adjacent city_order.florence) + 120 * travel_by_car * (city_order.rome adjacent city_order.florence) <= 300",
+  ]);
+
+  // Both air (275) + car (120) = 395 > 300 when Rome and Florence are adjacent (including cyclic wrap-around!)
+  const conflictBoth = resolveMdoSatState(multiIndicatorMeta, {
+    travel_by_air: "true",
+    travel_by_car: "true",
+    city_order: ["florence", "venice", "milan", "rome"],
+  });
+  assert.equal(conflictBoth.isSatisfiable, false);
+  assert.equal(conflictBoth.decisionConflicts.travel_by_air.length, 1);
+  assert.equal(conflictBoth.decisionConflicts.travel_by_car.length, 1);
+  assert.equal(conflictBoth.decisionConflicts.city_order.length, 1);
+
+  // Non-adjacent order [rome, venice, florence, milan] yields 0 <= 300 -> SAT!
+  const okSeparated = resolveMdoSatState(multiIndicatorMeta, {
+    travel_by_air: "true",
+    travel_by_car: "true",
+    city_order: ["rome", "venice", "florence", "milan"],
+  });
+  assert.equal(okSeparated.isSatisfiable, true);
+
+  // Additional Boolean-indicator product forms: b1 * b2 * b3, (b1 * b2) * c, -c * b1 * b2
+  const extraProdAst = parseConstraintExpr(
+    "travel_by_air * travel_by_car * (city_order.rome next city_order.florence) + (travel_by_air * (hotel == luxury)) * 50 - 10 * travel_by_car * (hotel == budget) <= 50",
+    multiIndicatorMeta.decisions
+  );
+  assert.equal(extraProdAst.type, "pb");
+
+  // Multi-valued numeric variables & attributes remain rejected in constraints!
+  const baseDecs = multiIndicatorMeta.decisions;
+  assert.throws(
+    () => parseConstraintExpr("nights * hotel.rate <= 1000", baseDecs),
+    /Non-linear multiplication/
+  );
+  assert.throws(
+    () => parseConstraintExpr("nights * travel_by_air <= 5", baseDecs),
+    /Non-linear multiplication/
+  );
+  assert.throws(
+    () => parseConstraintExpr("hotel.rate * travel_by_air <= 200", baseDecs),
+    /Non-linear multiplication/
+  );
+  assert.throws(
+    () => parseConstraintExpr("city_order.rome.pos * travel_by_air <= 2", baseDecs),
+    /Non-linear multiplication/
+  );
+
+  // Grammar error checks for next / adjacent: reflexive, cross-decision, non-permutation
+  assert.throws(
+    () => parseConstraintExpr("city_order.rome next city_order.rome", baseDecs),
+    /cannot be 'next' to itself/
+  );
+  assert.throws(
+    () => parseConstraintExpr("city_order.rome adjacent city_order.rome", baseDecs),
+    /cannot be 'adjacent' to itself/
+  );
+  const twoPermsDecs = {
+    ...baseDecs,
+    other_route: {
+      label: "Other",
+      type: "permutation",
+      status: "open",
+      selected: null,
+      items: { rome: { label: "Rome" }, milan: { label: "Milan" } },
+    },
+  };
+  assert.throws(
+    () => parseConstraintExpr("city_order.rome adjacent other_route.milan", twoPermsDecs),
+    /same permutation decision/
+  );
+  assert.throws(
+    () => parseConstraintExpr("travel_by_air next travel_by_car", baseDecs),
+    /requires '<decisionId>\.<itemId>' item references on both sides/
+  );
+
+  // Strict viability with next/adjacent: detects dead option forced impossible by impossible cycle
+  const deadOptFromTransition = makeTourMeta(false, [
+    "city_order.rome.pos == 1",
+    "city_order.milan.pos == 4",
+    "hotel == luxury => (city_order.rome adjacent city_order.milan)",
+  ]);
+  // Declare pins on rome=1, milan=4 so only dead_option triggers
+  deadOptFromTransition.decisions.city_order.items.rome.pinned = 1;
+  deadOptFromTransition.decisions.city_order.items.milan.pinned = 4;
+  const strictDead = checkStrictPhiViability(deadOptFromTransition);
+  assert.equal(strictDead.ok, false);
+  assert.equal(strictDead.violations[0].kind, "dead_option");
+  assert.equal(strictDead.violations[0].decisionId, "hotel");
+  assert.equal(strictDead.violations[0].optionId, "luxury");
+
+  // Same constraint on cyclic: true IS viable because slot 4 wraps around to slot 1!
+  const viableCyclicTransition = makeTourMeta(true, [
+    "city_order.rome.pos == 1",
+    "city_order.milan.pos == 4",
+    "hotel == luxury => (city_order.rome adjacent city_order.milan)",
+  ]);
+  viableCyclicTransition.decisions.city_order.items.rome.pinned = 1;
+  viableCyclicTransition.decisions.city_order.items.milan.pinned = 4;
+  assert.deepEqual(checkStrictPhiViability(viableCyclicTransition), { ok: true, violations: [] });
+});
+
 
