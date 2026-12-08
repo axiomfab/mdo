@@ -8,6 +8,7 @@ import {
   parseLinearExpr,
   parseValueExpr,
   collectConstraintDecisionIds,
+  astToCnfClauses,
   compileAstConstraints,
   compileMdoClauses,
   solveSatAssignment,
@@ -128,7 +129,7 @@ test("compileMdoClauses builds CNF clauses and fails fast on bad input", () => {
   const meta = makeBaseMetadata();
   meta.constraints = ["lang == cpp => packaging == oci"];
   const compiled = compileMdoClauses(meta);
-  assert.ok(compiled.domainClauses.length > 0);
+  assert.deepEqual(compiled.domainClauses, []);
   assert.ok(compiled.constraintRules.length > 0);
 
   assert.throws(() => compileMdoClauses(null), /CRITICAL/);
@@ -1566,6 +1567,248 @@ test("cyclic permutations, next/adjacent predicates, N=2 cyclic edge case, and B
   viableCyclicTransition.decisions.city_order.items.rome.pinned = 1;
   viableCyclicTransition.decisions.city_order.items.milan.pinned = 4;
   assert.deepEqual(checkStrictPhiViability(viableCyclicTransition), { ok: true, violations: [] });
+});
+
+test("one-hot domain clauses are eliminated (O(0) vs O(m^2)) while preserving native exact-one, binary upper bounds, and permutation pins (issue #83)", () => {
+  const oneHotMeta = {
+    title: "One-Hot Domain Elimination Spec",
+    version: "1.0.0",
+    decisions: {
+      region: {
+        label: "Region",
+        type: "select",
+        status: "open",
+        selected: null,
+        options: Object.fromEntries(
+          Array.from({ length: 12 }, (_, i) => [
+            `r${i + 1}`,
+            { label: `R${i + 1}`, summary: "", details: [], pros: [], cons: [] },
+          ])
+        ),
+      },
+      replicas: {
+        label: "Replicas",
+        type: "integer",
+        min: 1,
+        max: 32,
+        step: 1,
+        status: "open",
+        selected: null,
+      },
+      use_cache: {
+        label: "Use Cache",
+        type: "boolean",
+        status: "open",
+        selected: null,
+        options: {
+          true: { label: "True", summary: "", details: [], pros: [], cons: [] },
+          false: { label: "False", summary: "", details: [], pros: [], cons: [] },
+        },
+      },
+    },
+    constraints: [
+      "region == r1 => replicas >= 20",
+      "replicas >= 30 => use_cache",
+    ],
+  };
+
+  // Previously this emitted 1+66 (region) + 1+496 (replicas) + 1+1 (use_cache) = 566 domain clauses!
+  const compiledOneHot = compileMdoClauses(oneHotMeta);
+  assert.equal(compiledOneHot.domainClauses.length, 0);
+
+  // Native exact-one enforcement still rejects conflicting assignments and propagates implications
+  const resolved = resolveMdoSatState(oneHotMeta, { region: "r1", replicas: 32 });
+  assert.equal(resolved.isSatisfiable, true);
+  assert.equal(resolved.impliedSelections.use_cache, "true");
+
+  const conflictMeta = {
+    ...oneHotMeta,
+    constraints: ["region == r1", "region == r2"],
+  };
+  const conflictCompiled = compileMdoClauses(conflictMeta);
+  assert.equal(conflictCompiled.domainClauses.length, 0);
+  const conflictSat = solveSatAssignment(
+    conflictMeta.decisions,
+    [...conflictCompiled.domainClauses, ...conflictCompiled.constraintRules.map((r) => r.literals)],
+    {}
+  );
+  assert.equal(conflictSat.satisfiable, false);
+
+  // At-least-one is natively enforced when all options are ruled out
+  const exhaustedBoolMeta = {
+    title: "Exhausted Bool",
+    version: "1.0.0",
+    decisions: { use_cache: oneHotMeta.decisions.use_cache },
+    constraints: ["use_cache", "!use_cache"],
+  };
+  const exhaustedCompiled = compileMdoClauses(exhaustedBoolMeta);
+  assert.equal(exhaustedCompiled.domainClauses.length, 0);
+  const exhaustedSat = solveSatAssignment(
+    exhaustedBoolMeta.decisions,
+    exhaustedCompiled.constraintRules.map((r) => r.literals),
+    {}
+  );
+  assert.equal(exhaustedSat.satisfiable, false);
+
+  // Binary numeric decisions (|D| > 32) and pinned permutation items STILL emit their required domain clauses
+  const mixedDomainMeta = {
+    title: "Binary + Pinned Permutation Domain Clauses",
+    version: "1.0.0",
+    decisions: {
+      port: {
+        label: "Port",
+        type: "integer",
+        min: 1,
+        max: 100, // count = 100 (non-power-of-2 -> needs binary upper-bound clauses)
+        step: 1,
+        status: "open",
+        selected: null,
+      },
+      order: {
+        label: "Order",
+        type: "permutation",
+        status: "open",
+        selected: null,
+        items: {
+          a: { label: "A", pinned: 1 },
+          b: { label: "B" },
+          c: { label: "C" },
+        },
+      },
+    },
+    constraints: [],
+  };
+  const mixedCompiled = compileMdoClauses(mixedDomainMeta);
+  assert.ok(mixedCompiled.domainClauses.length >= 2);
+  assert.ok(
+    mixedCompiled.domainClauses.some((cl) => cl.some((lit) => typeof lit.auxVar === "string" && lit.auxVar.startsWith("__bit:port:"))),
+    "Binary numeric decision must still emit upper-bound bit clauses"
+  );
+  assert.ok(
+    mixedCompiled.domainClauses.some((cl) => cl.length === 1 && cl[0].decisionId === "__perm:order:a" && cl[0].optionId === "1"),
+    "Pinned permutation item must still emit unit domain clause"
+  );
+});
+
+test("single-literal Boolean canonicalization eliminates optionId 'false' across AST, CNF, PB, and attribute expansion (issue #83)", () => {
+  const boolMeta = {
+    title: "Canonical Boolean Spec",
+    version: "1.0.0",
+    decisions: {
+      tls: {
+        label: "Enable TLS",
+        type: "boolean",
+        status: "open",
+        selected: null,
+        options: {
+          true: { label: "True", summary: "", details: [], pros: [], cons: [], attributes: { cost: 10, fixed: 5 } },
+          false: { label: "False", summary: "", details: [], pros: [], cons: [], attributes: { cost: 3, fixed: 5 } },
+        },
+      },
+      audit: {
+        label: "Audit Logging",
+        type: "boolean",
+        status: "open",
+        selected: null,
+        options: {
+          true: { label: "True", summary: "", details: [], pros: [], cons: [], attributes: { cost: 4, fixed: 2 } },
+          false: { label: "False", summary: "", details: [], pros: [], cons: [], attributes: { cost: 0, fixed: 2 } },
+        },
+      },
+    },
+    constraints: [
+      "tls == false => audit == true",
+      "tls || tls == false",
+      "!audit || audit == false",
+    ],
+  };
+
+  // 1. parseConstraintExpr canonicalizes all boolean forms to atom(id, "true") / not(atom(id, "true"))
+  assert.deepEqual(parseConstraintExpr("tls", boolMeta.decisions), {
+    type: "atom",
+    decisionId: "tls",
+    optionId: "true",
+  });
+  assert.deepEqual(parseConstraintExpr("tls == true", boolMeta.decisions), {
+    type: "atom",
+    decisionId: "tls",
+    optionId: "true",
+  });
+  assert.deepEqual(parseConstraintExpr("tls != false", boolMeta.decisions), {
+    type: "atom",
+    decisionId: "tls",
+    optionId: "true",
+  });
+  assert.deepEqual(parseConstraintExpr("tls == false", boolMeta.decisions), {
+    type: "not",
+    child: { type: "atom", decisionId: "tls", optionId: "true" },
+  });
+  assert.deepEqual(parseConstraintExpr("!tls", boolMeta.decisions), {
+    type: "not",
+    child: { type: "atom", decisionId: "tls", optionId: "true" },
+  });
+  assert.deepEqual(parseConstraintExpr("tls != true", boolMeta.decisions), {
+    type: "not",
+    child: { type: "atom", decisionId: "tls", optionId: "true" },
+  });
+
+  // 2. CNF compilation drops tautologies (tls || tls == false), deduplicates (!audit || audit == false),
+  //    and emits zero optionId === "false" literals
+  const compiled = compileMdoClauses(boolMeta);
+  assert.equal(compiled.domainClauses.length, 0);
+  // Constraint 0: (!tls => audit) => [tls, audit]
+  // Constraint 1: (tls || !tls) => dropped tautology (0 clauses)
+  // Constraint 2: (!audit || !audit) => deduplicated unit [!audit]
+  assert.equal(compiled.constraintRules.length, 2);
+  assert.deepEqual(compiled.constraintRules[0].literals, [
+    { decisionId: "tls", optionId: "true", negated: false },
+    { decisionId: "audit", optionId: "true", negated: false },
+  ]);
+  assert.deepEqual(compiled.constraintRules[1].literals, [
+    { decisionId: "audit", optionId: "true", negated: true },
+  ]);
+
+  // Verify solver propagates !audit => tls == true!
+  const resolved = resolveMdoSatState(boolMeta);
+  assert.equal(resolved.isSatisfiable, true);
+  assert.equal(resolved.impliedSelections.audit, "false");
+  assert.equal(resolved.impliedSelections.tls, "true");
+
+  // 3. Raw AST containing optionId: "false" passed directly to astToCnfClauses / compileAstConstraints
+  //    is also canonicalized when `decisions` is supplied
+  const rawFalseAtom = { type: "atom", decisionId: "tls", optionId: "false" };
+  assert.deepEqual(astToCnfClauses(rawFalseAtom, boolMeta.decisions), [
+    [{ decisionId: "tls", optionId: "true", negated: true }],
+  ]);
+
+  // 4. Attribute expansion & PB compilation on boolean decisions use only optionId: "true"
+  const pbAttrAst = parseConstraintExpr("tls.cost + audit.cost <= 8", boolMeta.decisions);
+  const pbCompiled = compileAstConstraints(pbAttrAst, "__pb_bool", boolMeta.decisions);
+  assert.equal(pbCompiled.pbConstraints.length, 1);
+  for (const term of pbCompiled.pbConstraints[0].terms) {
+    assert.notEqual(term.optionId, "false", "Compiled PB terms for boolean decisions must never use optionId 'false'");
+  }
+  // tls=true (10) + audit=false (0) = 10 > 8 -> tls must be false (3), audit can be true (3+4=7<=8) or false (3+0=3<=8)
+  const pbResolved = resolveMdoSatState({
+    ...boolMeta,
+    constraints: ["tls.cost + audit.cost <= 8"],
+  });
+  assert.equal(pbResolved.isSatisfiable, true);
+  assert.equal(pbResolved.impliedSelections.tls, "false");
+  assert.equal(pbResolved.impliedSelections.audit, null);
+
+  // Mixed positive + negative boolean PB weights: 2 * tls + 5 * (tls == false) <= 4 forces tls == true (2 <= 4 vs 5 > 4)
+  const mixedPbAst = parseConstraintExpr("2 * tls + 5 * (tls == false) <= 4", boolMeta.decisions);
+  const mixedPbCompiled = compileAstConstraints(mixedPbAst, "__pb_mix", boolMeta.decisions);
+  for (const term of mixedPbCompiled.pbConstraints[0].terms) {
+    assert.equal(term.optionId, "true");
+  }
+  const mixedPbResolved = resolveMdoSatState({
+    ...boolMeta,
+    constraints: ["2 * tls + 5 * (tls == false) <= 4"],
+  });
+  assert.equal(mixedPbResolved.isSatisfiable, true);
+  assert.equal(mixedPbResolved.impliedSelections.tls, "true");
 });
 
 

@@ -296,6 +296,15 @@ export function tokenizeConstraintExpr(expr) {
 }
 
 /**
+ * Checks whether a decision config represents a boolean decision (`type: "boolean"`).
+ * @param {unknown} decisionDef
+ * @returns {boolean}
+ */
+export function isBooleanDecision(decisionDef) {
+  return satIsPlainObject(decisionDef) && decisionDef.type === "boolean";
+}
+
+/**
  * Checks whether a decision config represents a bounded integer or discrete numeric decision.
  * @param {unknown} decisionDef
  * @returns {boolean}
@@ -903,6 +912,50 @@ function buildDecisionAttributeAst(decisionId, attrName, decisions, expr) {
     throw new Error(
       `CRITICAL: Decision '${decisionId}' has no options in constraint '${expr}'.`
     );
+  }
+
+  if (isBooleanDecision(decisionDef)) {
+    /** @type {Record<string, number>} */
+    const boolVals = {};
+    for (const [optionId, optDef] of optionEntries) {
+      const attrs =
+        satIsPlainObject(optDef) && satIsPlainObject(optDef.attributes)
+          ? optDef.attributes
+          : null;
+      if (!attrs || !Object.prototype.hasOwnProperty.call(attrs, attrName)) {
+        throw new Error(
+          `CRITICAL: Constraint '${expr}' references attribute '${decisionId}.${attrName}', which is missing on option '${decisionId}.${optionId}'.`
+        );
+      }
+      const val = attrs[attrName];
+      if (typeof val !== "number" || !Number.isFinite(val)) {
+        throw new TypeError(
+          `CRITICAL: Constraint '${expr}' requires numeric attribute '${decisionId}.${attrName}', but option '${decisionId}.${optionId}' has ${typeof val} value.`
+        );
+      }
+      boolVals[optionId] = val;
+    }
+    const vTrue = boolVals.true ?? 0;
+    const vFalse = boolVals.false ?? 0;
+    const delta = cleanNumericScalar(vTrue - vFalse);
+    const attrMeta = { kind: "attr_ref", decisionId, attribute: attrName };
+    if (delta === 0) {
+      return { type: "number", value: vFalse, raw: String(vFalse), attrMeta };
+    }
+    const trueTerm = {
+      type: "linear_mul",
+      left: { type: "number", value: delta, raw: String(delta) },
+      right: { type: "atom", decisionId, optionId: "true" },
+    };
+    if (vFalse === 0) {
+      return { ...trueTerm, attrMeta };
+    }
+    return {
+      type: "linear_add",
+      left: { type: "number", value: vFalse, raw: String(vFalse) },
+      right: trueTerm,
+      attrMeta,
+    };
   }
 
   /** @type {Array<Record<string, unknown>>} */
@@ -1758,7 +1811,7 @@ function parseExprInternal(expr, decisions, mode) {
         };
       }
       if (!opTok || (opTok.type !== "EQ" && opTok.type !== "NEQ")) {
-        if (satIsPlainObject(decisionDef) && decisionDef.type === "boolean") {
+        if (isBooleanDecision(decisionDef)) {
           return { type: "atom", decisionId: decTok.value, optionId: "true" };
         }
         if (!decisionDef) {
@@ -1788,6 +1841,12 @@ function parseExprInternal(expr, decisions, mode) {
         throw new Error(
           `CRITICAL: Constraint '${expr}' references unknown option '${optTok.value}' on decision '${decTok.value}'.`
         );
+      }
+
+      if (isBooleanDecision(decisionDef)) {
+        const atom = { type: "atom", decisionId: decTok.value, optionId: "true" };
+        const isNegated = (opTok.type === "NEQ") !== (optTok.value === "false");
+        return isNegated ? { type: "not", child: atom } : atom;
       }
 
       const atom = { type: "atom", decisionId: decTok.value, optionId: optTok.value };
@@ -2374,10 +2433,13 @@ export function normalizeLinearAst(node) {
 /**
  * Converts a pure boolean AST (supporting `atom`, `aux`, `not`, `and`, `or`, `implies`, `iff`)
  * into CNF clauses. Throws if a `pb` node is passed directly (use `compileAstConstraints` instead).
+ * When `decisions` is provided, any boolean decision literal targeting `"false"` is canonicalized
+ * to a negated `"true"` literal so every boolean decision uses a single SAT variable.
  * @param {Record<string, unknown>} ast
+ * @param {Record<string, any>} [decisions]
  * @returns {Array<Array<{ decisionId?: string, optionId?: string, auxVar?: string, negated: boolean }>>}
  */
-export function astToCnfClauses(ast) {
+export function astToCnfClauses(ast, decisions) {
   if (!satIsPlainObject(ast)) {
     throw new TypeError("CRITICAL: astToCnfClauses requires a parsed AST object.");
   }
@@ -2423,10 +2485,20 @@ export function astToCnfClauses(ast) {
    */
   function toNnf(node, invert) {
     if (node.type === "atom") {
+      const decId = /** @type {string} */ (node.decisionId);
+      const optId = /** @type {string} */ (node.optionId);
+      if (satIsPlainObject(decisions) && isBooleanDecision(decisions[decId]) && optId === "false") {
+        return {
+          type: "lit",
+          decisionId: decId,
+          optionId: "true",
+          negated: !invert,
+        };
+      }
       return {
         type: "lit",
-        decisionId: /** @type {string} */ (node.decisionId),
-        optionId: /** @type {string} */ (node.optionId),
+        decisionId: decId,
+        optionId: optId,
         negated: invert,
       };
     }
@@ -2657,7 +2729,7 @@ export function compileAstConstraints(ast, auxPrefix = "__aux", decisions) {
   }
 
   if (!astContainsPb(ast)) {
-    const cnfClauses = astToCnfClauses(ast);
+    const cnfClauses = astToCnfClauses(ast, decisions);
     /** @type {Set<string>} */
     const pureAuxSet = new Set();
     for (const c of cnfClauses) {
@@ -2818,28 +2890,34 @@ export function compileAstConstraints(ast, auxPrefix = "__aux", decisions) {
             negated: true,
           });
         } else if (expr.type === "atom") {
+          const decId = String(expr.decisionId);
+          const optId = String(expr.optionId);
+          const isCanonFalse = satIsPlainObject(decisions) && isBooleanDecision(decisions[decId]) && optId === "false";
           compiledTerms.push({
             coeff,
-            decisionId: String(expr.decisionId),
-            optionId: String(expr.optionId),
-            negated: false,
+            decisionId: decId,
+            optionId: isCanonFalse ? "true" : optId,
+            negated: isCanonFalse,
           });
         } else if (
           expr.type === "not" &&
           satIsPlainObject(expr.child) &&
           expr.child.type === "atom"
         ) {
+          const decId = String(expr.child.decisionId);
+          const optId = String(expr.child.optionId);
+          const isCanonFalse = satIsPlainObject(decisions) && isBooleanDecision(decisions[decId]) && optId === "false";
           compiledTerms.push({
             coeff,
-            decisionId: String(expr.child.decisionId),
-            optionId: String(expr.child.optionId),
-            negated: true,
+            decisionId: decId,
+            optionId: isCanonFalse ? "true" : optId,
+            negated: !isCanonFalse,
           });
         } else {
           const z = nextAux();
           const skeleton = replacePbsWithAux(expr);
           const equivAst = { type: "iff", left: { type: "aux", auxVar: z }, right: skeleton };
-          clauses.push(...astToCnfClauses(equivAst));
+          clauses.push(...astToCnfClauses(equivAst, decisions));
           compiledTerms.push({ coeff, auxVar: z, negated: false });
         }
       }
@@ -2953,7 +3031,7 @@ export function compileAstConstraints(ast, auxPrefix = "__aux", decisions) {
   function emitTopLevel(node, inverted) {
     if (!astContainsPb(node)) {
       const targetAst = inverted ? { type: "not", child: node } : node;
-      clauses.push(...astToCnfClauses(targetAst));
+      clauses.push(...astToCnfClauses(targetAst, decisions));
       return;
     }
     if (node.type === "not") {
@@ -2991,7 +3069,7 @@ export function compileAstConstraints(ast, auxPrefix = "__aux", decisions) {
       const r = /** @type {Record<string, unknown>} */ (node.right);
       const directAtom = tryExtractDirectPermPosAtom(l, r, op);
       if (directAtom) {
-        clauses.push(...astToCnfClauses(directAtom));
+        clauses.push(...astToCnfClauses(directAtom, decisions));
         return;
       }
       if (op === "==") {
@@ -3001,7 +3079,7 @@ export function compileAstConstraints(ast, auxPrefix = "__aux", decisions) {
       }
       if (op === "!=") {
         const skeleton = replacePbsWithAux({ type: "pb", operator: "!=", left: l, right: r });
-        clauses.push(...astToCnfClauses(skeleton));
+        clauses.push(...astToCnfClauses(skeleton, decisions));
         return;
       }
       pbConstraints.push(compileSinglePbInequality(l, r, op));
@@ -3010,7 +3088,7 @@ export function compileAstConstraints(ast, auxPrefix = "__aux", decisions) {
 
     const targetAst = inverted ? { type: "not", child: node } : node;
     const skeleton = replacePbsWithAux(targetAst);
-    clauses.push(...astToCnfClauses(skeleton));
+    clauses.push(...astToCnfClauses(skeleton, decisions));
   }
 
   emitTopLevel(ast, false);
@@ -3056,20 +3134,7 @@ export function compileMdoClauses(metadata) {
     }
     if (isNumericDecision(decision)) {
       const dom = getNumericDomainInfo(decision);
-      if (dom.encoding === "one_hot" && Array.isArray(dom.values)) {
-        const optIds = dom.values.map(String);
-        domainClauses.push(
-          optIds.map((optionId) => ({ decisionId, optionId, negated: false }))
-        );
-        for (let i = 0; i < optIds.length; i += 1) {
-          for (let j = i + 1; j < optIds.length; j += 1) {
-            domainClauses.push([
-              { decisionId, optionId: optIds[i], negated: true },
-              { decisionId, optionId: optIds[j], negated: true },
-            ]);
-          }
-        }
-      } else {
+      if (dom.encoding === "binary") {
         // Binary encoding x = min + step * sum_{k=0}^{b-1} 2^k b_k, enforcing sum_{k=0}^{b-1} 2^k b_k <= count - 1
         const maxIdx = dom.count - 1;
         for (let k = 0; k < dom.bitCount; k += 1) {
@@ -3086,23 +3151,14 @@ export function compileMdoClauses(metadata) {
           }
         }
       }
+      // One-hot numeric domains (|D| <= 32) enforce exact-one natively via `assigned` / `viable`
+      // in preparePbSolverState & propagate, eliminating redundant O(m^2) pairwise mutex clauses.
       continue;
     }
 
-    const optIds = Object.keys(decision.options);
-    // At least one option per decision
-    domainClauses.push(
-      optIds.map((optionId) => ({ decisionId, optionId, negated: false }))
-    );
-    // At most one option per decision (pairwise mutex)
-    for (let i = 0; i < optIds.length; i += 1) {
-      for (let j = i + 1; j < optIds.length; j += 1) {
-        domainClauses.push([
-          { decisionId, optionId: optIds[i], negated: true },
-          { decisionId, optionId: optIds[j], negated: true },
-        ]);
-      }
-    }
+    // Select and boolean decisions enforce exact-one natively via `assigned` / `viable`
+    // in preparePbSolverState & propagate (and booleans canonicalize to a single literal),
+    // eliminating redundant O(m^2) pairwise mutex and at-least-one clauses.
   }
 
   const exprList = Array.isArray(metadata.constraints) ? metadata.constraints : [];
@@ -3114,7 +3170,7 @@ export function compileMdoClauses(metadata) {
     const ast = parseConstraintExpr(expr, decisions, namedValues);
     const readable = formatConstraintAst(ast, decisions);
     if (!astContainsPb(ast)) {
-      const clauses = astToCnfClauses(ast);
+      const clauses = astToCnfClauses(ast, decisions);
       for (let cIdx = 0; cIdx < clauses.length; cIdx += 1) {
         constraintRules.push({
           id: `constraint:${idx}:${cIdx}`,
@@ -3925,6 +3981,9 @@ function preparePbSolverState(decisions, allConstraints, fixedSelections) {
 
       if (dom.encoding === "one_hot" && Array.isArray(dom.values)) {
         const optIds = dom.values.map(String);
+        if (optIds.length === 0) {
+          return null;
+        }
         if (parsedFixed !== null) {
           if (getNumericIndexOfValue(dom, parsedFixed) < 0) {
             return null;
@@ -3932,6 +3991,9 @@ function preparePbSolverState(decisions, allConstraints, fixedSelections) {
           const key = String(parsedFixed);
           initAssigned[id] = key;
           initViable[id] = [key];
+        } else if (optIds.length === 1) {
+          initAssigned[id] = optIds[0];
+          initViable[id] = [optIds[0]];
         } else {
           initAssigned[id] = null;
           initViable[id] = optIds;
@@ -3961,6 +4023,9 @@ function preparePbSolverState(decisions, allConstraints, fixedSelections) {
     }
 
     const optIds = Object.keys(/** @type {Record<string, unknown>} */ (dec.options));
+    if (optIds.length === 0) {
+      return null;
+    }
     if (typeof fixed === "string") {
       if (!Object.prototype.hasOwnProperty.call(dec.options, fixed)) {
         return null;
@@ -3969,6 +4034,9 @@ function preparePbSolverState(decisions, allConstraints, fixedSelections) {
       initViable[id] = [fixed];
     } else if (fixed !== null && fixed !== undefined) {
       return null;
+    } else if (optIds.length === 1) {
+      initAssigned[id] = optIds[0];
+      initViable[id] = [optIds[0]];
     } else {
       initAssigned[id] = null;
       initViable[id] = [...optIds];
