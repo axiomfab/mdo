@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "mdo": {
+      "command": "node",
+      "args": ["./mcp/server.mjs"]
+    }
+  }
+}

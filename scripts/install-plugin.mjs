@@ -200,11 +200,23 @@ export function validatePluginBundle(pluginDir) {
  * Installs/updates the Antigravity 2.0 MCP App file viewer + agent skill plugin into
  * `~/.gemini/config/plugins/mdo` (or a validated target directory) with self-contained runtime bundles,
  * cleaning up any legacy plugin directory when configured.
- * @param {string | { pluginDir?: string, targetDir?: string, legacyPluginDir?: string | null }} [targetOrOptions={}]
+ * @param {string | {
+ *   pluginDir?: string,
+ *   targetDir?: string,
+ *   legacyPluginDir?: string | null,
+ *   runtimeBundleCode?: string,
+ *   mcpAppRuntimeBundleCode?: string
+ * }} [targetOrOptions={}]
  * @returns {string}
  */
 export function installAntigravityPlugin(targetOrOptions = {}) {
-  /** @type {{ pluginDir?: string, targetDir?: string, legacyPluginDir?: string | null }} */
+  /** @type {{
+   *   pluginDir?: string,
+   *   targetDir?: string,
+   *   legacyPluginDir?: string | null,
+   *   runtimeBundleCode?: string,
+   *   mcpAppRuntimeBundleCode?: string
+   * }} */
   let opts;
   if (typeof targetOrOptions === "string") {
     if (!targetOrOptions.trim()) {
@@ -216,7 +228,13 @@ export function installAntigravityPlugin(targetOrOptions = {}) {
       throw new TypeError("CRITICAL: installAntigravityPlugin options must be a plain object.");
     }
     for (const key of Object.keys(targetOrOptions)) {
-      if (key !== "pluginDir" && key !== "targetDir" && key !== "legacyPluginDir") {
+      if (
+        key !== "pluginDir" &&
+        key !== "targetDir" &&
+        key !== "legacyPluginDir" &&
+        key !== "runtimeBundleCode" &&
+        key !== "mcpAppRuntimeBundleCode"
+      ) {
         throw new TypeError(`CRITICAL: Unknown option '${key}' in installAntigravityPlugin.`);
       }
     }
@@ -278,8 +296,14 @@ export function installAntigravityPlugin(targetOrOptions = {}) {
 
   syncDirectoryInPlace(resolvedPluginDir, resolvedTargetDir);
 
-  const runtimeBundleCode = buildBrowserRuntimeBundleCode();
-  const mcpAppRuntimeBundleCode = buildMcpAppRuntimeBundleCode();
+  const runtimeBundleCode =
+    typeof opts.runtimeBundleCode === "string" && opts.runtimeBundleCode.trim()
+      ? opts.runtimeBundleCode
+      : buildBrowserRuntimeBundleCode();
+  const mcpAppRuntimeBundleCode =
+    typeof opts.mcpAppRuntimeBundleCode === "string" && opts.mcpAppRuntimeBundleCode.trim()
+      ? opts.mcpAppRuntimeBundleCode
+      : buildMcpAppRuntimeBundleCode();
 
   const targetSkillScripts = path.join(resolvedTargetDir, "skills", "mdo", "scripts");
   bundleSkillCliToDir(targetSkillScripts, { runtimeBundleCode });

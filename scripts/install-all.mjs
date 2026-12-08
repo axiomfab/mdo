@@ -1,6 +1,7 @@
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { installAntigravityPlugin } from "./install-plugin.mjs";
+import { installClients, parseClientSelector } from "./install-clients.mjs";
 import { buildVsixPackage, installVsixToIdes } from "./build-extension.mjs";
 import { installGitHooks } from "./install-git-hooks.mjs";
 
@@ -11,6 +12,12 @@ const ALLOWED_OPTIONS = new Set([
   "pluginDir",
   "pluginTargetDir",
   "legacyPluginDir",
+  "clients",
+  "homeDir",
+  "runtimeDir",
+  "platform",
+  "appData",
+  "localAppData",
   "repoDir",
   "hooksDir",
   "skipHooks",
@@ -31,12 +38,19 @@ function isPlainObject(value) {
 }
 
 /**
- * Runs the unified installation for the Antigravity plugin, the VS Code /
- * Antigravity IDE Custom Editor `.vsix`, and the `main`-branch `post-commit` Git hook.
+ * Runs the unified installation for the MDO plugin, skills, and MCP server across
+ * Antigravity, Claude Code, Codex, VS Code, Cursor, and Windsurf, the IDE Custom Editor `.vsix`,
+ * and the `main`-branch Git hooks.
  * @param {{
  *   pluginDir?: string,
  *   pluginTargetDir?: string,
  *   legacyPluginDir?: string | null,
+ *   clients?: "all" | "detected" | string | string[],
+ *   homeDir?: string,
+ *   runtimeDir?: string,
+ *   platform?: string,
+ *   appData?: string,
+ *   localAppData?: string,
  *   repoDir?: string,
  *   hooksDir?: string,
  *   skipHooks?: boolean,
@@ -48,6 +62,14 @@ function isPlainObject(value) {
  * }} [options={}]
  * @returns {{
  *   pluginPath: string,
+ *   installedClients: string[],
+ *   clientResults: Record<string, {
+ *     client: string,
+ *     skillDir: string,
+ *     mcpConfigPath: string,
+ *     extraMcpConfigPaths: string[],
+ *     pluginDir?: string
+ *   }>,
  *   vsixPath: string,
  *   version: string,
  *   installedIdes: string[],
@@ -73,11 +95,46 @@ export function installAll(options = {}) {
     throw new TypeError("CRITICAL: options.vsixBuilder must be a function when provided.");
   }
 
-  const pluginPath = installAntigravityPlugin({
-    ...(options.pluginDir !== undefined ? { pluginDir: options.pluginDir } : {}),
-    ...(options.pluginTargetDir !== undefined ? { targetDir: options.pluginTargetDir } : {}),
-    ...(options.legacyPluginDir !== undefined ? { legacyPluginDir: options.legacyPluginDir } : {}),
-  });
+  let pluginPath = "";
+  /** @type {string[]} */
+  let installedClients = [];
+  /** @type {Record<string, { client: string, skillDir: string, mcpConfigPath: string, extraMcpConfigPaths: string[], pluginDir?: string }>} */
+  let clientResults = {};
+
+  if (options.clients === undefined && options.pluginTargetDir !== undefined) {
+    pluginPath = installAntigravityPlugin({
+      ...(options.pluginDir !== undefined ? { pluginDir: options.pluginDir } : {}),
+      targetDir: options.pluginTargetDir,
+      ...(options.legacyPluginDir !== undefined ? { legacyPluginDir: options.legacyPluginDir } : {}),
+    });
+    installedClients = ["antigravity"];
+    clientResults = {
+      antigravity: {
+        client: "antigravity",
+        pluginDir: pluginPath,
+        skillDir: path.join(pluginPath, "skills", "mdo"),
+        mcpConfigPath: path.join(pluginPath, "mcp_config.json"),
+        extraMcpConfigPaths: [],
+      },
+    };
+  } else {
+    const clientSummary = installClients({
+      clients: options.clients ?? "detected",
+      ...(options.pluginDir !== undefined ? { pluginDir: options.pluginDir } : {}),
+      ...(options.pluginTargetDir !== undefined
+        ? { antigravityTargetDir: options.pluginTargetDir }
+        : {}),
+      ...(options.legacyPluginDir !== undefined ? { legacyPluginDir: options.legacyPluginDir } : {}),
+      ...(options.homeDir !== undefined ? { homeDir: options.homeDir } : {}),
+      ...(options.runtimeDir !== undefined ? { runtimeDir: options.runtimeDir } : {}),
+      ...(options.platform !== undefined ? { platform: options.platform } : {}),
+      ...(options.appData !== undefined ? { appData: options.appData } : {}),
+      ...(options.localAppData !== undefined ? { localAppData: options.localAppData } : {}),
+    });
+    installedClients = clientSummary.clients;
+    clientResults = clientSummary.results;
+    pluginPath = clientSummary.results.antigravity?.pluginDir ?? clientSummary.runtimeDir ?? "";
+  }
 
   const buildFn = options.vsixBuilder ?? buildVsixPackage;
   const built = buildFn();
@@ -108,6 +165,8 @@ export function installAll(options = {}) {
 
   return {
     pluginPath,
+    installedClients,
+    clientResults,
     vsixPath,
     version,
     installedIdes,
@@ -117,17 +176,36 @@ export function installAll(options = {}) {
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const args = process.argv.slice(2);
-  for (const arg of args) {
-    if (arg !== "--from-hook" && arg !== "--skip-ide") {
+  /** @type {"all" | "detected" | string[] | undefined} */
+  let clients;
+  let skipHooks = false;
+  let skipIdeInstall = false;
+
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i];
+    if (arg === "--from-hook") {
+      skipHooks = true;
+    } else if (arg === "--skip-ide") {
+      skipIdeInstall = true;
+    } else if (arg === "--clients" && i + 1 < args.length) {
+      clients = parseClientSelector(args[++i]);
+    } else if (arg.startsWith("--clients=")) {
+      clients = parseClientSelector(arg.slice("--clients=".length));
+    } else {
       throw new Error(`CRITICAL: Unknown flag '${arg}' passed to install-all.mjs.`);
     }
   }
+
   const result = installAll({
-    skipHooks: args.includes("--from-hook"),
-    skipIdeInstall: args.includes("--skip-ide"),
+    ...(clients !== undefined ? { clients } : {}),
+    skipHooks,
+    skipIdeInstall,
   });
-  console.log(`Installed Antigravity plugin -> ${result.pluginPath}`);
-  console.log(`Built VS Code Custom Editor VSIX -> ${path.relative(ROOT_DIR, result.vsixPath)} (v${result.version})`);
+  console.log(`Installed MDO for clients: ${result.installedClients.join(", ")}`);
+  if (result.pluginPath) {
+    console.log(`Primary plugin/runtime path -> ${result.pluginPath}`);
+  }
+  console.log(`Built IDE Custom Editor VSIX -> ${path.relative(ROOT_DIR, result.vsixPath)} (v${result.version})`);
   console.log(
     result.installedIdes.length > 0
       ? `Installed VSIX into: ${result.installedIdes.join(", ")}`
