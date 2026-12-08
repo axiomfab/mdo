@@ -183,17 +183,17 @@ Fixed editorial note that stays between slot 1 and slot 2.
 
 ## Standalone Bundled Validator & CLI Workflow
 
-**Never assume `scripts/mdo-cli.mjs` exists in the user's current workspace.** This skill ships a self-contained zero-dependency CLI bundle at [scripts/mdo-cli.mjs](./scripts/mdo-cli.mjs) inside the plugin skill directory (resolve `scripts/mdo-cli.mjs` next to this `SKILL.md` path shown in `<skills>` — typically `~/.gemini/config/plugins/mdo/skills/mdo/scripts/mdo-cli.mjs` on macOS/Linux or `$env:USERPROFILE/.gemini/config/plugins/mdo/skills/mdo/scripts/mdo-cli.mjs` on Windows).
+**Never assume `scripts/mdo-cli.mjs` exists in the user's current workspace.** This skill ships a self-contained zero-dependency CLI bundle at [scripts/mdo-cli.mjs](./scripts/mdo-cli.mjs) inside the skill directory. Resolve `<SKILL_DIR>` from the directory containing this `SKILL.md` file (for example: Antigravity `~/.gemini/config/plugins/mdo/skills/mdo`, Claude Code `~/.claude/skills/mdo`, Codex `~/.agents/skills/mdo`, VS Code / Copilot `~/.copilot/skills/mdo`, Cursor `~/.cursor/skills/mdo`, or Windsurf `~/.codeium/windsurf/skills/mdo`).
 
 Always run `validate` immediately after creating or editing any `.mdo` or `.opt.md` file:
 
 - **Validate documents (POSIX/bash):**
   ```bash
-  node "$HOME/.gemini/config/plugins/mdo/skills/mdo/scripts/mdo-cli.mjs" validate <doc.mdo|doc.opt.md|dir> [--strict]
+  node "<SKILL_DIR>/scripts/mdo-cli.mjs" validate <doc.mdo|doc.opt.md|dir> [--strict]
   ```
 - **Validate documents (Windows PowerShell):**
   ```powershell
-  node "$env:USERPROFILE/.gemini/config/plugins/mdo/skills/mdo/scripts/mdo-cli.mjs" validate <doc.mdo|doc.opt.md|dir> [--strict]
+  node "<SKILL_DIR>/scripts/mdo-cli.mjs" validate <doc.mdo|doc.opt.md|dir> [--strict]
   ```
   - Use `--strict` to enforce both active satisfiability ($\Phi \land \sigma$, zero conflicts) and unconditional ($\Phi$-only, ignoring `selected`/`locked`) viability: every `select`/`boolean` option is satisfiable, every numeric decision has $\ge 2$ feasible values, no `permutation` is pre-pinned to 1 ordering, no permutation item is unconditionally pinned without an explicit `pinned: <pos>` declaration, and no `<When>` guard is always false or always true.
 - **Inspect design-space cardinality & feasible count:**
@@ -209,8 +209,8 @@ Always run `validate` immediately after creating or editing any `.mdo` or `.opt.
 
 ## Hybrid Interactive UI & Review Workflow
 
-- **Antigravity 2.0 MCP App File Viewer (`view_mdo_file` / `open_mdo`):** When the `mdo` plugin is enabled, clicking any `.mdo` or `.opt.md` file in the workspace or via a clickable `[filename.mdo](file:///abs/path/to/filename.mdo)` link in chat opens it directly in the interactive **MDO Explorer** MCP App file viewer with inline decision dropdowns, hover cards, SAT lock guards, comments, Undo/Redo, and automatic disk sync. You can also call `open_mdo({ path })` directly when opening a specific document on behalf of the user.
-- **VS Code / Antigravity IDE Custom Editor (`mdo.editor`):** Inside Antigravity IDE (`Open IDE`) or VS Code, `.mdo` and `.opt.md` files open directly in the **MDO Editor** custom editor tab with native `Ctrl+Z` / `Ctrl+Y` undo/redo and bidirectional live disk sync.
+- **MCP App Server (`open_mdo` / `view_mdo_file`):** Across Antigravity, Claude Code, Codex, VS Code, Cursor, and Windsurf, the `mdo` MCP server exposes `open_mdo({ path })` to inspect or open `.mdo` and `.opt.md` documents. In Antigravity 2.0, clicking any `.mdo` or `.opt.md` file in the workspace or via a clickable `[filename.mdo](file:///abs/path/to/filename.mdo)` link in chat invokes `view_mdo_file` and opens the interactive **MDO Explorer** MCP App with inline decision dropdowns, hover cards, SAT lock guards, comments, Undo/Redo, and automatic disk sync.
+- **IDE Custom Editor (`mdo.editor`):** Inside VS Code, Cursor, Windsurf, and Antigravity IDE (`Open IDE`), `.mdo` and `.opt.md` files open directly in the **MDO Editor** custom editor tab with native `Ctrl+Z` / `Ctrl+Y` undo/redo and bidirectional live disk sync.
 - **Working with the User:**
   - Never modify `status: "locked"` decisions without user approval.
   - Inspect `comments:` in frontmatter; address unresolved comments (`resolved: false`), update the document cleanly while preserving unrelated YAML comments, and mark addressed threads `resolved: true`.

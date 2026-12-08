@@ -28,10 +28,11 @@ node scripts/mdo-cli.mjs validate examples
 # Compile a resolved .mdo / .opt.md document to plain Markdown
 npm run compile:example
 
-# Generate a standalone interactive HTML viewer, build the VS Code VSIX, or install both plugin & editor
+# Generate a standalone interactive HTML viewer, build the IDE VSIX, or install plugin/skill/MCP across clients
 node scripts/mdo-cli.mjs render-html examples/telemetry-engine.mdo tmp/telemetry-engine.html
 npm run ext:build
 npm run install:all
+node scripts/install-clients.mjs --clients=all
 ```
 
 ## CLI Commands
@@ -43,13 +44,25 @@ Entrypoint: `scripts/mdo-cli.mjs`
 - `materialize <input.mdo|input.opt.md> [output.mdo|output.opt.md|output.md] [--ids=id1,id2]` — Progressively replaces locked (or specified) decisions in place via exact character offsets (`src/persistence.mjs`), preserving unrelated YAML comments and formatting while keeping remaining open decisions as `.mdo` / `.opt.md` (or emitting plain `.md` once all decisions are materialized).
 - `render-html <input.mdo|input.opt.md> <output.html>` — Renders through `remark-rehype` (`src/rehype-mdo.mjs`) and `rehype-stringify` into a self-contained interactive HTML explorer.
 
-## Interactive HTML Viewer, Antigravity 2.0 MCP App & IDE Integrations
+## Cross-Client Plugin, Skill, MCP Server & IDE Integrations
 
-- **Antigravity 2.0 MCP App File Viewer (`src/mcp-server.mjs`, `plugin/mcp/`):** Registers the `view_mdo_file` MCP App (`file` entrypoint for `.mdo` and `.opt.md`) and model-callable `open_mdo({ path })`. Clicking any `.mdo` or `.opt.md` file in Antigravity 2.0 opens it directly in the interactive **MDO Explorer** side pane with inline decision dropdowns, hover cards, SAT lock guards, Undo/Redo (`Ctrl+Z` / `Ctrl+Y`), offset-based disk persistence, and live sync when agents edit files on disk.
-- **Antigravity IDE (`Open IDE`) & VS Code Custom Editor (`extension/`):** Registers language `mdo` (extensions `.mdo` and `.opt.md`, inheriting VS Code's `markdown` TextMate grammar `text.html.markdown`) and the `mdo.editor` custom editor for `*.mdo` and `*.opt.md`. Clicking **`Open IDE`** (or using VS Code) and opening any `.mdo` / `.opt.md` file in the Explorer opens directly in the interactive **MDO Editor** tab with native `Ctrl+Z` / `Ctrl+Y` (`Cmd+Z` / `Cmd+Shift+Z`) undo/redo, surgical offset-based `WorkspaceEdit`s, and bidirectional live disk sync. Build the VSIX package with `npm run ext:build` or build and install with `npm run ext:install`.
+MDO supports **Antigravity**, **Claude Code**, **Codex**, **VS Code**, **Cursor**, and **Windsurf** from a single multi-host `plugin/` bundle and unified installer (`scripts/install-clients.mjs`, `scripts/install-all.mjs`):
+
+| Client | Skill Path (`SKILL.md` + bundled CLI) | MCP Server Config | Custom Editor / Plugin |
+| --- | --- | --- | --- |
+| **Antigravity** | `~/.gemini/config/plugins/mdo/skills/mdo/` | `~/.gemini/config/plugins/mdo/mcp_config.json` | Native MCP App plugin (`view_mdo_file` / `open_mdo`) + `antigravity-ide` VSIX |
+| **Claude Code** | `~/.claude/skills/mdo/` | `~/.claude.json` (`mcpServers.mdo`) | Native plugin manifest (`plugin/.claude-plugin/plugin.json`, `plugin/.mcp.json`) |
+| **Codex** | `~/.agents/skills/mdo/` | `~/.codex/config.toml` (`[mcp_servers.mdo]`) | Native plugin manifest (`plugin/.codex-plugin/plugin.json`, `plugin/mcp.json`) |
+| **VS Code** | `~/.copilot/skills/mdo/` | VS Code User `mcp.json` (`servers.mdo`) & `~/.copilot/mcp-config.json` | `code` VSIX (`mdo.editor`) |
+| **Cursor** | `~/.cursor/skills/mdo/` | `~/.cursor/mcp.json` (`mcpServers.mdo`) | `cursor` VSIX (`mdo.editor`) |
+| **Windsurf** | `~/.codeium/windsurf/skills/mdo/` | `~/.codeium/windsurf/mcp_config.json` (`mcpServers.mdo`) | `windsurf` VSIX (`mdo.editor`) |
+
+- **Multi-Client Installer (`npm run clients:install` / `npm run install:all`):**
+  - `npm run install:all` installs MDO for Antigravity and all detected clients (Claude Code, Codex, VS Code, Cursor, Windsurf), builds and installs `dist/mdo-editor.vsix` into any available IDE CLI (`antigravity-ide`, `code`, `cursor`, `windsurf`), and installs Git hooks (`post-commit`, `post-merge`, `pre-push`) to keep installations synced on `main`.
+  - Target specific clients or all six explicitly with `node scripts/install-clients.mjs --clients=all` or `node scripts/install-clients.mjs --clients=codex,claude-code,cursor` (supports `--dry-run`). Non-Antigravity clients share a self-contained zero-`node_modules` MCP server bundle at `~/.mdo/mcp/server.mjs` and non-destructively upsert only the `mdo` entry in existing JSON/TOML configs.
+- **MCP App Server (`src/mcp-server.mjs`, `plugin/mcp/`):** Exposes `open_mdo({ path })` across all MCP hosts and `view_mdo_file` (`file` entrypoint for `.mdo` and `.opt.md`) in Antigravity 2.0.
+- **IDE Custom Editor (`extension/`):** Registers language `mdo` (extensions `.mdo` and `.opt.md`, inheriting `markdown` TextMate grammar) and the `mdo.editor` custom editor for `*.mdo` and `*.opt.md` across VS Code, Cursor, Windsurf, and Antigravity IDE. Build the VSIX package with `npm run ext:build` or build and install with `npm run ext:install`.
 - **Standalone HTML Viewer (`src/html-renderer.mjs`):** Includes **`Preview`**, **`Compiled .md`**, and **`.mdo`** / **`.opt.md`** tabs with inline option dropdowns, decision `confidence` percentage splits, rich hover cards (`summary`, `details`, optional `pros`/`cons`, and constraints), SAT lock guards, SAT-verified branch switchers (`1 of k` / `0–1 of k`) for undecided `<When expr="...">` blocks, inline review comments, and loading local `.mdo` / `.opt.md` files via the **Open File** picker (`accept=".mdo,.opt.md"`) or drag-and-drop.
-- **Antigravity Agent Skill (`plugin/skills/mdo/SKILL.md`):** Teaches agents strict `.mdo` / `.opt.md` schema and tag rules, embeds a minimal copy-pasteable `.mdo` template, bundles a self-contained zero-dependency validator/CLI at `skills/mdo/scripts/mdo-cli.mjs` for arbitrary workspaces, and documents the MCP App file viewer workflow.
-- **Unified Install & `post-commit` Sync (`npm run install:all`):** Installs `~/.gemini/config/plugins/mdo` (with self-contained `mcp/` and `skills/mdo/scripts/` bundles requiring zero `node_modules`), builds and installs `dist/mdo-editor.vsix` into Antigravity IDE / VS Code when present, and installs `.git/hooks/post-commit` so commits/merges on `main` automatically keep both the Antigravity 2.0 plugin and VS Code Custom Editor up to date.
 
 ## Further Reading
 

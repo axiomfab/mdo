@@ -340,27 +340,44 @@ export function buildVsixPackage() {
 }
 
 /**
- * Resolves default Antigravity IDE and VS Code CLI targets for the given platform.
+ * Resolves default Antigravity IDE, VS Code, Cursor, and Windsurf CLI targets for the given platform.
  * @param {string} platform
  * @param {string} localAppData
  * @returns {Array<{ name: string, bin: string, shell?: boolean }>}
  */
-function resolveDefaultIdeCandidates(platform, localAppData) {
+export function resolveDefaultIdeCandidates(platform, localAppData) {
   /** @type {Array<{ name: string, bin: string, shell?: boolean }>} */
   const candidates = [];
   if (platform === "win32") {
-    const agyIdeCmd = path.join(localAppData, "Programs", "Antigravity IDE", "bin", "antigravity-ide.cmd");
-    const vscodeCmd = path.join(localAppData, "Programs", "Microsoft VS Code", "bin", "code.cmd");
-    if (fs.existsSync(agyIdeCmd)) {
-      candidates.push({ name: "Antigravity IDE", bin: agyIdeCmd, shell: true });
-    }
-    if (fs.existsSync(vscodeCmd)) {
-      candidates.push({ name: "VS Code", bin: vscodeCmd, shell: true });
+    const winCandidates = [
+      {
+        name: "Antigravity IDE",
+        bin: path.join(localAppData, "Programs", "Antigravity IDE", "bin", "antigravity-ide.cmd"),
+      },
+      {
+        name: "VS Code",
+        bin: path.join(localAppData, "Programs", "Microsoft VS Code", "bin", "code.cmd"),
+      },
+      {
+        name: "Cursor",
+        bin: path.join(localAppData, "Programs", "cursor", "resources", "app", "bin", "cursor.cmd"),
+      },
+      {
+        name: "Windsurf",
+        bin: path.join(localAppData, "Programs", "Windsurf", "bin", "windsurf.cmd"),
+      },
+    ];
+    for (const candidate of winCandidates) {
+      if (fs.existsSync(candidate.bin)) {
+        candidates.push({ name: candidate.name, bin: candidate.bin, shell: true });
+      }
     }
     return candidates;
   }
   candidates.push({ name: "Antigravity IDE", bin: "antigravity-ide" });
   candidates.push({ name: "VS Code", bin: "code" });
+  candidates.push({ name: "Cursor", bin: "cursor" });
+  candidates.push({ name: "Windsurf", bin: "windsurf" });
   return candidates;
 }
 

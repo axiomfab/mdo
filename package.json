@@ -12,6 +12,7 @@
     "ext:build": "node scripts/build-extension.mjs",
     "ext:install": "node scripts/build-extension.mjs --install",
     "plugin:install": "node scripts/install-plugin.mjs",
+    "clients:install": "node scripts/install-clients.mjs",
     "hooks:install": "node scripts/install-git-hooks.mjs",
     "install:all": "node scripts/install-all.mjs"
   },

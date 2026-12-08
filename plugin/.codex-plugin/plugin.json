@@ -1,0 +1,14 @@
+{
+  "name": "mdo",
+  "version": "0.1.0",
+  "description": "Interactive .mdo and .opt.md document MCP App server and agent skill for authoring, validating, reviewing comments, and materializing decisions.",
+  "skills": "./skills/",
+  "mcpServers": "./mcp.json",
+  "interface": {
+    "displayName": "MDO",
+    "shortDescription": "Interactive .mdo and .opt.md decision documents with SAT constraint checking.",
+    "category": "Productivity",
+    "capabilities": ["Interactive"],
+    "defaultPrompt": "Create a new .mdo (or .opt.md) document with inline decisions and SAT constraints"
+  }
+}

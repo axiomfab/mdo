@@ -32,6 +32,20 @@ test("plugin bundle includes Antigravity 2.0 MCP App server and agent skill with
   assert.equal(fs.existsSync(path.join(pluginDir, "sidecars")), false);
   assert.ok(fs.existsSync(path.join(pluginDir, "skills", "mdo", "scripts", "mdo-cli.mjs")));
 
+  // Multi-host plugin manifests for Claude Code and Codex
+  const claudeManifest = JSON.parse(
+    fs.readFileSync(path.join(pluginDir, ".claude-plugin", "plugin.json"), "utf8")
+  );
+  assert.equal(claudeManifest.name, "mdo");
+  const claudeMcp = JSON.parse(fs.readFileSync(path.join(pluginDir, ".mcp.json"), "utf8"));
+  assert.ok(claudeMcp.mcpServers.mdo);
+  const codexManifest = JSON.parse(
+    fs.readFileSync(path.join(pluginDir, ".codex-plugin", "plugin.json"), "utf8")
+  );
+  assert.equal(codexManifest.name, "mdo");
+  const codexMcp = JSON.parse(fs.readFileSync(path.join(pluginDir, "mcp.json"), "utf8"));
+  assert.ok(codexMcp.mcpServers.mdo);
+
   const skillText = fs.readFileSync(path.join(pluginDir, "skills", "mdo", "SKILL.md"), "utf8");
   assert.match(skillText, /\.mdo/);
   assert.match(skillText, /\.opt\.md/);
