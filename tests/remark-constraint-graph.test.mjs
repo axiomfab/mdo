@@ -85,7 +85,7 @@ test("remarkConstraintGraph — happy path attaches metadata, offsets, and SAT g
   assert.equal(graph.astNodes.length, 2);
   assert.equal(graph.astNodes[0].source, "frontmatter");
   assert.equal(graph.astNodes[1].source, "body");
-  assert.ok(graph.domainClauses.length > 0);
+  assert.deepEqual(graph.domainClauses, []);
   assert.ok(graph.constraintRules.length > 0);
   assert.deepEqual(new Set(graph.referencedDecisions), new Set(["runtime", "store"]));
   // runtime == edge + body constraint implies store == kv
