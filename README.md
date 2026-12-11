@@ -2,6 +2,12 @@
 
 Parameterized interactive Markdown documents (`.mdo` and `.opt.md`) with inline decision dropdowns, SAT constraint checking, inline review comments, and progressive convergence to plain Markdown (`.md`).
 
+[![Try the Live Interactive Demo](https://img.shields.io/badge/Live_Demo-Try_MDO_in_Your_Browser_%E2%86%92-2563eb?style=for-the-badge)](https://axiomfab.github.io/mdo/)
+
+> **[Try the Live Interactive Demo →](https://axiomfab.github.io/mdo/)** — explore all built-in examples (decision dropdowns, SAT/PB propagation, `<Value>` ranges, `<When>` previews, `<Permutation>` drag-and-drop, `.md` / `.mdo` tabs) or drop your own `.mdo` / `.opt.md` file directly in the browser with zero installation.
+
+[![Interactive MDO demo showing inline decision dropdowns, rich hover cards, SAT constraint checking, and live reactive document updates](docs/assets/mdo-demo.gif)](https://axiomfab.github.io/mdo/)
+
 ## Standard File Extensions
 
 `MDO` (*Markdown with Optionality*) standardizes on two file extensions:
@@ -28,8 +34,9 @@ node scripts/mdo-cli.mjs validate examples
 # Compile a resolved .mdo / .opt.md document to plain Markdown
 npm run compile:example
 
-# Generate a standalone interactive HTML viewer, build the IDE VSIX, or install plugin/skill/MCP across clients
+# Generate a standalone interactive HTML viewer, build the multi-example static demo site, build the IDE VSIX, or install plugin/skill/MCP across clients
 node scripts/mdo-cli.mjs render-html examples/telemetry-engine.mdo tmp/telemetry-engine.html
+npm run demo:build
 npm run ext:build
 npm run install:all
 node scripts/install-clients.mjs --clients=all

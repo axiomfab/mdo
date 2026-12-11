@@ -10,6 +10,7 @@
     "typecheck": "tsc -p tsconfig.json",
     "validate:example": "node scripts/mdo-cli.mjs validate examples/telemetry-engine.mdo",
     "compile:example": "node scripts/mdo-cli.mjs compile examples/telemetry-engine.mdo",
+    "demo:build": "node scripts/build-demo.mjs",
     "ext:build": "node scripts/build-extension.mjs",
     "ext:install": "node scripts/build-extension.mjs --install",
     "plugin:install": "node scripts/install-plugin.mjs",

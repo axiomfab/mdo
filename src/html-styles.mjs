@@ -391,6 +391,8 @@ export function renderViewerStylesheet(options) {
     .mdo-icon-btn:focus-visible,
     .tab-btn:focus-visible,
     .mdo-file-pill:focus-visible,
+    .mdo-example-select:focus-visible,
+    .mdo-repo-link:focus-visible,
     .mdo-option-row:focus-visible,
     .mdo-numeric-chip:focus-visible,
     .mdo-popover-clear-btn:focus-visible,
@@ -611,6 +613,33 @@ export function renderViewerStylesheet(options) {
       overflow: hidden;
       text-overflow: ellipsis;
       white-space: nowrap;
+    }
+    #mdo-top-panel .mdo-example-select {
+      max-width: 300px;
+      min-width: 140px;
+      padding: 3px 26px 3px 10px;
+      border-radius: 6px;
+      border: 1px solid var(--vscode-dropdown-border, var(--mdo-border-strong));
+      background-color: var(--vscode-dropdown-background, var(--mdo-sunken));
+      color: var(--vscode-dropdown-foreground, var(--mdo-fg));
+      font-family: var(--mdo-font-sans);
+      font-size: 12px;
+      font-weight: 500;
+      line-height: 1.35;
+      cursor: pointer;
+      text-overflow: ellipsis;
+      transition: border-color 0.12s, background-color 0.12s;
+    }
+    #mdo-top-panel .mdo-example-select:hover {
+      border-color: var(--vscode-focusBorder, var(--mdo-primary));
+      background-color: var(--vscode-toolbar-hoverBackground, var(--mdo-hover));
+    }
+    #mdo-top-panel .mdo-repo-link {
+      text-decoration: none;
+      color: var(--vscode-icon-foreground, var(--mdo-muted));
+    }
+    #mdo-top-panel .mdo-repo-link:hover {
+      color: var(--vscode-foreground, var(--mdo-fg));
     }
     #mdo-top-panel #maturity-badge {
       display: inline-flex;
