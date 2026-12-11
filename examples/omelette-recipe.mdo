@@ -6,7 +6,7 @@ decisions:
     label: "Omelette Style"
     type: select
     status: open
-    selected: french_rolled
+    selected: null
     confidence:
       french_rolled: 55
       country_folded: 45
@@ -40,7 +40,7 @@ decisions:
     label: "Number of People"
     type: integer
     status: open
-    selected: 4
+    selected: null
     min: 1
     max: 6
     step: 1
@@ -49,7 +49,7 @@ decisions:
     label: "Egg Count"
     type: integer
     status: open
-    selected: 10
+    selected: null
     min: 2
     max: 18
     step: 1
@@ -58,7 +58,7 @@ decisions:
     label: "Cooking Fat"
     type: select
     status: open
-    selected: butter
+    selected: null
     confidence:
       butter: 75
       olive_oil: 25
@@ -86,7 +86,7 @@ decisions:
     label: "Filling"
     type: select
     status: open
-    selected: gruyere_herbs
+    selected: null
     confidence:
       gruyere_herbs: 50
       mushroom_spinach: 30
@@ -120,7 +120,7 @@ decisions:
     label: "Optional Potatoes"
     type: select
     status: open
-    selected: no_potatoes
+    selected: null
     confidence:
       no_potatoes: 50
       diced_pan_fried: 30
@@ -156,7 +156,7 @@ decisions:
     label: "Buttered Sourdough Toast"
     type: boolean
     status: open
-    selected: false
+    selected: null
     rationale: "Optional crisp sourdough slice served alongside the omelette if calorie budget allows."
     options:
       true:

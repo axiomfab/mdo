@@ -6,7 +6,7 @@ decisions:
     label: "Work Mode"
     type: select
     status: open
-    selected: remote
+    selected: null
     confidence:
       remote: 60
       office: 40
@@ -22,7 +22,7 @@ decisions:
     label: "Fresh Pour-Over Coffee"
     type: boolean
     status: open
-    selected: false
+    selected: null
     rationale: "Toggle morning coffee prep on or off."
     options:
       true:
@@ -37,7 +37,7 @@ decisions:
     label: "Morning Shower & Dress"
     type: boolean
     status: open
-    selected: true
+    selected: null
     rationale: "Required for in-office days; optional when working from home."
     options:
       true:
@@ -52,7 +52,7 @@ decisions:
     label: "Make Breakfast"
     type: boolean
     status: open
-    selected: true
+    selected: null
     rationale: "Toggle making breakfast vs. intermittent fasting."
     options:
       true:
@@ -67,7 +67,7 @@ decisions:
     label: "Triage Inbox & Calendar"
     type: boolean
     status: open
-    selected: true
+    selected: null
     rationale: "Review overnight messages and daily schedule."
     options:
       true:
@@ -93,7 +93,7 @@ decisions:
     label: "Morning Task Order"
     type: permutation
     status: open
-    selected: [shower, check_email, coffee, breakfast]
+    selected: null
     rationale: "Drag the boolean chips to order your routine and click any chip to toggle it on or off."
     items:
       coffee:

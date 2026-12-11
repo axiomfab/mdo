@@ -33,7 +33,7 @@ decisions:
     label: "Pipeline Execution Order"
     type: permutation
     status: open
-    selected: [unit_tests, lint, security_scan, build_image, canary_deploy]
+    selected: null
     rationale: "Order the 5 CI/CD stages while respecting build, test, and security dependencies."
     items:
       lint:

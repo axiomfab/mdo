@@ -113,7 +113,7 @@ decisions:
     label: "Release Artifact"
     type: select
     status: open
-    selected: single_static_binary
+    selected: null
     confidence:
       distroless_oci: 50
       single_static_binary: 50

@@ -59,7 +59,7 @@ decisions:
     label: "External Memory / RAM"
     type: select
     status: open
-    selected: psram_8mb
+    selected: null
     confidence:
       none_internal: 40
       psram_8mb: 40
@@ -110,7 +110,7 @@ decisions:
     label: "Sensor Suite"
     type: select
     status: open
-    selected: env_basic
+    selected: null
     confidence:
       env_basic: 45
       env_imu: 35
@@ -160,7 +160,7 @@ decisions:
     label: "Battery & Power Rail"
     type: select
     status: open
-    selected: lifepo4_18650
+    selected: null
     confidence:
       cr2032: 25
       lipo_1000: 50

@@ -14,6 +14,7 @@ import {
   discoverMdoFiles,
   resolveWorkspaceMdo,
 } from "../src/file-loader.mjs";
+import { parseMdoAst } from "../src/compiler.mjs";
 
 test("extension constants expose .mdo primary and .opt.md alias", () => {
   assert.equal(PRIMARY_EXTENSION, ".mdo");
@@ -176,5 +177,30 @@ test("discoverMdoFiles and resolveWorkspaceMdo — happy path & failure paths", 
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
     fs.rmSync(outsideDir, { recursive: true, force: true });
+  }
+});
+
+test("curated examples do not pre-select open decisions (issue #87)", () => {
+  const exampleFiles = discoverMdoFiles(path.resolve("examples"));
+  assert.ok(exampleFiles.length > 0, "Expected at least one example file");
+
+  for (const entry of exampleFiles) {
+    const rawSource = fs.readFileSync(entry.path, "utf8");
+    const { metadata } = parseMdoAst(rawSource);
+    for (const [decisionId, decision] of Object.entries(metadata.decisions)) {
+      if (decision.status === "open") {
+        assert.equal(
+          decision.selected,
+          null,
+          `${entry.relPath}: open decision '${decisionId}' must default to selected: null`
+        );
+      } else {
+        assert.notEqual(
+          decision.selected,
+          null,
+          `${entry.relPath}: locked decision '${decisionId}' must have a non-null selection`
+        );
+      }
+    }
   }
 });

@@ -6,7 +6,7 @@ decisions:
     label: "Broadcast Vibe"
     type: select
     status: open
-    selected: upbeat
+    selected: null
     confidence:
       chill: 60
       upbeat: 40
@@ -22,7 +22,7 @@ decisions:
     label: "Playlist Song Order"
     type: permutation
     status: open
-    selected: [midnight_drive, neon_rain, velvet_echo, solar_drift]
+    selected: null
     confidence:
       - order: [velvet_echo, midnight_drive, neon_rain, solar_drift]
         weight: 60

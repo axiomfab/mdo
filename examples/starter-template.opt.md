@@ -6,7 +6,7 @@ decisions:
     label: "Authentication Mode"
     type: select
     status: open
-    selected: jwt_oidc
+    selected: null
     confidence:
       jwt_oidc: 75
       mtls: 25

@@ -6,7 +6,7 @@ decisions:
     label: "Primary Audience"
     type: select
     status: open
-    selected: engineers
+    selected: null
     confidence:
       executives: 50
       engineers: 50
@@ -22,7 +22,7 @@ decisions:
     label: "Document Section Order"
     type: permutation
     status: open
-    selected: [technical_design, risk_mitigation, executive_summary, rollout_plan]
+    selected: null
     confidence:
       - order: [executive_summary, technical_design, risk_mitigation, rollout_plan]
         weight: 65
