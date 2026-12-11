@@ -160,6 +160,7 @@ export function renderViewerStylesheet(options) {
       --app-font-scale: 1;`;
 
   const lightSemanticTokens = `
+      color-scheme: light;
       --background: #ffffff;
       --foreground: #18181b;
       --shell: #f6f8fa;
@@ -328,6 +329,7 @@ export function renderViewerStylesheet(options) {
       --mdo-success: var(--success);
       --mdo-warning: var(--warning);
       --mdo-error: var(--error);
+      color-scheme: dark;
     }
     ${!options.vscodeWebview ? `
     @media (prefers-color-scheme: light) {
@@ -341,6 +343,7 @@ export function renderViewerStylesheet(options) {
     ${options.vscodeWebview ? webviewSemanticTokens : ""}
     ${mcpAppMode ? mcpAppSemanticTokens : ""}
     body.vscode-light, body.vscode-high-contrast-light, :root[data-theme="light"], html.light {
+      color-scheme: light;
       --mdo-md-rule-border: rgba(10, 10, 12, 0.14);
       --mdo-md-th-border: rgba(10, 10, 12, 0.42);
       --mdo-shadow-overlay: 0 8px 24px rgba(10, 10, 12, 0.12), 0 2px 6px rgba(10, 10, 12, 0.06);
@@ -633,6 +636,10 @@ export function renderViewerStylesheet(options) {
     #mdo-top-panel .mdo-example-select:hover {
       border-color: var(--vscode-focusBorder, var(--mdo-primary));
       background-color: var(--vscode-toolbar-hoverBackground, var(--mdo-hover));
+    }
+    #mdo-top-panel .mdo-example-select option {
+      background-color: var(--vscode-menu-background, var(--mdo-popover));
+      color: var(--vscode-menu-foreground, var(--mdo-fg));
     }
     #mdo-top-panel .mdo-repo-link {
       text-decoration: none;
