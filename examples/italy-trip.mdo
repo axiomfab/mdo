@@ -1,0 +1,116 @@
+---
+title: "3-City Italy Trip Planner"
+version: "0.1.0"
+decisions:
+  transport:
+    label: "Transport Mode"
+    type: select
+    status: open
+    selected: null
+    confidence: { train: 70, rental_car: 30 }
+    rationale: "Rail links city centers without ZTL camera fines."
+    options:
+      train:
+        label: "High-Speed Rail"
+        summary: "Express trains between central stations."
+        pros:
+          - "Central station arrivals without garage overhead"
+        cons:
+          - "Fixed timetables limit rural countryside detours"
+      rental_car:
+        label: "Rental Car"
+        summary: "Compact automatic rental car for intercity legs."
+        pros:
+          - "Direct access to Tuscan hill towns and vineyards"
+        cons:
+          - "Historic-center ZTL camera zones and garage fees"
+  winery_stop:
+    label: "Winery Stop"
+    type: boolean
+    status: open
+    selected: null
+    rationale: "Optional half-day Chianti vineyard tasting on the Rome-to-Florence leg."
+    options:
+      true:
+        summary: "Guided cellar tasting and lunch at an estate in Greve in Chianti."
+        attributes: { cost_usd: 140 }
+      false:
+        summary: "Direct intercity transfer with extra afternoon museum time."
+        attributes: { cost_usd: 0 }
+  nights:
+    label: "Total Nights"
+    type: integer
+    status: open
+    selected: null
+    min: 4
+    max: 10
+    step: 1
+    rationale: "Lodging budget assumes $160 per night across central boutique hotels."
+    attributes: { cost_usd: 160 }
+  city_order:
+    label: "City Route"
+    type: permutation
+    status: open
+    selected: null
+    rationale: "Visit Rome, Florence, and Venice in south-to-north order to avoid costly backtracking."
+    items:
+      rome: { label: "Rome" }
+      florence: { label: "Florence" }
+      venice: { label: "Venice" }
+    confidence:
+      - order: [rome, florence, venice]
+        weight: 70
+      - order: [rome, venice, florence]
+        weight: 20
+      - order: [florence, rome, venice]
+        weight: 10
+values:
+  travel_cost: "80 * (city_order.rome adjacent city_order.florence) + 90 * (city_order.florence adjacent city_order.venice) + 160 * (city_order.rome adjacent city_order.venice) + 80 * (transport == rental_car) * (city_order.rome adjacent city_order.florence) + 80 * (transport == rental_car) * (city_order.florence adjacent city_order.venice) + 140 * (transport == rental_car) * (city_order.rome adjacent city_order.venice)"
+  total_cost: "sum(cost_usd) + travel_cost"
+constraints:
+  - "winery_stop => transport == rental_car"
+  - "winery_stop => city_order.rome next city_order.florence"
+  - "total_cost <= 1600"
+---
+
+# 3-City Italy Trip Planner
+
+This itinerary covers <Choice id="city_order" /> over <Decision id="nights" /> nights, traveling between cities by <Decision id="transport" /> (winery stop: <Decision id="winery_stop" />).
+
+Estimated trip spend is <Value format="$0.00">total_cost</Value> (<Value format="$0.00">total_cost / nights</Value> per night)<When expr="winery_stop">, including the tasting fee</When>.
+
+<Constraint expr="city_order.rome before city_order.venice" />
+
+<When expr="transport == train">
+- **Rail logistics:** Book Frecciarossa Base fares 30 days ahead.
+
+</When>
+
+<When expr="transport == rental_car">
+- **Driving logistics:** Pre-book garages outside historic ZTL boundaries.
+
+</When>
+
+## City-by-City Itinerary
+
+Confirm <Choice id="transport" /> reservations for each intercity leg.
+
+<Permutation id="city_order">
+<Item id="rome">
+### Rome
+Tour the Colosseum, Roman Forum, and Trastevere before heading north.
+</Item>
+<Item id="florence">
+### Florence
+Explore the Uffizi Gallery, Duomo dome climb, and Oltrarno workshops.
+
+<When expr="winery_stop">
+- **Chianti detour:** Stop in Greve in Chianti for a cellar tasting.
+
+</When>
+</Item>
+<Item id="venice">
+### Venice
+Ride Vaporetto Line 1 to St. Mark's Basilica and the Rialto market.
+</Item>
+</Permutation>

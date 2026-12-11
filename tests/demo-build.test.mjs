@@ -18,6 +18,7 @@ test("loadDemoExamples discovers and validates all curated examples with telemet
   const fileNames = new Set(examples.map((e) => e.fileName));
   for (const expected of [
     "telemetry-engine.mdo",
+    "italy-trip.mdo",
     "omelette-recipe.mdo",
     "morning-routine.mdo",
     "pcb-sensor-node.mdo",

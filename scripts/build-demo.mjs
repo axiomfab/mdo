@@ -19,6 +19,7 @@ const DEFAULT_REPO_URL = "https://github.com/axiomfab/mdo";
 /** Preferred display order for curated examples; any additional files sort alphabetically after these. */
 export const CURATED_EXAMPLE_ORDER = [
   "telemetry-engine.mdo",
+  "italy-trip.mdo",
   "omelette-recipe.mdo",
   "morning-routine.mdo",
   "pcb-sensor-node.mdo",
