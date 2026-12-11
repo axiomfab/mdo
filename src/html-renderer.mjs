@@ -158,7 +158,9 @@ function validateRendererOptions(options) {
       key !== "mcpAppMode" &&
       key !== "activeFile" &&
       key !== "markdownPreviewConfig" &&
-      key !== "hostTheme"
+      key !== "hostTheme" &&
+      key !== "examples" &&
+      key !== "repoUrl"
     ) {
       throw new TypeError(`CRITICAL: Unknown option '${key}' in renderInteractiveHtml.`);
     }
@@ -184,6 +186,50 @@ function validateRendererOptions(options) {
   if (options.hostTheme !== undefined && !isPlainObject(options.hostTheme)) {
     throw new TypeError("CRITICAL: options.hostTheme must be a plain object when provided.");
   }
+  /** @type {Array<{ fileName: string, title: string, rawSource: string }>} */
+  const validatedExamples = [];
+  if (options.examples !== undefined) {
+    if (options.vscodeWebview === true || options.mcpAppMode === true) {
+      throw new Error("CRITICAL: options.examples cannot be combined with vscodeWebview or mcpAppMode.");
+    }
+    if (!Array.isArray(options.examples)) {
+      throw new TypeError("CRITICAL: options.examples must be an array when provided.");
+    }
+    for (let i = 0; i < options.examples.length; i += 1) {
+      const entry = options.examples[i];
+      if (!isPlainObject(entry)) {
+        throw new TypeError(`CRITICAL: options.examples[${i}] must be a plain object.`);
+      }
+      if (typeof entry.fileName !== "string" || !entry.fileName.trim()) {
+        throw new TypeError(`CRITICAL: options.examples[${i}].fileName must be a non-empty string.`);
+      }
+      const lowerName = entry.fileName.trim().toLowerCase();
+      if (!lowerName.endsWith(".mdo") && !lowerName.endsWith(".opt.md")) {
+        throw new TypeError(`CRITICAL: options.examples[${i}].fileName must end with .mdo or .opt.md.`);
+      }
+      if (typeof entry.rawSource !== "string" || !entry.rawSource.trim()) {
+        throw new TypeError(`CRITICAL: options.examples[${i}].rawSource must be a non-empty string.`);
+      }
+      if (entry.title !== undefined && (typeof entry.title !== "string" || !entry.title.trim())) {
+        throw new TypeError(`CRITICAL: options.examples[${i}].title must be a non-empty string when provided.`);
+      }
+      validatedExamples.push({
+        fileName: entry.fileName.trim(),
+        title: typeof entry.title === "string" && entry.title.trim() ? entry.title.trim() : getDisplayFileName(entry.fileName.trim()),
+        rawSource: entry.rawSource,
+      });
+    }
+  }
+  let repoUrl = "";
+  if (options.repoUrl !== undefined) {
+    if (options.vscodeWebview === true || options.mcpAppMode === true) {
+      throw new Error("CRITICAL: options.repoUrl cannot be combined with vscodeWebview or mcpAppMode.");
+    }
+    if (typeof options.repoUrl !== "string" || !/^https?:\/\//i.test(options.repoUrl.trim())) {
+      throw new TypeError("CRITICAL: options.repoUrl must be an http(s) URL string when provided.");
+    }
+    repoUrl = options.repoUrl.trim();
+  }
   const markdownPreviewConfig = validateMarkdownPreviewConfig(options.markdownPreviewConfig);
   return {
     highlightReactiveDefault: options.highlightReactiveDefault === true,
@@ -192,6 +238,8 @@ function validateRendererOptions(options) {
     activeFile: typeof options.activeFile === "string" ? options.activeFile : "",
     markdownPreviewConfig,
     hostTheme: options.hostTheme,
+    examples: validatedExamples,
+    repoUrl,
   };
 }
 
@@ -350,9 +398,30 @@ function renderClientScript(initialPayload, browserRuntimeBundle, mcpAppRuntimeB
         state.sourceError = null;
         state.showComments = Array.isArray(nextAst.metadata.comments) && nextAst.metadata.comments.length > 0;
         const viewerFileLabel = document.getElementById("viewer-file-label");
-        if (viewerFileLabel) viewerFileLabel.textContent = getDisplayFileName(fileName);
+        const hasExamples = Array.isArray(INITIAL.examples) && INITIAL.examples.length > 0;
+        const demoSelect = hasExamples ? document.getElementById("demo-example-select") : null;
+        const matchedExample = hasExamples
+          ? INITIAL.examples.find((ex) => ex.fileName === fileName)
+          : null;
+        if (demoSelect && typeof demoSelect.querySelector === "function") {
+          const existingCustom = demoSelect.querySelector('option[value="__custom__"]');
+          if (matchedExample) {
+            if (existingCustom) existingCustom.remove();
+            demoSelect.value = matchedExample.fileName;
+            if (viewerFileLabel) viewerFileLabel.textContent = "Open File";
+          } else {
+            const customOpt = existingCustom || document.createElement("option");
+            customOpt.value = "__custom__";
+            customOpt.textContent = getDisplayFileName(fileName) + " (local)";
+            if (!existingCustom) demoSelect.appendChild(customOpt);
+            demoSelect.value = "__custom__";
+            if (viewerFileLabel) viewerFileLabel.textContent = getDisplayFileName(fileName);
+          }
+        } else if (viewerFileLabel) {
+          viewerFileLabel.textContent = getDisplayFileName(fileName);
+        }
         const openFileBtn = document.getElementById("btn-open-file");
-        if (openFileBtn) openFileBtn.title = fileName;
+        if (openFileBtn) openFileBtn.title = matchedExample ? "Open local .mdo or .opt.md file" : fileName;
         document.title = nextAst.metadata.title + " — MDO";
         hideViewerFileError();
         clearActiveHalos();
@@ -3448,6 +3517,44 @@ function renderClientScript(initialPayload, browserRuntimeBundle, mcpAppRuntimeB
         const file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
         if (file) readAndOpenViewerFile(file);
       });
+      if (Array.isArray(INITIAL.examples) && INITIAL.examples.length > 0) {
+        const demoSelect = document.getElementById("demo-example-select");
+        const findExampleByKey = (key) => {
+          const norm = String(key || "").trim().toLowerCase();
+          if (!norm) return null;
+          return INITIAL.examples.find((ex) => {
+            const fn = ex.fileName.toLowerCase();
+            const stem = fn.replace(/\.(opt\.md|mdo)$/, "");
+            return fn === norm || stem === norm;
+          }) || null;
+        };
+        if (demoSelect) {
+          demoSelect.addEventListener("change", () => {
+            const chosen = INITIAL.examples.find((ex) => ex.fileName === demoSelect.value);
+            if (!chosen) return;
+            if (applyLoadedViewerSource(chosen.fileName, chosen.rawSource)) {
+              try {
+                if (typeof window.scrollTo === "function") window.scrollTo(0, 0);
+                if (window.history && typeof window.history.replaceState === "function" && window.location && window.location.protocol !== "file:") {
+                  const url = new URL(window.location.href);
+                  url.searchParams.set("example", chosen.fileName);
+                  window.history.replaceState(null, "", url.toString());
+                }
+              } catch {}
+            }
+          });
+        }
+        try {
+          if (window.location) {
+            const params = new URLSearchParams(window.location.search || "");
+            const requested = params.get("example") || (window.location.hash ? decodeURIComponent(window.location.hash.slice(1)) : "");
+            const deepLinked = findExampleByKey(requested);
+            if (deepLinked && deepLinked.fileName !== state.activeFile) {
+              applyLoadedViewerSource(deepLinked.fileName, deepLinked.rawSource);
+            }
+          }
+        } catch {}
+      }
     }
 
     const findInputEl = document.getElementById("mdo-find-input");
@@ -3484,7 +3591,9 @@ function renderClientScript(initialPayload, browserRuntimeBundle, mcpAppRuntimeB
  *   mcpAppMode?: boolean,
  *   activeFile?: string,
  *   markdownPreviewConfig?: { fontFamily?: string | null, fontSize?: number | null, lineHeight?: number | null },
- *   hostTheme?: { mode?: "light" | "dark", contrast?: "normal" | "high", cssVariables?: Record<string, string> }
+ *   hostTheme?: { mode?: "light" | "dark", contrast?: "normal" | "high", cssVariables?: Record<string, string> },
+ *   examples?: Array<{ fileName: string, title?: string, rawSource: string }>,
+ *   repoUrl?: string
  * }} [options={}]
  * @returns {string}
  */
@@ -3541,8 +3650,11 @@ export function renderInteractiveHtml(rawSource, options = {}) {
       <button id="tab-btn-source" data-tab="source" type="button" class="tab-btn">${initialSourceExt}</button>
     </nav>
     <div class="mdo-toolbar-center">
+      ${!embeddedHost && opts.examples.length > 0
+        ? `<select id="demo-example-select" class="mdo-example-select" aria-label="Choose example MDO document">${opts.examples.map((ex) => `<option value="${escapeHtmlText(ex.fileName)}"${ex.fileName === opts.activeFile ? " selected" : ""}>${escapeHtmlText(ex.title)}</option>`).join("")}</select>`
+        : ""}
       ${!embeddedHost
-        ? `<input id="viewer-file-input" type="file" accept=".mdo,.opt.md" class="hidden" /><button id="btn-open-file" type="button" class="mdo-file-pill" title="${escapeHtmlText(opts.activeFile || "Open .mdo or .opt.md file")}">${MDO_ICONS.file}<span id="viewer-file-label" class="mdo-file-pill-label">${escapeHtmlText(opts.activeFile ? getDisplayFileName(opts.activeFile) : "Open File")}</span></button>`
+        ? `<input id="viewer-file-input" type="file" accept=".mdo,.opt.md" class="hidden" /><button id="btn-open-file" type="button" class="mdo-file-pill" title="${escapeHtmlText(opts.examples.length > 0 ? "Open local .mdo or .opt.md file" : (opts.activeFile || "Open .mdo or .opt.md file"))}">${MDO_ICONS.file}<span id="viewer-file-label" class="mdo-file-pill-label">${escapeHtmlText(opts.examples.length > 0 ? "Open File" : (opts.activeFile ? getDisplayFileName(opts.activeFile) : "Open File"))}</span></button>`
         : ""}
       <span id="maturity-badge" title="0/0 decisions locked">${MDO_ICONS.lockSm}<span id="maturity-count">0/0</span></span>
     </div>
@@ -3558,7 +3670,7 @@ export function renderInteractiveHtml(rawSource, options = {}) {
       <span class="mdo-toolbar-sep" aria-hidden="true"></span>
       ${embeddedHost
         ? `<button id="btn-undo" type="button" title="Undo (Ctrl+Z)" aria-label="Undo" class="mdo-icon-btn">${MDO_ICONS.undo}</button><button id="btn-redo" type="button" title="Redo (Ctrl+Y / Ctrl+Shift+Z)" aria-label="Redo" class="mdo-icon-btn">${MDO_ICONS.redo}</button>${opts.vscodeWebview ? `<button id="btn-open-source" type="button" title="Raw Source" aria-label="Raw Source" class="mdo-icon-btn">${MDO_ICONS.code}</button>` : ""}`
-        : `<button id="btn-reset" type="button" title="Reset" aria-label="Reset" class="mdo-icon-btn">${MDO_ICONS.reset}</button>`}
+        : `<button id="btn-reset" type="button" title="Reset" aria-label="Reset" class="mdo-icon-btn">${MDO_ICONS.reset}</button>${opts.repoUrl ? `<a id="btn-repo-link" href="${escapeHtmlText(opts.repoUrl)}" target="_blank" rel="noopener noreferrer" title="View MDO on GitHub" aria-label="View MDO on GitHub" class="mdo-icon-btn mdo-repo-link"><svg width="15" height="15" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></svg></a>` : ""}`}
     </div>
   </header>
   <section id="comments-panel" class="hidden">
@@ -3616,7 +3728,7 @@ export function renderInteractiveHtml(rawSource, options = {}) {
   <div id="menu-backdrop" class="hidden mdo-backdrop"></div>
   <div id="decision-menu" role="dialog" aria-modal="false" class="hidden mdo-popover-surface"></div>
   <div id="option-hover-card" class="hidden mdo-popover-surface"></div>
-  ${renderClientScript({ rawSource, highlightReactiveDefault: opts.highlightReactiveDefault, vscodeWebview: opts.vscodeWebview, mcpAppMode: opts.mcpAppMode, activeFile: opts.activeFile }, browserRuntimeBundle, mcpAppRuntimeBundle)}
+  ${renderClientScript({ rawSource, highlightReactiveDefault: opts.highlightReactiveDefault, vscodeWebview: opts.vscodeWebview, mcpAppMode: opts.mcpAppMode, activeFile: opts.activeFile, ...(opts.examples.length > 0 ? { examples: opts.examples } : {}) }, browserRuntimeBundle, mcpAppRuntimeBundle)}
 </body>
 </html>`;
 }

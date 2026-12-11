@@ -6,4 +6,5 @@ tmp/
 .env
 .env.*
 dist/
+dist-demo/
 extension/src/
