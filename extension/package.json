@@ -4,6 +4,7 @@
   "description": "Interactive inline-decision document editor for *.mdo and *.opt.md files with SAT constraint checking and inline review comments.",
   "version": "0.1.0",
   "publisher": "axiomfab",
+  "license": "MIT",
   "repository": {
     "type": "git",
     "url": "https://github.com/axiomfab/mdo"
