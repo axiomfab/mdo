@@ -460,7 +460,7 @@ test("buildVsixPackage syncs core src modules and produces non-empty dist/mdo-ed
   assert.ok(fs.existsSync(path.resolve("extension/src/browser-runtime.bundle.js")));
 
   const { vsixPath, version } = buildVsixPackage();
-  assert.equal(version, "0.1.0");
+  assert.equal(version, "1.0.0");
   assert.equal(path.basename(vsixPath), "mdo-editor.vsix");
   assert.ok(fs.existsSync(vsixPath));
   assert.ok(fs.statSync(vsixPath).size > 1024);

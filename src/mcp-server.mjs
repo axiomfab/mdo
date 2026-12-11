@@ -762,7 +762,7 @@ export function createMdoMcpServer(options = {}) {
 
   const server = new McpServer({
     name: "mdo",
-    version: "0.1.0",
+    version: "1.0.0",
   });
 
   registerAppResource(

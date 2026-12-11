@@ -3381,7 +3381,7 @@ function renderClientScript(initialPayload, browserRuntimeBundle, mcpAppRuntimeB
         showViewerFileError("MCP Apps SDK is unavailable.");
         return null;
       }
-      const instance = new sdk.App({ name: "MDO Explorer", version: "0.1.0" }, {});
+      const instance = new sdk.App({ name: "MDO Explorer", version: "1.0.0" }, {});
       mcpApp = instance;
 
       // Register handlers before connecting so no initial notification is missed.

@@ -2,7 +2,7 @@
   "name": "mdo-editor",
   "displayName": "MDO Editor",
   "description": "Interactive inline-decision document editor for *.mdo and *.opt.md files with SAT constraint checking and inline review comments.",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "publisher": "axiomfab",
   "license": "MIT",
   "repository": {
