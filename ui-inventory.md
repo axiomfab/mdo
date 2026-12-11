@@ -16,7 +16,6 @@ Complete audit of every UI surface, shell, dialog/popover, hover card, menu, inl
 | **V4** | Numeric Decision Popover (Slider + Feasible Track + Stepper + Footer Actions) | `docs/design/audit/04-numeric-popover.png` | Captured from `examples/omelette-recipe.mdo` |
 | **V5** | Docked Comments Drawer (`#comments-panel`) & Sidecar File Picker Dropdown (`#sidecar-file-menu`) | `docs/design/audit/05-comments-drawer-filemenu.png` | Captured with drawer expanded and file menu open |
 | **V6** | Raw `.mdo` Source Tab (`#pane-source`), Floating Find Bar (`#mdo-find-bar`), Validation Error Banner | `docs/design/audit/06-source-tab-find-error.png` | Captured with active search match highlights + schema error |
-| **V7** | Sidecar Empty State ("No .mdo or .opt.md documents found") | `docs/design/audit/07-sidecar-empty-state.png` | Captured from `plugin/sidecars/panel/main.mjs` fallback HTML |
 | **V8** | VS Code Custom Editor Error Page (`renderErrorHtml`) | `docs/design/audit/08-vscode-error-page.png` | Captured from `extension/extension.js` |
 | **V9** | Inline Borderless Soft Chips Spec (all decision states) | `docs/design/borderless-soft-chips-spec.png` | Existing design reference in repo |
 | **V10** | `<When>` Amber-Dot & Left-Accent Spec | `docs/design/when-amber-dot-spec.png` | Existing design reference in repo |
@@ -40,9 +39,6 @@ Complete audit of every UI surface, shell, dialog/popover, hover card, menu, inl
 
 #### V6 — Raw `.mdo` Source Tab, Floating Find Bar & Validation Error Banner
 ![V6 Source Tab Find Bar and Error Banner](docs/design/audit/06-source-tab-find-error.png)
-
-#### V7 — Sidecar Empty State (Currently Hardcoded Dark `#0d1117`)
-![V7 Sidecar Empty State](docs/design/audit/07-sidecar-empty-state.png)
 
 #### V8 — VS Code Custom Editor Error Page (`renderErrorHtml`, Currently Hardcoded Dark)
 ![V8 VS Code Error Page](docs/design/audit/08-vscode-error-page.png)
@@ -120,9 +116,9 @@ Complete audit of every UI surface, shell, dialog/popover, hover card, menu, inl
 
 | # | Component | Selector / Element | File Path(s) | Trigger | Content | Visual |
 | --- | --- | --- | --- | --- | --- | --- |
-| 5.1 | **Sidecar Loading State** | `#status` (`"Loading workspace .mdo / .opt.md documents…"`) | `plugin/sidecars/panel/main.mjs:221-274` | Initial load of `/` before `window.sidecar.getWorkspaceUris()` resolves | Static text (currently hardcoded `#0d1117` / `#8b949e` inline styles) | *Transient (~50–250ms); same inline styling as V7* |
-| 5.2 | **Sidecar Waiting-for-Workspace State** | `#status` (`"Waiting for workspace…"`) | `plugin/sidecars/panel/main.mjs:266-268` | `getWorkspaceUris()` times out (2.5s) or returns empty | Static text (currently hardcoded `#0d1117` / `#e6edf3` / `#8b949e`) | *Same inline styling as V7* |
-| 5.3 | **Sidecar Empty State** | `body > h3` (`"No .mdo or .opt.md documents found"`) | `plugin/sidecars/panel/main.mjs:199-208` | Workspace contains zero `.mdo` / `.opt.md` files | Dynamic (displays escaped workspace path; hardcoded `#0d1117` dark theme) | V7 |
+| 5.1 | **Sidecar Loading State** | `#status` (`"Loading workspace .mdo / .opt.md documents…"`) | `plugin/sidecars/panel/main.mjs:221-274` | Initial load of `/` before `window.sidecar.getWorkspaceUris()` resolves | Static text (currently hardcoded `#0d1117` / `#8b949e` inline styles) | *Transient (~50–250ms); inline fallback HTML* |
+| 5.2 | **Sidecar Waiting-for-Workspace State** | `#status` (`"Waiting for workspace…"`) | `plugin/sidecars/panel/main.mjs:266-268` | `getWorkspaceUris()` times out (2.5s) or returns empty | Static text (currently hardcoded `#0d1117` / `#e6edf3` / `#8b949e`) | *Inline fallback HTML* |
+| 5.3 | **Sidecar Empty State** | `body > h3` (`"No .mdo or .opt.md documents found"`) | `plugin/sidecars/panel/main.mjs:199-208` | Workspace contains zero `.mdo` / `.opt.md` files | Dynamic (displays escaped workspace path; hardcoded `#0d1117` dark theme) | *Not captured (screenshot removed)* |
 | 5.4 | **VS Code Custom Editor Fatal Error Page** | `renderErrorHtml(message)` (`h2`, `pre`, `button#open-raw`) | `extension/extension.js:52-84, 303-306, 322-325` | `parseMdoAst()` throws during open or external edit in VS Code | Dynamic (error message + `Open Raw Source` button + `Ctrl+Z`/`Ctrl+Y` forwarding; hardcoded `#161b22`/`#30363d`/`#2563eb`) | V8 |
 | 5.5 | **Viewer File Error Alert Banner** | `div#viewer-file-error[role="alert"]` (`#viewer-file-error-text`, `#btn-dismiss-file-error`) | `src/html-renderer.mjs:2507-2510, 255-267`, `src/html-styles.mjs:449-461` | Unsupported file drop/open or failed sidecar `/api/doc` switch | Dynamic (error text + `Dismiss` button) | *Same surface pattern as V6 validation banner* |
 | 5.6 | **Source Editor Live Validation Error Banner** | `div#source-validation-error[role="alert"]` + `textarea#source-editor[aria-invalid="true"]` | `src/html-renderer.mjs:2539, 1110-1126, 1297-1300`, `src/html-styles.mjs:642-660` | Invalid YAML/MDO syntax typed in `#source-editor` | Dynamic (parser error message; currently references undefined `var(--destructive)`!) | V6 |

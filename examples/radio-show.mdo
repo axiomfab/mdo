@@ -22,7 +22,7 @@ decisions:
     label: "Playlist Song Order"
     type: permutation
     status: open
-    selected: [velvet_echo, midnight_drive, neon_rain, solar_drift]
+    selected: [midnight_drive, neon_rain, velvet_echo, solar_drift]
     confidence:
       - order: [velvet_echo, midnight_drive, neon_rain, solar_drift]
         weight: 60
