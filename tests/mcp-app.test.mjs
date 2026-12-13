@@ -283,7 +283,7 @@ test("MCP server — registers ui://mdo/app.html resource, open_mdo entrypoints 
     assert.equal(opaqueViewRes.structuredContent.singleFileMode, true);
 
     assert.equal(byName.has("mdo_list_files"), false, "mdo_list_files should be retired");
-    for (const appToolName of ["mdo_read_file", "mdo_save_file"]) {
+    for (const appToolName of ["mdo_read_file", "mdo_save_file", "mdo_read_image"]) {
       const t = byName.get(appToolName);
       assert.ok(t, `Expected app-only tool ${appToolName}`);
       assert.deepEqual(t._meta?.ui?.visibility, ["app"]);
@@ -683,4 +683,265 @@ test("installed plugin MCP server bundle runs standalone with zero node_modules"
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
+});
+
+test("MCP server — mdo_read_image resolves relative local images safely in docPath and host_resource modes", async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "mdo-mcp-images-"));
+  const wsDir = path.join(tmpDir, "workspace");
+  const docsDir = path.join(wsDir, "docs");
+  const assetsDir = path.join(wsDir, "assets");
+  fs.mkdirSync(docsDir, { recursive: true });
+  fs.mkdirSync(assetsDir, { recursive: true });
+
+  const sampleMdo = fs.readFileSync(path.resolve("examples/telemetry-engine.mdo"), "utf8");
+  const docPath = path.join(docsDir, "telemetry-engine.mdo");
+  fs.writeFileSync(docPath, sampleMdo, "utf8");
+
+  // 1x1 PNG bytes, SVG, and WebP test fixtures
+  const pngBytes = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+    "base64"
+  );
+  const svgText = '<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4"></svg>';
+  const webpBytes = Buffer.from("RIFF\x1a\x00\x00\x00WEBPVP8 ", "binary");
+  fs.writeFileSync(path.join(docsDir, "diagram.png"), pngBytes);
+  fs.writeFileSync(path.join(docsDir, "my chart.webp"), webpBytes);
+  fs.writeFileSync(path.join(assetsDir, "logo.svg"), svgText, "utf8");
+  fs.writeFileSync(path.join(wsDir, "README.md"), "# Not an image\n", "utf8");
+  fs.writeFileSync(path.join(tmpDir, "outside.png"), pngBytes);
+
+  const { server } = createMdoMcpServer({ defaultDir: wsDir });
+  const client = new Client({ name: "mdo-img-test-client", version: "1.0.0" });
+  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+  await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
+
+  try {
+    // 1. Sibling relative PNG via docPath
+    const pngRes = await client.callTool({
+      name: "mdo_read_image",
+      arguments: { src: "./diagram.png", docPath, dir: wsDir },
+    });
+    assert.equal(pngRes.isError, undefined);
+    assert.equal(pngRes.structuredContent.mimeType, "image/png");
+    assert.equal(pngRes.structuredContent.bytes, pngBytes.length);
+    assert.equal(
+      pngRes.structuredContent.dataUri,
+      `data:image/png;base64,${pngBytes.toString("base64")}`
+    );
+
+    // 2. Parent-relative SVG inside workspace root
+    const svgRes = await client.callTool({
+      name: "mdo_read_image",
+      arguments: { src: "../assets/logo.svg", docPath, dir: wsDir },
+    });
+    assert.equal(svgRes.isError, undefined);
+    assert.equal(svgRes.structuredContent.mimeType, "image/svg+xml");
+    assert.equal(
+      svgRes.structuredContent.dataUri,
+      `data:image/svg+xml;base64,${Buffer.from(svgText, "utf8").toString("base64")}`
+    );
+
+    // 3. URL-encoded spaces + query/hash fragment
+    const webpRes = await client.callTool({
+      name: "mdo_read_image",
+      arguments: { src: "./my%20chart.webp?v=2#light", docPath, dir: wsDir },
+    });
+    assert.equal(webpRes.isError, undefined);
+    assert.equal(webpRes.structuredContent.mimeType, "image/webp");
+    assert.equal(
+      webpRes.structuredContent.dataUri,
+      `data:image/webp;base64,${webpBytes.toString("base64")}`
+    );
+
+    // 4. host_resource mode (no docPath, only docFile basename) resolves relative to discovered doc dir
+    const hostModeRes = await client.callTool({
+      name: "mdo_read_image",
+      arguments: { src: "./diagram.png", docFile: "telemetry-engine.mdo", dir: wsDir },
+    });
+    assert.equal(hostModeRes.isError, undefined);
+    assert.equal(
+      hostModeRes.structuredContent.dataUri,
+      `data:image/png;base64,${pngBytes.toString("base64")}`
+    );
+
+    // 5. Security & failure paths
+    const escapeRes = await client.callTool({
+      name: "mdo_read_image",
+      arguments: { src: "../../outside.png", docPath, dir: wsDir },
+    });
+    assert.equal(escapeRes.isError, true);
+    assert.match(escapeRes.content[0].text, /outside workspace directory/i);
+
+    const nonImgRes = await client.callTool({
+      name: "mdo_read_image",
+      arguments: { src: "../README.md", docPath, dir: wsDir },
+    });
+    assert.equal(nonImgRes.isError, true);
+    assert.match(nonImgRes.content[0].text, /Unsupported image file extension/i);
+
+    const remoteRes = await client.callTool({
+      name: "mdo_read_image",
+      arguments: { src: "https://example.com/a.png", docPath, dir: wsDir },
+    });
+    assert.equal(remoteRes.isError, true);
+    assert.match(remoteRes.content[0].text, /Only relative local image paths/i);
+
+    const missingRes = await client.callTool({
+      name: "mdo_read_image",
+      arguments: { src: "./missing.png", docPath, dir: wsDir },
+    });
+    assert.equal(missingRes.isError, true);
+    assert.match(missingRes.content[0].text, /does not exist/i);
+  } finally {
+    await client.close();
+    await server.close();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("mcpAppMode VM — hydrates relative local images via mdo_read_image, caches across re-renders, and leaves remote/data URIs untouched", async () => {
+  const mdoWithImages = `---
+title: "Image Demo"
+decisions:
+  theme:
+    label: "Theme"
+    status: open
+    selected: dark
+    options:
+      dark:
+        label: "Dark"
+      light:
+        label: "Light"
+---
+
+# Image Demo
+
+Choose <Decision id="theme" />.
+
+![Local Diagram](./images/diagram.png)
+![Remote](https://example.com/remote.png)
+![Inline](data:image/png;base64,AAAA)
+`;
+
+  const fakeDataUri = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+  const html = renderInteractiveHtml(mdoWithImages, { mcpAppMode: true });
+
+  /** @type {Array<{ name: string, arguments: Record<string, unknown> }>} */
+  const toolCalls = [];
+  const mockSdk = {
+    App: class MockImageApp {
+      constructor() {
+        this.ontoolinput = null;
+        this.ontoolresult = null;
+        this.ontoolcancelled = null;
+        this.onhostcontextchanged = null;
+      }
+      async connect() {}
+      getHostContext() {
+        return { theme: "dark" };
+      }
+      getHostCapabilities() {
+        return { serverTools: {} };
+      }
+      async callServerTool(req) {
+        toolCalls.push(req);
+        if (req.name === "mdo_read_file") {
+          return {
+            structuredContent: {
+              dir: "/ws",
+              file: "docs/image-demo.mdo",
+              path: "/ws/docs/image-demo.mdo",
+              rawSource: mdoWithImages,
+            },
+          };
+        }
+        if (req.name === "mdo_read_image") {
+          assert.equal(req.arguments.src, "./images/diagram.png");
+          assert.equal(req.arguments.docPath, "/ws/docs/image-demo.mdo");
+          assert.equal(req.arguments.dir, "/ws");
+          return {
+            structuredContent: {
+              src: req.arguments.src,
+              mimeType: "image/png",
+              bytes: 68,
+              dataUri: fakeDataUri,
+            },
+          };
+        }
+        return { isError: true, content: [{ type: "text", text: "Unknown tool" }] };
+      }
+    },
+    applyDocumentTheme: () => {},
+    applyHostStyleVariables: () => {},
+  };
+
+  const vmEnv = mountMcpAppVm(html, { __MDO_MCP_APP_SDK__: mockSdk });
+  // Enhance pane-interactive with lightweight <img> parser so hydrateMcpLocalImages can query and mutate DOM <img> nodes
+  const pane = vmEnv.elements.get("pane-interactive");
+  /** @type {Array<{ attrs: Map<string, string>, getAttribute: (k: string) => string | null, setAttribute: (k: string, v: string) => void, removeAttribute: (k: string) => void }>} */
+  let parsedImgs = [];
+  let rawInnerHtml = "";
+  Object.defineProperty(pane, "innerHTML", {
+    get: () => rawInnerHtml,
+    set: (val) => {
+      rawInnerHtml = String(val);
+      parsedImgs = [];
+      for (const m of rawInnerHtml.matchAll(/<img\b([^>]*)>/gi)) {
+        const attrs = new Map();
+        for (const a of m[1].matchAll(/([a-zA-Z0-9_-]+)="([^"]*)"/g)) {
+          attrs.set(a[1], a[2]);
+        }
+        parsedImgs.push({
+          attrs,
+          getAttribute: (k) => (attrs.has(k) ? attrs.get(k) : null),
+          setAttribute: (k, v) => attrs.set(k, String(v)),
+          removeAttribute: (k) => attrs.delete(k),
+        });
+      }
+    },
+  });
+  pane.querySelectorAll = (sel) => {
+    if (sel === "img") return parsedImgs;
+    if (sel === "img[data-mdo-orig-src]") {
+      return parsedImgs.filter((el) => el.attrs.has("data-mdo-orig-src"));
+    }
+    return [];
+  };
+
+  await new Promise((r) => setImmediate(r));
+
+  await vmEnv.ctx.handleMcpToolResult({
+    structuredContent: {
+      dir: "/ws",
+      file: "docs/image-demo.mdo",
+      path: "/ws/docs/image-demo.mdo",
+      hasDocuments: true,
+    },
+  });
+  await new Promise((r) => setTimeout(r, 20));
+
+  const imgCalls = toolCalls.filter((c) => c.name === "mdo_read_image");
+  assert.equal(imgCalls.length, 1, "Should fetch relative local image once and skip remote/data URIs");
+
+  const localImg = parsedImgs.find((el) => el.getAttribute("alt") === "Local Diagram");
+  const remoteImg = parsedImgs.find((el) => el.getAttribute("alt") === "Remote");
+  const inlineImg = parsedImgs.find((el) => el.getAttribute("alt") === "Inline");
+  assert.ok(localImg && remoteImg && inlineImg);
+  assert.equal(localImg.getAttribute("src"), fakeDataUri);
+  assert.equal(localImg.getAttribute("data-mdo-image-loading"), null);
+  assert.equal(remoteImg.getAttribute("src"), "https://example.com/remote.png");
+  assert.equal(inlineImg.getAttribute("src"), "data:image/png;base64,AAAA");
+
+  // Re-rendering (e.g. after decision click) should inline cached dataUri directly without another RPC call
+  vmEnv.ctx.renderAll();
+  await new Promise((r) => setImmediate(r));
+  assert.equal(
+    toolCalls.filter((c) => c.name === "mdo_read_image").length,
+    1,
+    "Cached relative image must not trigger duplicate mdo_read_image RPC calls"
+  );
+  assert.ok(
+    pane.innerHTML.includes(`src="${fakeDataUri}"`),
+    "Cached dataUri must be pre-inlined into rendered HTML on subsequent renders"
+  );
 });

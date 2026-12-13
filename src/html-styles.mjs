@@ -848,6 +848,14 @@ export function renderViewerStylesheet(options) {
       margin-top: 0;
       margin-bottom: 16px;
     }
+    #pane-interactive img {
+      max-width: 100%;
+      height: auto;
+      border-radius: 6px;
+    }
+    #pane-interactive img[data-mdo-image-loading="true"] {
+      opacity: 0.4;
+    }
     #pane-interactive ul,
     #pane-interactive ol {
       margin-top: 0;

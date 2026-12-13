@@ -82,6 +82,20 @@ Loading document... <Decision id="placeholder" />
 
 const STATE_FILENAME = "mdo-mcp-state.json";
 
+const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
+
+const IMAGE_MIME_BY_EXT = Object.freeze({
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".gif": "image/gif",
+  ".webp": "image/webp",
+  ".svg": "image/svg+xml",
+  ".avif": "image/avif",
+  ".ico": "image/x-icon",
+  ".bmp": "image/bmp",
+});
+
 const FILE_PATH_KEYS = [
   "path",
   "uri",
@@ -221,6 +235,70 @@ export function writePersistedState(dataDir, patch) {
 function isPathInsideDir(rootDir, candidate) {
   const rel = path.relative(rootDir, candidate);
   return rel !== "" && !rel.startsWith("..") && !path.isAbsolute(rel);
+}
+
+/**
+ * Checks whether an existing `candidate` remains strictly inside `rootDir` after resolving symlinks.
+ * @param {string} rootDir
+ * @param {string} candidate
+ * @returns {boolean}
+ */
+function isRealPathInsideDir(rootDir, candidate) {
+  if (!isPathInsideDir(rootDir, candidate)) {
+    return false;
+  }
+  try {
+    const realRoot = normalizeResolvedPath(fs.realpathSync(rootDir));
+    const realCandidate = normalizeResolvedPath(fs.realpathSync(candidate));
+    return isPathInsideDir(realRoot, realCandidate);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Validates and normalizes a relative local image path (stripping query/hash and decoding URI segments).
+ * @param {string} rawSrc
+ * @returns {{ relativePath: string, mimeType: string }}
+ */
+export function normalizeRelativeImageSrc(rawSrc) {
+  if (typeof rawSrc !== "string" || !rawSrc.trim()) {
+    throw new TypeError("CRITICAL: mdo_read_image requires a non-empty 'src' string.");
+  }
+  const trimmed = rawSrc.trim();
+  if (
+    trimmed.startsWith("#") ||
+    trimmed.startsWith("//") ||
+    trimmed.startsWith("/") ||
+    trimmed.startsWith("\\") ||
+    /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed)
+  ) {
+    throw new Error(`CRITICAL: Only relative local image paths are supported: ${rawSrc}`);
+  }
+  const stripped = trimmed.split(/[?#]/, 1)[0];
+  let decoded = stripped;
+  try {
+    decoded = decodeURIComponent(stripped);
+  } catch {
+    decoded = stripped;
+  }
+  if (
+    !decoded ||
+    decoded.includes("\0") ||
+    decoded.startsWith("/") ||
+    decoded.startsWith("\\") ||
+    path.isAbsolute(decoded)
+  ) {
+    throw new Error(`CRITICAL: Invalid relative local image path: ${rawSrc}`);
+  }
+  const ext = path.extname(decoded).toLowerCase();
+  const mimeType = IMAGE_MIME_BY_EXT[ext];
+  if (!mimeType) {
+    throw new Error(
+      `CRITICAL: Unsupported image file extension '${ext || "(none)"}' for '${rawSrc}'.`
+    );
+  }
+  return { relativePath: decoded, mimeType };
 }
 
 /**
@@ -652,6 +730,120 @@ export function handleSaveFile(args = {}, ctx = {}) {
   };
 }
 
+/**
+ * Handler for app-only `mdo_read_image` tool.
+ * Resolves a relative local image path against the active `.mdo` / `.opt.md` document (or workspace
+ * in `host_resource` mode), enforces workspace containment and image MIME allowlist, and returns a
+ * `data:` URI compatible with the default MCP App CSP.
+ * @param {Record<string, unknown> | undefined} args
+ * @param {{ dataDir?: string | null, defaultDir?: string, clientRootDir?: string | null }} [ctx={}]
+ */
+export function handleReadImage(args = {}, ctx = {}) {
+  const safeArgs = isPlainObject(args) ? args : {};
+  const rawSrc = typeof safeArgs.src === "string" ? safeArgs.src : "";
+  const { relativePath, mimeType } = normalizeRelativeImageSrc(rawSrc);
+  const requestedDir = extractRequestedDirArg(safeArgs);
+  const rawDocPath =
+    typeof safeArgs.docPath === "string" &&
+    safeArgs.docPath.trim() &&
+    !/^antigravity-file:/i.test(safeArgs.docPath.trim())
+      ? safeArgs.docPath.trim()
+      : "";
+  const rawDocFile =
+    typeof safeArgs.docFile === "string" && safeArgs.docFile.trim() ? safeArgs.docFile.trim() : "";
+
+  let resolvedPath = "";
+
+  if (rawDocPath) {
+    const docTarget = resolveMdoFileTarget(rawDocPath, requestedDir, ctx);
+    const candidate = normalizeResolvedPath(path.resolve(path.dirname(docTarget.path), relativePath));
+    if (!isPathInsideDir(docTarget.dir, candidate)) {
+      throw new Error(`CRITICAL: Refusing to access image outside workspace directory: ${rawSrc}`);
+    }
+    if (!fs.existsSync(candidate) || !fs.statSync(candidate).isFile()) {
+      throw new Error(`CRITICAL: Image file does not exist: ${rawSrc}`);
+    }
+    if (!isRealPathInsideDir(docTarget.dir, candidate)) {
+      throw new Error(`CRITICAL: Refusing to access image outside workspace directory: ${rawSrc}`);
+    }
+    resolvedPath = candidate;
+  } else {
+    const workspaceDir = resolveTargetDirectory(requestedDir, ctx);
+    let sawEscape = false;
+
+    if (rawDocFile) {
+      const normDocFile = rawDocFile.replace(/\\/g, "/");
+      const docBase = path.posix.basename(normDocFile).toLowerCase();
+      const discovered = discoverMdoFiles(workspaceDir);
+      const exactMatches = discovered.filter((entry) => entry.relPath === normDocFile);
+      const baseMatches = discovered.filter(
+        (entry) =>
+          entry.relPath !== normDocFile &&
+          path.posix.basename(entry.relPath).toLowerCase() === docBase
+      );
+      for (const entry of [...exactMatches, ...baseMatches]) {
+        const candidate = normalizeResolvedPath(path.resolve(path.dirname(entry.path), relativePath));
+        if (!isPathInsideDir(workspaceDir, candidate)) {
+          sawEscape = true;
+          continue;
+        }
+        if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
+          if (!isRealPathInsideDir(workspaceDir, candidate)) {
+            sawEscape = true;
+            continue;
+          }
+          resolvedPath = candidate;
+          break;
+        }
+      }
+    }
+
+    if (!resolvedPath) {
+      const candidate = normalizeResolvedPath(path.resolve(workspaceDir, relativePath));
+      if (!isPathInsideDir(workspaceDir, candidate)) {
+        throw new Error(`CRITICAL: Refusing to access image outside workspace directory: ${rawSrc}`);
+      }
+      if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
+        if (!isRealPathInsideDir(workspaceDir, candidate)) {
+          throw new Error(`CRITICAL: Refusing to access image outside workspace directory: ${rawSrc}`);
+        }
+        resolvedPath = candidate;
+      } else if (sawEscape) {
+        throw new Error(`CRITICAL: Refusing to access image outside workspace directory: ${rawSrc}`);
+      }
+    }
+
+    if (!resolvedPath) {
+      throw new Error(`CRITICAL: Image file does not exist: ${rawSrc}`);
+    }
+  }
+
+  const stat = fs.statSync(resolvedPath);
+  if (stat.size > MAX_IMAGE_BYTES) {
+    throw new Error(
+      `CRITICAL: Image file exceeds maximum size (${MAX_IMAGE_BYTES} bytes): ${rawSrc}`
+    );
+  }
+
+  const buf = fs.readFileSync(resolvedPath);
+  const dataUri = `data:${mimeType};base64,${buf.toString("base64")}`;
+
+  return {
+    content: [
+      {
+        type: "text",
+        text: `Read image ${rawSrc} (${mimeType}, ${buf.length} bytes).`,
+      },
+    ],
+    structuredContent: {
+      src: rawSrc,
+      mimeType,
+      bytes: buf.length,
+      dataUri,
+    },
+  };
+}
+
 let cachedMcpAppHtml = null;
 
 /**
@@ -886,6 +1078,32 @@ export function createMdoMcpServer(options = {}) {
       _meta: APP_ONLY_TOOL_META,
     },
     wrapToolHandler(server, context, (args, ctx) => handleSaveFile(args, ctx))
+  );
+
+  registerAppTool(
+    server,
+    "mdo_read_image",
+    {
+      title: "Read relative local image",
+      description:
+        "Read a relative local image referenced by an .mdo or .opt.md document and return a data URI for inline webview rendering.",
+      inputSchema: {
+        src: z
+          .string()
+          .describe("Relative local image path from the document (e.g. './images/arch.png')."),
+        docPath: z
+          .string()
+          .optional()
+          .describe("Optional path to the active .mdo or .opt.md document."),
+        docFile: z
+          .string()
+          .optional()
+          .describe("Optional filename of the active document (for host_resource mode)."),
+        dir: z.string().optional().describe("Optional workspace directory for relative paths."),
+      },
+      _meta: APP_ONLY_TOOL_META,
+    },
+    wrapToolHandler(server, context, (args, ctx) => handleReadImage(args, ctx))
   );
 
   return { server, context };

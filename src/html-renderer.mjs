@@ -305,6 +305,22 @@ function renderClientScript(initialPayload, browserRuntimeBundle, mcpAppRuntimeB
     let mcpHasDocument = !INITIAL.mcpAppMode || Boolean(INITIAL.activeFile);
     let mcpSavePromise = Promise.resolve();
     let mcpPollInFlight = false;
+    const mcpImageCache = new Map();
+    let mcpImageDocKey = "";
+    let mcpImageInFlight = 0;
+    const mcpImageQueue = [];
+    const MCP_IMAGE_MAX_CONCURRENCY = 6;
+    const MCP_IMAGE_MIME_BY_EXT = {
+      ".png": "image/png",
+      ".jpg": "image/jpeg",
+      ".jpeg": "image/jpeg",
+      ".gif": "image/gif",
+      ".webp": "image/webp",
+      ".svg": "image/svg+xml",
+      ".avif": "image/avif",
+      ".ico": "image/x-icon",
+      ".bmp": "image/bmp"
+    };
     let liveSource = INITIAL.rawSource;
     let parsedAst = parseMdoAst(liveSource);
     let localUndoStack = [];
@@ -375,6 +391,221 @@ function renderClientScript(initialPayload, browserRuntimeBundle, mcpAppRuntimeB
         .replace(/</g, "&lt;")
         .replace(/>/g, "&gt;")
         .replace(/"/g, "&quot;");
+    }
+
+    function unescapeHtmlAttr(str) {
+      return String(str)
+        .replace(/&amp;/g, "&")
+        .replace(/&quot;/g, '"')
+        .replace(/&#x27;|&#39;/g, "'")
+        .replace(/&lt;/g, "<")
+        .replace(/&gt;/g, ">");
+    }
+
+    function isRelativeLocalImageSrc(rawSrc) {
+      if (typeof rawSrc !== "string") return false;
+      const trimmed = rawSrc.trim();
+      if (!trimmed) return false;
+      if (
+        trimmed.startsWith("#") ||
+        trimmed.startsWith("//") ||
+        trimmed.startsWith("/") ||
+        trimmed.startsWith(String.fromCharCode(92)) ||
+        /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed)
+      ) {
+        return false;
+      }
+      return true;
+    }
+
+    function getMcpImageDocContextKey() {
+      const primary = mcpActivePath || mcpHostResourceUri || state.activeFile || "";
+      const dir = mcpActiveDir || "";
+      return primary ? (primary + "|" + dir) : "";
+    }
+
+    function syncMcpImageCacheScope() {
+      const nextKey = getMcpImageDocContextKey();
+      if (nextKey !== mcpImageDocKey) {
+        mcpImageCache.clear();
+        mcpImageDocKey = nextKey;
+      }
+      return nextKey;
+    }
+
+    function inferImageMimeFromSrc(rawSrc) {
+      const stripped = String(rawSrc || "").split(/[?#]/, 1)[0].toLowerCase();
+      const dotIdx = stripped.lastIndexOf(".");
+      if (dotIdx < 0) return "";
+      return MCP_IMAGE_MIME_BY_EXT[stripped.slice(dotIdx)] || "";
+    }
+
+    function enqueueMcpImageTask(taskFn) {
+      return new Promise((resolve, reject) => {
+        const run = () => {
+          mcpImageInFlight += 1;
+          Promise.resolve()
+            .then(taskFn)
+            .then(resolve, reject)
+            .finally(() => {
+              mcpImageInFlight = Math.max(0, mcpImageInFlight - 1);
+              const next = mcpImageQueue.shift();
+              if (next) next();
+            });
+        };
+        if (mcpImageInFlight < MCP_IMAGE_MAX_CONCURRENCY) {
+          run();
+        } else {
+          mcpImageQueue.push(run);
+        }
+      });
+    }
+
+    async function fetchMcpLocalImageDataUri(rawSrc) {
+      let lastError = "Failed to load local image: " + rawSrc;
+      if (mcpApp && typeof mcpApp.callServerTool === "function") {
+        try {
+          const args = { src: rawSrc };
+          if (mcpActivePath) args.docPath = mcpActivePath;
+          if (state.activeFile) args.docFile = state.activeFile;
+          if (mcpActiveDir) args.dir = mcpActiveDir;
+          const res = await mcpApp.callServerTool({
+            name: "mdo_read_image",
+            arguments: args
+          });
+          if (res && !res.isError && res.structuredContent && typeof res.structuredContent.dataUri === "string" && res.structuredContent.dataUri.toLowerCase().startsWith("data:image/")) {
+            return res.structuredContent.dataUri;
+          }
+          if (res && Array.isArray(res.content) && res.content[0] && typeof res.content[0].text === "string") {
+            lastError = res.content[0].text;
+          }
+        } catch (err) {
+          lastError = err instanceof Error ? err.message : String(err);
+        }
+      }
+      if (mcpHostResourceUri && mcpApp && typeof mcpApp.readServerResource === "function") {
+        try {
+          const resolvedUri = new URL(rawSrc, mcpHostResourceUri).href;
+          const res = await mcpApp.readServerResource({ uri: resolvedUri });
+          const first = res && Array.isArray(res.contents) ? res.contents[0] : null;
+          if (first && typeof first.blob === "string" && first.blob) {
+            const mime = (typeof first.mimeType === "string" && first.mimeType.toLowerCase().startsWith("image/"))
+              ? first.mimeType
+              : inferImageMimeFromSrc(rawSrc);
+            if (mime) {
+              return "data:" + mime + ";base64," + first.blob;
+            }
+          }
+        } catch {}
+      }
+      throw new Error(lastError);
+    }
+
+    function applyMcpImageEntryToDom(docKey, rawSrc, entry) {
+      if (getMcpImageDocContextKey() !== docKey) return;
+      const pane = document.getElementById("pane-interactive");
+      if (!pane || typeof pane.querySelectorAll !== "function") return;
+      const imgs = pane.querySelectorAll("img[data-mdo-orig-src]");
+      imgs.forEach((img) => {
+        if (!img || typeof img.getAttribute !== "function") return;
+        if (img.getAttribute("data-mdo-orig-src") !== rawSrc) return;
+        if (entry.status === "loaded") {
+          if (typeof img.setAttribute === "function") img.setAttribute("src", entry.dataUri);
+          if (typeof img.removeAttribute === "function") {
+            img.removeAttribute("data-mdo-image-loading");
+            img.removeAttribute("data-mdo-image-error");
+          }
+        } else if (entry.status === "error") {
+          if (typeof img.removeAttribute === "function") img.removeAttribute("data-mdo-image-loading");
+          if (typeof img.setAttribute === "function") {
+            img.setAttribute("data-mdo-image-error", "true");
+            if (!img.getAttribute("title") && entry.message) {
+              img.setAttribute("title", entry.message);
+            }
+          }
+        }
+      });
+    }
+
+    function prepareMcpImageHtml(html) {
+      if (!INITIAL.mcpAppMode || typeof html !== "string" || !html.includes("<img")) {
+        return html;
+      }
+      const docKey = syncMcpImageCacheScope();
+      return html.replace(/<img\\b([^>]*)>/gi, (fullMatch, attrs) => {
+        const srcMatch = /\\bsrc="([^"]*)"/i.exec(attrs);
+        if (!srcMatch) return fullMatch;
+        const rawSrc = unescapeHtmlAttr(srcMatch[1]);
+        if (!isRelativeLocalImageSrc(rawSrc)) return fullMatch;
+        const cached = docKey ? mcpImageCache.get(docKey + "::" + rawSrc) : null;
+        const origAttr = 'data-mdo-orig-src="' + escapeHtml(rawSrc) + '"';
+        if (cached && cached.status === "loaded") {
+          return "<img" + attrs.replace(/\\bsrc="[^"]*"/i, origAttr + ' src="' + escapeHtml(cached.dataUri) + '"') + ">";
+        }
+        if (cached && cached.status === "error") {
+          return "<img" + attrs.replace(/\\bsrc="[^"]*"/i, origAttr + ' data-mdo-image-error="true"') + ">";
+        }
+        return "<img" + attrs.replace(/\\bsrc="[^"]*"/i, origAttr + ' data-mdo-image-loading="true"') + ">";
+      });
+    }
+
+    function hydrateMcpLocalImages(pane) {
+      if (!INITIAL.mcpAppMode || !mcpApp || !mcpConnected || !pane || typeof pane.querySelectorAll !== "function") {
+        return;
+      }
+      const docKey = syncMcpImageCacheScope();
+      if (!docKey) return;
+      const imgs = pane.querySelectorAll("img");
+      imgs.forEach((img) => {
+        if (!img || typeof img.getAttribute !== "function") return;
+        const origAttr = img.getAttribute("data-mdo-orig-src");
+        const rawSrc = origAttr || img.getAttribute("src") || "";
+        if (!isRelativeLocalImageSrc(rawSrc)) return;
+        if (!origAttr && typeof img.setAttribute === "function") {
+          img.setAttribute("data-mdo-orig-src", rawSrc);
+        }
+        const cacheKey = docKey + "::" + rawSrc;
+        const cached = mcpImageCache.get(cacheKey);
+        if (cached && cached.status === "loaded") {
+          if (typeof img.setAttribute === "function") img.setAttribute("src", cached.dataUri);
+          if (typeof img.removeAttribute === "function") {
+            img.removeAttribute("data-mdo-image-loading");
+            img.removeAttribute("data-mdo-image-error");
+          }
+          return;
+        }
+        if (cached && cached.status === "error") {
+          if (typeof img.removeAttribute === "function") img.removeAttribute("data-mdo-image-loading");
+          if (typeof img.setAttribute === "function") img.setAttribute("data-mdo-image-error", "true");
+          return;
+        }
+        if (typeof img.removeAttribute === "function") img.removeAttribute("src");
+        if (typeof img.setAttribute === "function") img.setAttribute("data-mdo-image-loading", "true");
+        if (cached && cached.status === "loading") return;
+
+        const loadingEntry = { status: "loading", promise: null };
+        mcpImageCache.set(cacheKey, loadingEntry);
+        loadingEntry.promise = enqueueMcpImageTask(() => fetchMcpLocalImageDataUri(rawSrc))
+          .then((dataUri) => {
+            const loaded = { status: "loaded", dataUri };
+            if (getMcpImageDocContextKey() === docKey) {
+              mcpImageCache.set(cacheKey, loaded);
+              applyMcpImageEntryToDom(docKey, rawSrc, loaded);
+            }
+            return dataUri;
+          })
+          .catch((err) => {
+            const failed = {
+              status: "error",
+              message: err instanceof Error ? err.message : String(err)
+            };
+            if (getMcpImageDocContextKey() === docKey) {
+              mcpImageCache.set(cacheKey, failed);
+              applyMcpImageEntryToDom(docKey, rawSrc, failed);
+            }
+            return null;
+          });
+      });
     }
 
     function applyLoadedViewerSource(fileName, rawText) {
@@ -1385,13 +1616,20 @@ function renderClientScript(initialPayload, browserRuntimeBundle, mcpAppRuntimeB
           const findBar = document.getElementById("mdo-find-bar");
           if (findBar && findBar.classList) findBar.classList.add("hidden");
         }
-        document.getElementById("pane-interactive").innerHTML = renderMdastToHtml(parsedAst.tree, {
+        const interactivePane = document.getElementById("pane-interactive");
+        const renderedInteractiveHtml = renderMdastToHtml(parsedAst.tree, {
           metadata: parsedAst.metadata,
           resolved: parsedAst.constraintGraph.resolved,
           materializedSet: state.materializedSet,
           collapsedPermutations: state.collapsedPermutations,
           highlightReactive: state.highlightReactive
         });
+        interactivePane.innerHTML = INITIAL.mcpAppMode
+          ? prepareMcpImageHtml(renderedInteractiveHtml)
+          : renderedInteractiveHtml;
+        if (INITIAL.mcpAppMode) {
+          hydrateMcpLocalImages(interactivePane);
+        }
         state.hoveredWhenBranch = null;
         clearWhenHoverHalos();
         syncWhenPeekDom();
@@ -3418,6 +3656,7 @@ function renderClientScript(initialPayload, browserRuntimeBundle, mcpAppRuntimeB
       try {
         await instance.connect();
         mcpConnected = true;
+        hydrateMcpLocalImages(document.getElementById("pane-interactive"));
         const initialCtx = typeof instance.getHostContext === "function" ? instance.getHostContext() : null;
         if (initialCtx) applyMcpHostContext(initialCtx, sdk);
         mcpHostCapabilities = typeof instance.getHostCapabilities === "function"
