@@ -7,6 +7,7 @@ import vm from "node:vm";
 import { pathToFileURL } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { ListRootsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import { parseMdoAst } from "../src/compiler.mjs";
 import { renderInteractiveHtml } from "../src/html-renderer.mjs";
 import { spliceDecisionSelection } from "../src/persistence.mjs";
@@ -16,6 +17,7 @@ import {
   createMdoMcpServer,
   parseMcpServerArgs,
   readPersistedState,
+  writePersistedState,
 } from "../src/mcp-server.mjs";
 import { installAntigravityPlugin, validatePluginBundle } from "../scripts/install-plugin.mjs";
 
@@ -944,4 +946,120 @@ Choose <Decision id="theme" />.
     pane.innerHTML.includes(`src="${fakeDataUri}"`),
     "Cached dataUri must be pre-inlined into rendered HTML on subsequent renders"
   );
+});
+
+test("MCP server — mdo_read_image in sidebar host_resource mode resolves nested MDOs across multi-root, dot-dirs, and stale persisted state (issue #90)", async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "mdo-mcp-issue90-"));
+  const dataDir = path.join(tmpDir, "data");
+  const staleDir = path.join(tmpDir, "stale-other-project");
+  const root1 = path.join(tmpDir, "root1");
+  const root2 = path.join(tmpDir, "root2");
+  const nestedDir = path.join(root1, "docs", "architecture", "nested");
+  const sharedDir = path.join(root1, "docs", "shared");
+  const dotSpecDir = path.join(root2, ".agents", "specs");
+
+  fs.mkdirSync(dataDir, { recursive: true });
+  fs.mkdirSync(staleDir, { recursive: true });
+  fs.mkdirSync(nestedDir, { recursive: true });
+  fs.mkdirSync(sharedDir, { recursive: true });
+  fs.mkdirSync(dotSpecDir, { recursive: true });
+
+  const sampleMdo = fs.readFileSync(path.resolve("examples/telemetry-engine.mdo"), "utf8");
+  fs.writeFileSync(path.join(nestedDir, "nested-spec.mdo"), sampleMdo, "utf8");
+  fs.writeFileSync(path.join(dotSpecDir, "dot-spec.mdo"), sampleMdo, "utf8");
+
+  const pngBytes = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+    "base64"
+  );
+  const svgText = '<svg xmlns="http://www.w3.org/2000/svg" width="6" height="6"></svg>';
+  fs.writeFileSync(path.join(nestedDir, "diagram.png"), pngBytes);
+  fs.writeFileSync(path.join(sharedDir, "logo.svg"), svgText, "utf8");
+  fs.writeFileSync(path.join(dotSpecDir, "dot-diagram.png"), pngBytes);
+  fs.writeFileSync(path.join(tmpDir, "outside.png"), pngBytes);
+
+  // Simulate stale persisted.lastDir from an earlier open_mdo session in another directory
+  writePersistedState(dataDir, { lastDir: staleDir, lastFile: "old.mdo" });
+
+  // 1. Without roots/list, defaultDir (root1) still wins over stale persisted.lastDir
+  {
+    const { server } = createMdoMcpServer({ dataDir, defaultDir: root1 });
+    const client = new Client({ name: "mdo-no-roots-client", version: "1.0.0" });
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
+
+    try {
+      const siblingRes = await client.callTool({
+        name: "mdo_read_image",
+        arguments: { src: "./diagram.png", docFile: "nested-spec.mdo" },
+      });
+      assert.equal(siblingRes.isError, undefined);
+      assert.equal(
+        siblingRes.structuredContent.dataUri,
+        `data:image/png;base64,${pngBytes.toString("base64")}`
+      );
+
+      const parentRelRes = await client.callTool({
+        name: "mdo_read_image",
+        arguments: { src: "../../shared/logo.svg", docFile: "nested-spec.mdo" },
+      });
+      assert.equal(parentRelRes.isError, undefined);
+      assert.equal(
+        parentRelRes.structuredContent.dataUri,
+        `data:image/svg+xml;base64,${Buffer.from(svgText, "utf8").toString("base64")}`
+      );
+
+      // Traversal outside root1 must still be rejected
+      const escapeRes = await client.callTool({
+        name: "mdo_read_image",
+        arguments: { src: "../../../../outside.png", docFile: "nested-spec.mdo" },
+      });
+      assert.equal(escapeRes.isError, true);
+      assert.match(escapeRes.content[0].text, /outside workspace directory/i);
+    } finally {
+      await client.close();
+      await server.close();
+    }
+  }
+
+  // 2. Multi-root workspace via roots/list + nested dot-directory in second root
+  {
+    const { server } = createMdoMcpServer({ dataDir, defaultDir: staleDir });
+    const client = new Client(
+      { name: "mdo-multi-root-client", version: "1.0.0" },
+      { capabilities: { roots: {} } }
+    );
+    client.setRequestHandler(ListRootsRequestSchema, async () => ({
+      roots: [
+        { uri: pathToFileURL(root1).href, name: "root1" },
+        { uri: pathToFileURL(root2).href, name: "root2" },
+      ],
+    }));
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
+
+    try {
+      const dotDirRes = await client.callTool({
+        name: "mdo_read_image",
+        arguments: { src: "./dot-diagram.png", docFile: "dot-spec.mdo" },
+      });
+      assert.equal(dotDirRes.isError, undefined);
+      assert.equal(
+        dotDirRes.structuredContent.dataUri,
+        `data:image/png;base64,${pngBytes.toString("base64")}`
+      );
+
+      const escapeDotRes = await client.callTool({
+        name: "mdo_read_image",
+        arguments: { src: "../../../outside.png", docFile: "dot-spec.mdo" },
+      });
+      assert.equal(escapeDotRes.isError, true);
+      assert.match(escapeDotRes.content[0].text, /outside workspace directory/i);
+    } finally {
+      await client.close();
+      await server.close();
+    }
+  }
+
+  fs.rmSync(tmpDir, { recursive: true, force: true });
 });
