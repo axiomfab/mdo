@@ -731,12 +731,151 @@ export function handleSaveFile(args = {}, ctx = {}) {
 }
 
 /**
+ * Collects candidate workspace directories for `host_resource` image lookup in priority order,
+ * avoiding single-root / stale-persisted-dir blind spots.
+ * @param {string | undefined} requestedDir
+ * @param {{ dataDir?: string | null, defaultDir?: string, clientRootDir?: string | null, clientRootDirs?: string[] }} ctx
+ * @returns {string[]}
+ */
+function resolveImageSearchWorkspaces(requestedDir, ctx = {}) {
+  if (typeof requestedDir === "string" && requestedDir.trim()) {
+    return [resolveTargetDirectory(requestedDir, ctx)];
+  }
+  /** @type {string[]} */
+  const candidates = [];
+  const pushValidDir = (dir) => {
+    if (typeof dir !== "string" || !dir.trim()) return;
+    const normalized = normalizeResolvedPath(dir.trim());
+    if (candidates.includes(normalized)) return;
+    try {
+      if (fs.existsSync(normalized) && fs.statSync(normalized).isDirectory()) {
+        candidates.push(normalized);
+      }
+    } catch {
+      // Ignore inaccessible candidate directory
+    }
+  };
+
+  if (Array.isArray(ctx.clientRootDirs)) {
+    for (const root of ctx.clientRootDirs) {
+      pushValidDir(root);
+    }
+  }
+  pushValidDir(ctx.clientRootDir);
+  pushValidDir(ctx.defaultDir);
+
+  const persisted = readPersistedState(ctx.dataDir);
+  pushValidDir(persisted.lastDir);
+
+  if (candidates.length === 0) {
+    return [resolveTargetDirectory(undefined, ctx)];
+  }
+  return candidates;
+}
+
+/**
+ * Fallback recursive walk for `.mdo` / `.opt.md` files matching `docBase` inside `workspaceDir`,
+ * including dot-directories and deeper nesting while still skipping `node_modules` and `.git`.
+ * @param {string} workspaceDir
+ * @param {string} docBase
+ * @returns {Array<{ path: string, relPath: string, mtime: number }>}
+ */
+function findNestedMdoFilesByBasename(workspaceDir, docBase) {
+  const MAX_DEPTH = 20;
+  const SKIP_DIRS = new Set(["node_modules", ".git"]);
+  /** @type {Array<{ path: string, relPath: string, mtime: number }>} */
+  const matches = [];
+  const realRoot = (() => {
+    try {
+      return normalizeResolvedPath(fs.realpathSync(workspaceDir));
+    } catch {
+      return workspaceDir;
+    }
+  })();
+
+  /**
+   * @param {string} dir
+   * @param {number} depth
+   */
+  function walk(dir, depth) {
+    if (depth > MAX_DEPTH) return;
+    let entries;
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      if (entry.isDirectory()) {
+        if (SKIP_DIRS.has(entry.name)) continue;
+        const subDir = path.join(dir, entry.name);
+        if (entry.isSymbolicLink() && !isRealPathInsideDir(realRoot, subDir)) {
+          continue;
+        }
+        walk(subDir, depth + 1);
+        continue;
+      }
+      if (!entry.isFile()) continue;
+      if (entry.name.toLowerCase() !== docBase) continue;
+      const fullPath = path.join(dir, entry.name);
+      try {
+        const stat = fs.statSync(fullPath);
+        matches.push({
+          path: fullPath,
+          relPath: path.relative(workspaceDir, fullPath).replace(/\\/g, "/"),
+          mtime: stat.mtimeMs,
+        });
+      } catch {
+        // Ignore unreadable file
+      }
+    }
+  }
+
+  walk(workspaceDir, 0);
+  return matches.sort((a, b) => b.mtime - a.mtime || a.relPath.localeCompare(b.relPath));
+}
+
+/**
+ * Resolves `relativePath` against a list of discovered MDO entries inside `workspaceDir`.
+ * @param {Array<{ path: string, relPath: string }>} entries
+ * @param {string} normDocFile
+ * @param {string} docBase
+ * @param {string} workspaceDir
+ * @param {string} relativePath
+ * @returns {{ resolvedPath: string, sawEscape: boolean }}
+ */
+function resolveImageFromDocEntries(entries, normDocFile, docBase, workspaceDir, relativePath) {
+  const exactMatches = entries.filter((entry) => entry.relPath === normDocFile);
+  const baseMatches = entries.filter(
+    (entry) =>
+      entry.relPath !== normDocFile &&
+      path.posix.basename(entry.relPath).toLowerCase() === docBase
+  );
+  let sawEscape = false;
+  for (const entry of [...exactMatches, ...baseMatches]) {
+    const candidate = normalizeResolvedPath(path.resolve(path.dirname(entry.path), relativePath));
+    if (!isPathInsideDir(workspaceDir, candidate)) {
+      sawEscape = true;
+      continue;
+    }
+    if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
+      if (!isRealPathInsideDir(workspaceDir, candidate)) {
+        sawEscape = true;
+        continue;
+      }
+      return { resolvedPath: candidate, sawEscape };
+    }
+  }
+  return { resolvedPath: "", sawEscape };
+}
+
+/**
  * Handler for app-only `mdo_read_image` tool.
  * Resolves a relative local image path against the active `.mdo` / `.opt.md` document (or workspace
  * in `host_resource` mode), enforces workspace containment and image MIME allowlist, and returns a
  * `data:` URI compatible with the default MCP App CSP.
  * @param {Record<string, unknown> | undefined} args
- * @param {{ dataDir?: string | null, defaultDir?: string, clientRootDir?: string | null }} [ctx={}]
+ * @param {{ dataDir?: string | null, defaultDir?: string, clientRootDir?: string | null, clientRootDirs?: string[] }} [ctx={}]
  */
 export function handleReadImage(args = {}, ctx = {}) {
   const safeArgs = isPlainObject(args) ? args : {};
@@ -768,21 +907,46 @@ export function handleReadImage(args = {}, ctx = {}) {
     }
     resolvedPath = candidate;
   } else {
-    const workspaceDir = resolveTargetDirectory(requestedDir, ctx);
+    const workspaceDirs = resolveImageSearchWorkspaces(requestedDir, ctx);
     let sawEscape = false;
 
     if (rawDocFile) {
       const normDocFile = rawDocFile.replace(/\\/g, "/");
       const docBase = path.posix.basename(normDocFile).toLowerCase();
-      const discovered = discoverMdoFiles(workspaceDir);
-      const exactMatches = discovered.filter((entry) => entry.relPath === normDocFile);
-      const baseMatches = discovered.filter(
-        (entry) =>
-          entry.relPath !== normDocFile &&
-          path.posix.basename(entry.relPath).toLowerCase() === docBase
-      );
-      for (const entry of [...exactMatches, ...baseMatches]) {
-        const candidate = normalizeResolvedPath(path.resolve(path.dirname(entry.path), relativePath));
+      for (const workspaceDir of workspaceDirs) {
+        const discovered = discoverMdoFiles(workspaceDir);
+        const fastMatch = resolveImageFromDocEntries(
+          discovered,
+          normDocFile,
+          docBase,
+          workspaceDir,
+          relativePath
+        );
+        if (fastMatch.sawEscape) sawEscape = true;
+        if (fastMatch.resolvedPath) {
+          resolvedPath = fastMatch.resolvedPath;
+          break;
+        }
+
+        const nestedEntries = findNestedMdoFilesByBasename(workspaceDir, docBase);
+        const nestedMatch = resolveImageFromDocEntries(
+          nestedEntries,
+          normDocFile,
+          docBase,
+          workspaceDir,
+          relativePath
+        );
+        if (nestedMatch.sawEscape) sawEscape = true;
+        if (nestedMatch.resolvedPath) {
+          resolvedPath = nestedMatch.resolvedPath;
+          break;
+        }
+      }
+    }
+
+    if (!resolvedPath) {
+      for (const workspaceDir of workspaceDirs) {
+        const candidate = normalizeResolvedPath(path.resolve(workspaceDir, relativePath));
         if (!isPathInsideDir(workspaceDir, candidate)) {
           sawEscape = true;
           continue;
@@ -796,19 +960,7 @@ export function handleReadImage(args = {}, ctx = {}) {
           break;
         }
       }
-    }
-
-    if (!resolvedPath) {
-      const candidate = normalizeResolvedPath(path.resolve(workspaceDir, relativePath));
-      if (!isPathInsideDir(workspaceDir, candidate)) {
-        throw new Error(`CRITICAL: Refusing to access image outside workspace directory: ${rawSrc}`);
-      }
-      if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
-        if (!isRealPathInsideDir(workspaceDir, candidate)) {
-          throw new Error(`CRITICAL: Refusing to access image outside workspace directory: ${rawSrc}`);
-        }
-        resolvedPath = candidate;
-      } else if (sawEscape) {
+      if (!resolvedPath && sawEscape) {
         throw new Error(`CRITICAL: Refusing to access image outside workspace directory: ${rawSrc}`);
       }
     }
@@ -872,19 +1024,21 @@ export function buildMdoMcpAppHtml(options = {}) {
 
 /**
  * Queries MCP `roots/list` when advertised by the connected client so manual `aux_pane` / `global`
- * launches (`{}`) discover the active workspace instead of `${PLUGIN_ROOT}`.
+ * launches (`{}`) discover all active workspaces instead of `${PLUGIN_ROOT}`.
  * @param {McpServer} mcpServer
- * @returns {Promise<string | null>}
+ * @returns {Promise<string[]>}
  */
-async function resolveClientWorkspaceRoot(mcpServer) {
+async function resolveClientWorkspaceRoots(mcpServer) {
+  /** @type {string[]} */
+  const validRoots = [];
   try {
     const lowLevel = mcpServer.server;
     if (!lowLevel || typeof lowLevel.getClientCapabilities !== "function") {
-      return null;
+      return validRoots;
     }
     const caps = lowLevel.getClientCapabilities();
     if (!caps || !caps.roots || typeof lowLevel.listRoots !== "function") {
-      return null;
+      return validRoots;
     }
     const result = await Promise.race([
       lowLevel.listRoots(),
@@ -895,8 +1049,8 @@ async function resolveClientWorkspaceRoot(mcpServer) {
       if (root && typeof root.uri === "string" && /^file:/i.test(root.uri.trim())) {
         try {
           const fsPath = normalizeResolvedPath(fileURLToPath(root.uri.trim()));
-          if (fs.existsSync(fsPath) && fs.statSync(fsPath).isDirectory()) {
-            return fsPath;
+          if (fs.existsSync(fsPath) && fs.statSync(fsPath).isDirectory() && !validRoots.includes(fsPath)) {
+            validRoots.push(fsPath);
           }
         } catch {
           // Ignore malformed root URI and continue
@@ -906,20 +1060,21 @@ async function resolveClientWorkspaceRoot(mcpServer) {
   } catch {
     // Ignore when client does not support roots/list
   }
-  return null;
+  return validRoots;
 }
 
 /**
  * Wraps a tool handler so client roots are resolved and errors return MCP `isError: true` cleanly.
  * @param {McpServer} mcpServer
  * @param {{ dataDir: string | null, defaultDir: string }} baseContext
- * @param {(args: Record<string, unknown>, ctx: { dataDir: string | null, defaultDir: string, clientRootDir: string | null }) => Record<string, unknown>} fn
+ * @param {(args: Record<string, unknown>, ctx: { dataDir: string | null, defaultDir: string, clientRootDir: string | null, clientRootDirs: string[] }) => Record<string, unknown>} fn
  */
 function wrapToolHandler(mcpServer, baseContext, fn) {
   return async (args) => {
     try {
-      const clientRootDir = await resolveClientWorkspaceRoot(mcpServer);
-      return fn(args || {}, { ...baseContext, clientRootDir });
+      const clientRootDirs = await resolveClientWorkspaceRoots(mcpServer);
+      const clientRootDir = clientRootDirs[0] || null;
+      return fn(args || {}, { ...baseContext, clientRootDir, clientRootDirs });
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       return {
