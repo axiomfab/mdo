@@ -6202,6 +6202,79 @@ Standard 130 km loop selected!
   }
 });
 
+test("CLI validate --strict & compileToMarkdown — accept quoted Boolean override keys (\"true\": / \"false\": and 'true': / 'false':) end-to-end (issue #88)", () => {
+  const quotedBoolDoc = `---
+title: "Quoted Boolean Overrides"
+version: "0.1.0"
+decisions:
+  enable_cache:
+    label: "Enable Cache"
+    type: boolean
+    status: open
+    selected: null
+    confidence:
+      "true": 70
+      "false": 30
+    options:
+      "true":
+        summary: "Add Redis layer"
+        attributes:
+          cost: 25
+      "false":
+        summary: "Direct database reads"
+        attributes:
+          cost: 0
+  audit_log:
+    label: "Audit Log"
+    type: boolean
+    status: open
+    selected: null
+    options:
+      'true':
+        summary: "Record immutable audit events"
+      'false':
+        summary: "Omit audit logging"
+constraints:
+  - "enable_cache == true => audit_log == true"
+---
+
+# Service Policy
+
+Caching: <Decision id="enable_cache" />, Audit: <Decision id="audit_log" />, Cost: <Value>enable_cache.cost</Value>.
+
+<When expr="enable_cache == true">
+Cache is enabled with audit trail.
+</When>
+`;
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "mdo-quoted-bool-"));
+  try {
+    const docPath = path.join(tmpDir, "quoted-bool.mdo");
+    fs.writeFileSync(docPath, quotedBoolDoc, "utf8");
+
+    const logs = [];
+    const cliRes = runCli(["validate", docPath, "--strict"], { stdout: (m) => logs.push(m) });
+    assert.equal(cliRes.command, "validate");
+    assert.match(cliRes.summary, /^VALID: 'Quoted Boolean Overrides' \(2 decisions, 0 locked, 0 conflicts\)$/);
+
+    const ast = parseMdoAst(quotedBoolDoc);
+    assert.equal(ast.metadata.decisions.enable_cache.options.true.summary, "Add Redis layer");
+    assert.equal(ast.metadata.decisions.enable_cache.options.false.summary, "Direct database reads");
+    assert.equal(ast.metadata.decisions.audit_log.options.true.summary, "Record immutable audit events");
+    assert.equal(ast.metadata.decisions.audit_log.options.false.summary, "Omit audit logging");
+
+    const compiled = compileToMarkdown(quotedBoolDoc, {
+      overrides: { enable_cache: true, audit_log: true },
+      requireAllSelected: true,
+    });
+    assert.match(compiled, /Cost: 25\./);
+    assert.match(compiled, /Cache is enabled with audit trail\./);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+
 
 
 
