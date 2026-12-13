@@ -667,7 +667,7 @@ test("mcpAppMode VM — antigravity-file:// custom file viewer reads base64 blob
   assert.equal(rawRequests[0].params.uri, "antigravity-file://uuid-999/telemetry-engine.mdo");
   assert.match(String(rawRequests[0].params.text), new RegExp(`selected:\\s*"?${nextStore}"?`));
 
-  // 3. When hostContext["com.google.antigravity/resources"].write turns false, save-back is suppressed
+  // 3. When hostContext["com.google.antigravity/resources"].write turns false, save-back is suppressed and error banner is shown
   appInstance.onhostcontextchanged({
     theme: "dark",
     "com.google.antigravity/resources": { write: false },
@@ -675,6 +675,94 @@ test("mcpAppMode VM — antigravity-file:// custom file viewer reads base64 blob
   vmEnv.ctx.performLocalUndo();
   await new Promise((r) => setImmediate(r));
   assert.equal(rawRequests.length, 1, "Must not send resources/write when write permission is false");
+  assert.equal(vmEnv.elements.get("viewer-file-error").classList.contains("hidden"), false);
+  assert.match(vmEnv.elements.get("viewer-file-error-text").textContent, /read-only/i);
+});
+
+test("mcpAppMode VM — antigravity-file:// saves edits and comments when hostContext omits com.google.antigravity/resources and surfaces write errors (issue #92)", async () => {
+  const sampleMdo = fs.readFileSync(path.resolve("examples/telemetry-engine.mdo"), "utf8");
+  const base64Blob = Buffer.from(sampleMdo, "utf8").toString("base64");
+  const html = renderInteractiveHtml(sampleMdo, { mcpAppMode: true });
+
+  /** @type {Array<{ method: string, params: Record<string, unknown> }>} */
+  const rawRequests = [];
+  let failNextWrite = false;
+
+  const mockSdk = {
+    App: class MockHostFileNoPermApp {
+      constructor() {
+        this.ontoolinput = null;
+        this.ontoolresult = null;
+        this.ontoolcancelled = null;
+        this.onhostcontextchanged = null;
+      }
+      async connect() {
+        this.ontoolinput({
+          arguments: {
+            file: {
+              name: "telemetry-engine.mdo",
+              resourceUri: "antigravity-file://uuid-issue-92/telemetry-engine.mdo",
+            },
+          },
+        });
+      }
+      getHostContext() {
+        return { theme: "dark" };
+      }
+      getHostCapabilities() {
+        return { serverTools: {} };
+      }
+      async readServerResource({ uri }) {
+        return {
+          contents: [{ uri, mimeType: "application/octet-stream", blob: base64Blob }],
+        };
+      }
+      async request(req, schema) {
+        assert.ok(schema && schema["~standard"], "Extension RPC must pass StandardSchema v1");
+        rawRequests.push(req);
+        if (failNextWrite) {
+          return { error: { message: "Disk full" } };
+        }
+        return {};
+      }
+    },
+    applyDocumentTheme: () => {},
+    applyHostStyleVariables: () => {},
+  };
+
+  const vmEnv = mountMcpAppVm(html, { __MDO_MCP_APP_SDK__: mockSdk });
+  await new Promise((r) => setTimeout(r, 20));
+
+  // 1. Decision edit saves even when hostContext omits com.google.antigravity/resources
+  const parsed = parseMdoAst(sampleMdo);
+  const nextStore = parsed.metadata.decisions.state_store.selected === "rocksdb" ? "sqlite_wal" : "rocksdb";
+  vmEnv.ctx.applySourceMutation(
+    spliceDecisionSelection(vmEnv.ctx.computeLiveOutput(), "state_store", nextStore, parsed)
+  );
+  await vmEnv.ctx.notifyHostSync();
+  assert.equal(rawRequests.length, 1);
+  assert.equal(rawRequests[0].method, "com.google.antigravity/resources/write");
+  assert.equal(rawRequests[0].params.uri, "antigravity-file://uuid-issue-92/telemetry-engine.mdo");
+  assert.match(String(rawRequests[0].params.text), new RegExp(`selected:\\s*"?${nextStore}"?`));
+
+  // 2. Adding a comment also saves back via com.google.antigravity/resources/write
+  const commentInput = vmEnv.elements.get("comment-input");
+  const commentTarget = vmEnv.elements.get("comment-target");
+  const commentForm = vmEnv.elements.get("comment-form");
+  commentInput.value = "Verify retention window";
+  commentTarget.value = "general";
+  commentForm.dispatchEvent("submit", { preventDefault: () => {} });
+  await vm.runInContext("mcpSavePromise", vmEnv.ctx);
+  assert.equal(rawRequests.length, 2);
+  assert.match(String(rawRequests[1].params.text), /Verify retention window/);
+
+  // 3. Host write error is surfaced in #viewer-file-error instead of failing silently
+  failNextWrite = true;
+  vmEnv.ctx.performLocalUndo();
+  await vm.runInContext("mcpSavePromise", vmEnv.ctx);
+  assert.equal(rawRequests.length, 3);
+  assert.equal(vmEnv.elements.get("viewer-file-error").classList.contains("hidden"), false);
+  assert.match(vmEnv.elements.get("viewer-file-error-text").textContent, /Disk full/);
 });
 
 test("installed plugin MCP server bundle runs standalone with zero node_modules", async () => {
