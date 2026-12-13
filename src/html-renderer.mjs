@@ -299,7 +299,8 @@ function renderClientScript(initialPayload, browserRuntimeBundle, mcpAppRuntimeB
     let mcpActivePath = "";
     let mcpHostResourceUri = "";
     let mcpLoadedResourceUri = "";
-    let mcpCanWriteHostResource = false;
+    /** @type {boolean | null} */
+    let mcpCanWriteHostResource = null;
     let mcpPendingHostFile = null;
     let mcpPendingToolResult = null;
     let mcpHasDocument = !INITIAL.mcpAppMode || Boolean(INITIAL.activeFile);
@@ -713,7 +714,12 @@ function renderClientScript(initialPayload, browserRuntimeBundle, mcpAppRuntimeB
       ${initialPayload.mcpAppMode ? `if (INITIAL.mcpAppMode && state.activeFile && mcpApp) {
         const hostResourceUri = mcpHostResourceUri;
         if (hostResourceUri) {
-          if (!mcpCanWriteHostResource || typeof mcpApp.request !== "function") {
+          if (mcpCanWriteHostResource === false) {
+            showViewerFileError("File is read-only; changes could not be saved.");
+            return Promise.resolve();
+          }
+          if (typeof mcpApp.request !== "function") {
+            showViewerFileError("Cannot save changes: MCP host does not support resource write requests.");
             return Promise.resolve();
           }
           const saveContent = resolved.content;
@@ -730,8 +736,11 @@ function renderClientScript(initialPayload, browserRuntimeBundle, mcpAppRuntimeB
                 },
                 MCP_PASSTHROUGH_SCHEMA
               );
-              if (res && res.isError) {
-                showViewerFileError("Failed to write changes back to file.");
+              if (res && (res.isError || res.error)) {
+                const errMsg = res.error && typeof res.error.message === "string" && res.error.message.trim()
+                  ? res.error.message.trim()
+                  : "Failed to write changes back to file.";
+                showViewerFileError(errMsg);
               }
             } catch (err) {
               console.error("[mdo] host resource write failed:", err);
@@ -3343,11 +3352,26 @@ function renderClientScript(initialPayload, browserRuntimeBundle, mcpAppRuntimeB
       }
     }
 
+    function extractHostResourceWritePermission(source) {
+      if (!source || typeof source !== "object") return null;
+      const direct = source["com.google.antigravity/resources"];
+      if (direct && typeof direct === "object" && typeof direct.write === "boolean") {
+        return direct.write;
+      }
+      const ext = source.extensions && typeof source.extensions === "object"
+        ? source.extensions["com.google.antigravity/resources"]
+        : null;
+      if (ext && typeof ext === "object" && typeof ext.write === "boolean") {
+        return ext.write;
+      }
+      return null;
+    }
+
     function applyMcpHostContext(ctx, sdk) {
       if (!ctx || typeof ctx !== "object") return;
-      const agyRes = ctx["com.google.antigravity/resources"];
-      if (agyRes && typeof agyRes === "object" && typeof agyRes.write === "boolean") {
-        mcpCanWriteHostResource = agyRes.write;
+      const writePerm = extractHostResourceWritePermission(ctx);
+      if (typeof writePerm === "boolean") {
+        mcpCanWriteHostResource = writePerm;
       }
       if (ctx.theme === "light" || ctx.theme === "dark") {
         if (sdk && typeof sdk.applyDocumentTheme === "function") {
@@ -3693,6 +3717,12 @@ function renderClientScript(initialPayload, browserRuntimeBundle, mcpAppRuntimeB
         mcpHostCapabilities = typeof instance.getHostCapabilities === "function"
           ? (instance.getHostCapabilities() || {})
           : {};
+        if (mcpCanWriteHostResource === null) {
+          const capWritePerm = extractHostResourceWritePermission(mcpHostCapabilities);
+          if (typeof capWritePerm === "boolean") {
+            mcpCanWriteHostResource = capWritePerm;
+          }
+        }
         syncMcpCapabilityButtons();
         if (mcpPendingHostFile) {
           const pending = mcpPendingHostFile;
