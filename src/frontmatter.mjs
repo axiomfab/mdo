@@ -26,6 +26,29 @@
  */
 
 /**
+ * Normalizes a YAML mapping key, stripping matching outer single or double quotes when present
+ * and validating that the resulting identifier matches `/^[a-zA-Z0-9_-]+$/`.
+ * @param {string} rawKey
+ * @param {number} lineNumber
+ * @param {string} [context="mapping key"]
+ * @returns {string}
+ */
+function parseMappingKey(rawKey, lineNumber, context = "mapping key") {
+  const unquoted =
+    rawKey.length >= 2 &&
+    ((rawKey.startsWith('"') && rawKey.endsWith('"')) ||
+      (rawKey.startsWith("'") && rawKey.endsWith("'")))
+      ? rawKey.slice(1, -1)
+      : rawKey;
+  if (!/^[a-zA-Z0-9_-]+$/.test(unquoted)) {
+    throw new Error(
+      `CRITICAL: Frontmatter line ${lineNumber}: Invalid ${context} '${rawKey}'.`
+    );
+  }
+  return unquoted;
+}
+
+/**
  * Checks whether a value is a non-null plain object.
  * @param {unknown} value
  * @returns {value is Record<string, unknown>}
@@ -177,16 +200,7 @@ function parseScalarWithSpans(rawValue, lineNumber, valueStartOffset = 0) {
         );
       }
       const rawPropKey = part.text.slice(0, colonIdx).trim();
-      const propKey =
-        (rawPropKey.startsWith('"') && rawPropKey.endsWith('"')) ||
-        (rawPropKey.startsWith("'") && rawPropKey.endsWith("'"))
-          ? rawPropKey.slice(1, -1).trim()
-          : rawPropKey;
-      if (!/^[a-zA-Z0-9_-]+$/.test(propKey)) {
-        throw new Error(
-          `CRITICAL: Frontmatter line ${lineNumber}: Invalid inline mapping key '${rawPropKey}'.`
-        );
-      }
+      const propKey = parseMappingKey(rawPropKey, lineNumber, "inline mapping key");
       if (Object.prototype.hasOwnProperty.call(obj, propKey)) {
         throw new Error(
           `CRITICAL: Frontmatter line ${lineNumber}: Duplicate inline mapping key '${propKey}'.`
@@ -436,14 +450,10 @@ function parseMappingEntryFromLine(
   }
 
   const rawKey = entryText.slice(0, colonIndex).trim();
-  if (!/^[a-zA-Z0-9_-]+$/.test(rawKey)) {
+  const key = parseMappingKey(rawKey, entryLine.lineNumber, "mapping key");
+  if (Object.prototype.hasOwnProperty.call(targetMap, key)) {
     throw new Error(
-      `CRITICAL: Frontmatter line ${entryLine.lineNumber}: Invalid mapping key '${rawKey}'.`
-    );
-  }
-  if (Object.prototype.hasOwnProperty.call(targetMap, rawKey)) {
-    throw new Error(
-      `CRITICAL: Frontmatter line ${entryLine.lineNumber}: Duplicate key '${rawKey}'.`
+      `CRITICAL: Frontmatter line ${entryLine.lineNumber}: Duplicate key '${key}'.`
     );
   }
 
@@ -453,7 +463,7 @@ function parseMappingEntryFromLine(
 
   const colonRelativeToTrimmed = textBaseOffset - entryLine.trimmedStartOffset + colonIndex;
   const valSpan = extractValueSpan(rawSource, entryLine, colonRelativeToTrimmed);
-  const childPath = [...path, rawKey];
+  const childPath = [...path, key];
 
   if (valSpan.rawSlice.length > 0) {
     const parsedScalar = parseScalarWithSpans(
@@ -461,7 +471,7 @@ function parseMappingEntryFromLine(
       entryLine.lineNumber,
       valSpan.startOffset
     );
-    targetMap[rawKey] = parsedScalar.value;
+    targetMap[key] = parsedScalar.value;
 
     const scalarOffsetSpan = {
       startOffset: valSpan.startOffset,
@@ -470,7 +480,7 @@ function parseMappingEntryFromLine(
       endLine: entryLine.lineNumber,
     };
 
-    if (childPath.length === 1 && rawKey === "constraints") {
+    if (childPath.length === 1 && key === "constraints") {
       offsets.constraintsBlock = {
         startOffset: entryLine.lineStartOffset,
         endOffset: entryLine.lineEndOffset,
@@ -478,14 +488,14 @@ function parseMappingEntryFromLine(
         endLine: entryLine.lineNumber,
       };
       offsets.constraintItems.push(...parsedScalar.inlineItemSpans);
-    } else if (childPath.length === 1 && rawKey === "values") {
+    } else if (childPath.length === 1 && key === "values") {
       offsets.valuesBlock = {
         startOffset: entryLine.lineStartOffset,
         endOffset: entryLine.lineEndOffset,
         startLine: entryLine.lineNumber,
         endLine: entryLine.lineNumber,
       };
-    } else if (childPath.length === 1 && rawKey === "comments") {
+    } else if (childPath.length === 1 && key === "comments") {
       offsets.commentsBlock = {
         startOffset: entryLine.lineStartOffset,
         endOffset: entryLine.lineEndOffset,
@@ -496,12 +506,12 @@ function parseMappingEntryFromLine(
       const decId = childPath[1];
       const decOffsets = offsets.decisions[decId];
       if (decOffsets) {
-        if (rawKey === "status") {
+        if (key === "status") {
           decOffsets.status = scalarOffsetSpan;
           decOffsets.statusLineEndOffset = entryLine.lineEndOffset;
-        } else if (rawKey === "selected") {
+        } else if (key === "selected") {
           decOffsets.selected = scalarOffsetSpan;
-        } else if (rawKey === "rationale") {
+        } else if (key === "rationale") {
           decOffsets.rationale = scalarOffsetSpan;
         }
       }
@@ -512,7 +522,7 @@ function parseMappingEntryFromLine(
   const next = lines[state.index];
   if (!next || next.indent <= expectedIndent) {
     throw new Error(
-      `CRITICAL: Frontmatter line ${entryLine.lineNumber}: Key '${rawKey}:' has no value or nested block (use '{}' or '[]' if intentionally empty).`
+      `CRITICAL: Frontmatter line ${entryLine.lineNumber}: Key '${key}:' has no value or nested block (use '{}' or '[]' if intentionally empty).`
     );
   }
 
@@ -528,7 +538,7 @@ function parseMappingEntryFromLine(
     };
   }
 
-  targetMap[rawKey] = parseYamlBlock(
+  targetMap[key] = parseYamlBlock(
     rawSource,
     lines,
     state,
@@ -545,11 +555,11 @@ function parseMappingEntryFromLine(
     endLine: lastLine.lineNumber,
   };
 
-  if (childPath.length === 1 && rawKey === "decisions") {
+  if (childPath.length === 1 && key === "decisions") {
     offsets.decisionsBlock = blockSpan;
   } else if (childPath.length === 2 && childPath[0] === "decisions") {
     offsets.decisions[childPath[1]].block = blockSpan;
-  } else if (childPath.length === 3 && childPath[0] === "decisions" && rawKey === "selected") {
+  } else if (childPath.length === 3 && childPath[0] === "decisions" && key === "selected") {
     const decOffsets = offsets.decisions[childPath[1]];
     if (decOffsets) {
       const colonPos = textBaseOffset + colonIndex;
@@ -560,11 +570,11 @@ function parseMappingEntryFromLine(
         endLine: lastLine.lineNumber,
       };
     }
-  } else if (childPath.length === 1 && rawKey === "constraints") {
+  } else if (childPath.length === 1 && key === "constraints") {
     offsets.constraintsBlock = blockSpan;
-  } else if (childPath.length === 1 && rawKey === "values") {
+  } else if (childPath.length === 1 && key === "values") {
     offsets.valuesBlock = blockSpan;
-  } else if (childPath.length === 1 && rawKey === "comments") {
+  } else if (childPath.length === 1 && key === "comments") {
     offsets.commentsBlock = blockSpan;
   }
 }

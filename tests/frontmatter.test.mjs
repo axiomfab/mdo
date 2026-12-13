@@ -435,3 +435,99 @@ Body.
   );
 });
 
+test("parseMdoDocument & parseMdoDocumentWithOffsets — accepts quoted Boolean override keys ('true' / \"true\" / 'false' / \"false\") and rejects malformed/duplicate keys (issue #88)", () => {
+  const raw = `---
+title: "Quoted Boolean Keys"
+decisions:
+  enable_cache:
+    label: "Enable Cache"
+    type: boolean
+    status: open
+    selected: null
+    confidence:
+      "true": 75
+      'false': 25
+    options:
+      "true": # double-quoted override key
+        summary: "Use distributed Redis cache"
+        attributes:
+          cost: 20
+      "false":
+        summary: "Skip external cache"
+        attributes:
+          cost: 0
+  strict_tls:
+    label: "Strict TLS"
+    type: boolean
+    status: open
+    selected: true
+    confidence: { "true": 90, 'false': 10 }
+    options:
+      'true':
+        summary: "Require TLS 1.3"
+      'false':
+        summary: "Allow TLS 1.2 fallback"
+---
+
+Body.
+`;
+  const parsed = parseMdoDocumentWithOffsets(raw);
+  assert.deepEqual(parsed.metadata.decisions.enable_cache.confidence, { true: 75, false: 25 });
+  assert.equal(
+    parsed.metadata.decisions.enable_cache.options.true.summary,
+    "Use distributed Redis cache"
+  );
+  assert.equal(parsed.metadata.decisions.enable_cache.options.true.attributes.cost, 20);
+  assert.equal(
+    parsed.metadata.decisions.enable_cache.options.false.summary,
+    "Skip external cache"
+  );
+  assert.deepEqual(parsed.metadata.decisions.strict_tls.confidence, { true: 90, false: 10 });
+  assert.equal(parsed.metadata.decisions.strict_tls.options.true.summary, "Require TLS 1.3");
+  assert.equal(
+    parsed.metadata.decisions.strict_tls.options.false.summary,
+    "Allow TLS 1.2 fallback"
+  );
+
+  // Offsets still accurately locate decision fields
+  const selSpan = parsed.offsets.decisions.enable_cache.selected;
+  assert.ok(selSpan);
+  assert.equal(raw.slice(selSpan.startOffset, selSpan.endOffset), "null");
+
+  // Round-trip serialization remains deterministic
+  const roundtripped = parseMdoDocument(serializeMdoDocument(parsed.metadata, parsed.body));
+  assert.deepEqual(roundtripped.metadata, parsed.metadata);
+
+  // Failure path 1: duplicate key mixing quoted and bare forms
+  assert.throws(
+    () =>
+      parseMdoDocument(
+        '---\ntitle: "Dup"\noptions:\n  "true":\n    summary: "A"\n  true:\n    summary: "B"\n---\nBody'
+      ),
+    /Duplicate key 'true'/
+  );
+  assert.throws(
+    () => parseMdoDocument('---\ntitle: "DupInline"\nconfidence: { "true": 50, true: 50 }\n---\nBody'),
+    /Duplicate inline mapping key 'true'/
+  );
+
+  // Failure path 2: mismatched quotes, empty quotes, or whitespace inside quoted key
+  assert.throws(
+    () => parseMdoDocument('---\ntitle: "Bad"\noptions:\n  "true\':\n    summary: "A"\n---\nBody'),
+    /Invalid mapping key/
+  );
+  assert.throws(
+    () => parseMdoDocument('---\ntitle: "Bad"\noptions:\n  "":\n    summary: "A"\n---\nBody'),
+    /Invalid mapping key/
+  );
+  assert.throws(
+    () => parseMdoDocument('---\ntitle: "Bad"\noptions:\n  " true ":\n    summary: "A"\n---\nBody'),
+    /Invalid mapping key/
+  );
+  assert.throws(
+    () => parseMdoDocument('---\ntitle: "Bad"\nconfidence: { " true ": 50 }\n---\nBody'),
+    /Invalid inline mapping key/
+  );
+});
+
+
