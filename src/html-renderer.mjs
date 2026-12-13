@@ -3104,6 +3104,20 @@ function renderClientScript(initialPayload, browserRuntimeBundle, mcpAppRuntimeB
         if (unmat) { state.materializedSet.delete(unmat); closeDecisionMenu(); renderAll(); notifyHostSync(); return; }
       }
 
+      if (INITIAL.mcpAppMode && e && e.target && typeof e.target.closest === "function") {
+        const externalLink = e.target.closest("a[href]");
+        if (externalLink) {
+          const rawHref = typeof externalLink.getAttribute === "function"
+            ? String(externalLink.getAttribute("href") || "").trim()
+            : "";
+          if (/^(https?:\\/\\/|mailto:)/i.test(rawHref)) {
+            if (typeof e.preventDefault === "function") e.preventDefault();
+            openMcpExternalLink(rawHref);
+            return;
+          }
+        }
+      }
+
       if (!e.target.closest("#decision-menu") && state.openMenuDecisionId !== null) {
         closeDecisionMenu();
         renderAll();
@@ -3481,6 +3495,23 @@ function renderClientScript(initialPayload, browserRuntimeBundle, mcpAppRuntimeB
         return true;
       } catch (err) {
         showViewerFileError(err instanceof Error ? err.message : String(err));
+        return false;
+      }
+    }
+
+    async function openMcpExternalLink(url) {
+      if (!url || !mcpApp || !mcpConnected || typeof mcpApp.openLink !== "function") {
+        return false;
+      }
+      try {
+        const res = await mcpApp.openLink({ url });
+        if (res && res.isError) {
+          console.warn("[mdo] Host denied external link request:", url);
+          return false;
+        }
+        return true;
+      } catch (err) {
+        console.warn("[mdo] Failed to open external link:", err);
         return false;
       }
     }
