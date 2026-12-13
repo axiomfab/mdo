@@ -199,6 +199,22 @@ function mountMcpAppVm(html, extraWindow = {}) {
         fn({ target, preventDefault: () => {} });
       }
     },
+    dispatchLinkClick: (linkEl) => {
+      let prevented = false;
+      const target = {
+        closest: (sel) => (sel === "a[href]" ? linkEl : null),
+        getAttribute: () => null,
+      };
+      for (const fn of docListeners.get("click") || []) {
+        fn({
+          target,
+          preventDefault: () => {
+            prevented = true;
+          },
+        });
+      }
+      return { prevented };
+    },
   };
 }
 
@@ -1062,4 +1078,95 @@ test("MCP server — mdo_read_image in sidebar host_resource mode resolves neste
   }
 
   fs.rmSync(tmpDir, { recursive: true, force: true });
+});
+
+test("mcpAppMode VM — clicking external links delegates to mcpApp.openLink and ignores hash/relative links (issue #91)", async () => {
+  const sampleMdo = fs.readFileSync(path.resolve("examples/telemetry-engine.mdo"), "utf8");
+  const html = renderInteractiveHtml(sampleMdo, { mcpAppMode: true });
+
+  /** @type {Array<{ url: string }>} */
+  const openedLinks = [];
+  let nextOpenLinkResult = {};
+  let nextOpenLinkError = null;
+
+  const mockSdk = {
+    App: class MockApp {
+      constructor() {
+        this.ontoolinput = null;
+        this.ontoolresult = null;
+        this.ontoolcancelled = null;
+        this.onhostcontextchanged = null;
+      }
+      async connect() {}
+      getHostContext() {
+        return { theme: "dark" };
+      }
+      getHostCapabilities() {
+        return { openLinks: {} };
+      }
+      async openLink(params) {
+        openedLinks.push(params);
+        if (nextOpenLinkError) {
+          throw nextOpenLinkError;
+        }
+        return nextOpenLinkResult;
+      }
+    },
+    applyDocumentTheme: () => {},
+    applyHostStyleVariables: () => {},
+  };
+
+  const vmEnv = mountMcpAppVm(html, { __MDO_MCP_APP_SDK__: mockSdk });
+  await new Promise((r) => setImmediate(r));
+
+  const makeLink = (href) => ({
+    getAttribute: (name) => (name === "href" ? href : null),
+  });
+
+  // 1. https://, http://, and mailto: links call preventDefault() and mcpApp.openLink({ url })
+  const httpsClick = vmEnv.dispatchLinkClick(makeLink("https://example.com/docs?a=1#top"));
+  assert.equal(httpsClick.prevented, true);
+
+  const httpClick = vmEnv.dispatchLinkClick(makeLink("http://localhost:8080/health"));
+  assert.equal(httpClick.prevented, true);
+
+  const mailtoClick = vmEnv.dispatchLinkClick(makeLink("mailto:team@example.com"));
+  assert.equal(mailtoClick.prevented, true);
+
+  await new Promise((r) => setImmediate(r));
+  assert.deepEqual(
+    openedLinks.map((entry) => entry.url),
+    [
+      "https://example.com/docs?a=1#top",
+      "http://localhost:8080/health",
+      "mailto:team@example.com",
+    ]
+  );
+
+  // 2. In-document hash links and non-external links are left alone
+  const hashClick = vmEnv.dispatchLinkClick(makeLink("#architecture"));
+  assert.equal(hashClick.prevented, false);
+
+  const relClick = vmEnv.dispatchLinkClick(makeLink("docs/other.md"));
+  assert.equal(relClick.prevented, false);
+
+  const jsClick = vmEnv.dispatchLinkClick(makeLink("javascript:void(0)"));
+  assert.equal(jsClick.prevented, false);
+  assert.equal(openedLinks.length, 3);
+
+  // 3. Host denial ({ isError: true }) and rejection are handled gracefully
+  nextOpenLinkResult = { isError: true };
+  assert.equal(vmEnv.dispatchLinkClick(makeLink("https://denied.example.com")).prevented, true);
+  await new Promise((r) => setImmediate(r));
+
+  nextOpenLinkError = new Error("openLink failed");
+  assert.equal(vmEnv.dispatchLinkClick(makeLink("https://error.example.com")).prevented, true);
+  await new Promise((r) => setImmediate(r));
+  assert.equal(openedLinks.length, 5);
+
+  // 4. Non-mcpAppMode viewer does not intercept external link clicks
+  const standardHtml = renderInteractiveHtml(sampleMdo);
+  const standardVm = mountMcpAppVm(standardHtml);
+  const standardClick = standardVm.dispatchLinkClick(makeLink("https://example.com"));
+  assert.equal(standardClick.prevented, false);
 });
