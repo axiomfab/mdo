@@ -1,9 +1,47 @@
-<svg width="128" height="128" viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg">
-  <rect x="2" y="5" width="28" height="22" rx="4.5" stroke="#e2e8f0" stroke-width="2.1"/>
-  <path d="M6.5 21V11L10.5 16L14.5 11V21" stroke="#e2e8f0" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M20.5 12V20.5M20.5 20.5L17.8 17.8M20.5 20.5L23.2 17.8" stroke="#e2e8f0" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/>
-  <g transform="translate(26.5, 6.5)">
-    <circle cx="0" cy="0" r="5" fill="#181a1f"/>
-    <path d="M0 -3.4V3.4M-2.95 -1.7L2.95 1.7M-2.95 1.7L2.95 -1.7" stroke="#e5a93c" stroke-width="1.9" stroke-linecap="round"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" fill="none">
+  <defs>
+    <linearGradient id="mdoBg" x1="8" y1="8" x2="120" y2="120" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1f2532"/>
+      <stop offset="55%" stop-color="#141821"/>
+      <stop offset="100%" stop-color="#0c0f14"/>
+    </linearGradient>
+    <linearGradient id="mdoRim" x1="8" y1="8" x2="120" y2="120" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#7d879c" stop-opacity="0.75"/>
+      <stop offset="50%" stop-color="#303746" stop-opacity="0.7"/>
+      <stop offset="100%" stop-color="#e03a5e" stop-opacity="0.85"/>
+    </linearGradient>
+    <linearGradient id="mdoSlate" x1="22" y1="36" x2="96" y2="92" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#edf1f7"/>
+      <stop offset="55%" stop-color="#bcc5d6"/>
+      <stop offset="100%" stop-color="#8791a4"/>
+    </linearGradient>
+    <linearGradient id="mdoRed" x1="86" y1="24" x2="108" y2="48" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ff7090"/>
+      <stop offset="55%" stop-color="#e03a5e"/>
+      <stop offset="100%" stop-color="#a81236"/>
+    </linearGradient>
+    <radialGradient id="mdoGlow" cx="97" cy="37" r="22" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#e03a5e" stop-opacity="0.34"/>
+      <stop offset="100%" stop-color="#e03a5e" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+
+  <!-- Unified AxiomFab badge -->
+  <rect x="4" y="4" width="120" height="120" rx="28" fill="url(#mdoBg)" stroke="url(#mdoRim)" stroke-width="2.5"/>
+  <circle cx="97" cy="37" r="22" fill="url(#mdoGlow)"/>
+
+  <!-- Markdown document frame -->
+  <rect x="22" y="36" width="84" height="58" rx="12" fill="#c8d0de" fill-opacity="0.05" stroke="url(#mdoSlate)" stroke-width="5.5"/>
+
+  <!-- M glyph -->
+  <path d="M 35 78 V 52 L 47.5 66 L 60 52 V 78" stroke="url(#mdoSlate)" stroke-width="6.2" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <!-- Downward materialization arrow -->
+  <path d="M 80 52 V 77 M 80 77 L 70.5 67.5 M 80 77 L 89.5 67.5" stroke="url(#mdoSlate)" stroke-width="5.8" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <!-- Crimson decision-space spark -->
+  <g transform="translate(97, 37)">
+    <circle cx="0" cy="0" r="15.5" fill="#141821"/>
+    <path d="M 0 -10.5 V 10.5 M -9.1 -5.25 L 9.1 5.25 M -9.1 5.25 L 9.1 -5.25" stroke="url(#mdoRed)" stroke-width="5.4" stroke-linecap="round"/>
   </g>
 </svg>
