@@ -26,7 +26,13 @@ test("plugin bundle includes Antigravity 2.0 MCP App server and agent skill with
   assert.equal(manifest.name, "mdo");
   assert.equal(manifest.displayName, "MDO");
   assert.equal(manifest.logo, "assets/logo.svg");
-  assert.ok(fs.existsSync(path.join(pluginDir, "assets", "logo.svg")));
+  const logoPath = path.join(pluginDir, "assets", "logo.svg");
+  assert.ok(fs.existsSync(logoPath));
+  const logoSvg = fs.readFileSync(logoPath, "utf8");
+  assert.match(logoSvg, /viewBox="0 0 128 128"/);
+  assert.match(logoSvg, /id="mdoBg"/);
+  assert.match(logoSvg, /id="mdoRim"/);
+  assert.match(logoSvg, /id="mdoRed"/);
   assert.ok(mcpConfig.mcpServers.mdo);
   assert.ok(fs.existsSync(path.join(pluginDir, "mcp", "server.mjs")));
   assert.equal(fs.existsSync(path.join(pluginDir, "sidecars")), false);
