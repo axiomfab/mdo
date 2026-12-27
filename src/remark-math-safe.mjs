@@ -46,7 +46,8 @@ function isAsciiDigit(code) {
  * @returns {boolean}
  */
 function isWhitespaceOrEof(code) {
-  return code === null || code === 32 || code === 9 || markdownLineEnding(code);
+  // micromark encodes tabs as -2 (horizontal tab) followed by -1 (virtual spaces).
+  return code === null || code === 32 || code === 9 || code === -2 || code === -1 || markdownLineEnding(code);
 }
 
 /**
@@ -345,6 +346,20 @@ export function remarkMathSafe() {
 }
 
 /**
+ * Converts a numeric character reference to a string, substituting U+FFFD for
+ * values that `String.fromCodePoint` would reject (out of range) or that are
+ * not valid Unicode scalar values (NUL, surrogates).
+ * @param {number} cp
+ * @returns {string}
+ */
+function codePointToString(cp) {
+  if (!Number.isSafeInteger(cp) || cp <= 0 || cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff)) {
+    return "\uFFFD";
+  }
+  return String.fromCodePoint(cp);
+}
+
+/**
  * Decodes standard XML/HTML character references emitted by KaTeX MathML output.
  * @param {string} text
  * @returns {string}
@@ -354,13 +369,9 @@ function decodeXmlEntities(text) {
     return text;
   }
   return text.replace(/&(?:#x([0-9a-fA-F]+)|#([0-9]+)|([a-zA-Z]+));/g, (match, hex, dec, named) => {
-    if (hex) {
-      const cp = Number.parseInt(hex, 16);
-      return Number.isFinite(cp) ? String.fromCodePoint(cp) : match;
-    }
-    if (dec) {
-      const cp = Number.parseInt(dec, 10);
-      return Number.isFinite(cp) ? String.fromCodePoint(cp) : match;
+    if (hex || dec) {
+      const cp = hex ? Number.parseInt(hex, 16) : Number.parseInt(dec, 10);
+      return codePointToString(cp);
     }
     switch (named) {
       case "amp":

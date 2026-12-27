@@ -5,6 +5,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseMdoAst, compileToMarkdown, materializeDecisions } from "../src/compiler.mjs";
 import { renderMdastToHtml } from "../src/rehype-mdo.mjs";
+import { parseMathmlHtmlToHast } from "../src/remark-math-safe.mjs";
 import { renderInteractiveHtml } from "../src/html-renderer.mjs";
 import { spliceDecisionSelection } from "../src/persistence.mjs";
 
@@ -256,4 +257,23 @@ test("LaTeX math offline rendering — renderInteractiveHtml embeds MathML with 
   assert.doesNotMatch(html, /unpkg\.com/i);
   assert.doesNotMatch(html, /cdnjs\.cloudflare\.com/i);
   assert.doesNotMatch(html, /<link[^>]+rel="stylesheet"[^>]+https?:\/\//i);
+});
+
+test("MED-07: tabs adjacent to $ delimiters are whitespace and invalid code points decode to U+FFFD", () => {
+  const tabDoc = "---\ntitle: \"Tabs\"\nversion: \"0.1.0\"\ndecisions: {}\n---\n\nCosts $\t5 and $\t10 today.\n\nAlso $a\t$ and $b\t$ here.\n\nReal $x$ math.\n";
+  const parsed = parseMdoAst(tabDoc);
+  const mathNodes = [];
+  const walk = (node) => {
+    if (node.type === "inlineMath") mathNodes.push(node.value);
+    for (const child of node.children ?? []) walk(child);
+  };
+  walk(parsed.tree);
+  assert.deepEqual(mathNodes, ["x"]);
+
+  for (const ref of ["&#x110000;", "&#99999999999;", "&#xD800;", "&#0;"]) {
+    const nodes = parseMathmlHtmlToHast(`<mi>${ref}</mi>`);
+    assert.equal(JSON.stringify(nodes).includes("\uFFFD"), true, ref);
+  }
+  const ok = parseMathmlHtmlToHast("<mi>&#x3B1;&#946;</mi>");
+  assert.match(JSON.stringify(ok), /αβ/);
 });
