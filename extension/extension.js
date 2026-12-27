@@ -254,7 +254,12 @@ function readMarkdownPreviewConfig(vscode, resourceUri) {
   /** @type {{ fontFamily?: string, fontSize?: number, lineHeight?: number }} */
   const out = {};
   const fontFamily = cfg.get("fontFamily");
-  if (typeof fontFamily === "string" && fontFamily.trim() && !/[\r\n{};<>]/.test(fontFamily)) {
+  if (
+    typeof fontFamily === "string" &&
+    fontFamily.trim() &&
+    !/[\r\n{};<>\\]/.test(fontFamily) &&
+    !/\/\*|\*\//.test(fontFamily)
+  ) {
     out.fontFamily = fontFamily.trim();
   }
   const fontSize = cfg.get("fontSize");
