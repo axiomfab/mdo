@@ -257,6 +257,65 @@ function isRealPathInsideDir(rootDir, candidate) {
 }
 
 /**
+ * Checks whether an existing directory `candidateDir` is equal to or strictly inside `rootDir` (including after realpath resolution).
+ * @param {string} rootDir
+ * @param {string} candidateDir
+ * @returns {boolean}
+ */
+function isRealDirEqualOrInsideRoot(rootDir, candidateDir) {
+  const normRoot = normalizeResolvedPath(rootDir);
+  const normCandidate = normalizeResolvedPath(candidateDir);
+  if (normCandidate !== normRoot && !isPathInsideDir(normRoot, normCandidate)) {
+    return false;
+  }
+  try {
+    const realRoot = normalizeResolvedPath(fs.realpathSync(normRoot));
+    const realCandidate = normalizeResolvedPath(fs.realpathSync(normCandidate));
+    return realCandidate === realRoot || isPathInsideDir(realRoot, realCandidate);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Resolves the list of authorized workspace root directories from MCP client roots or `defaultDir`.
+ * @param {{ dataDir?: string | null, defaultDir?: string, clientRootDir?: string | null, clientRootDirs?: string[] }} [ctx={}]
+ * @returns {string[]}
+ */
+function getAuthorizedWorkspaceRoots(ctx = {}) {
+  /** @type {string[]} */
+  const roots = [];
+  const addRoot = /** @param {unknown} dir */ (dir) => {
+    if (typeof dir !== "string" || !dir.trim()) return;
+    const norm = normalizeResolvedPath(dir.trim());
+    if (!roots.includes(norm) && fs.existsSync(norm) && fs.statSync(norm).isDirectory()) {
+      roots.push(norm);
+    }
+  };
+  if (Array.isArray(ctx.clientRootDirs) && ctx.clientRootDirs.length > 0) {
+    for (const r of ctx.clientRootDirs) {
+      addRoot(r);
+    }
+  }
+  if (roots.length === 0) {
+    addRoot(ctx.clientRootDir);
+  }
+  if (roots.length === 0) {
+    addRoot(ctx.defaultDir);
+  }
+  if (roots.length === 0) {
+    const fallback =
+      typeof ctx.clientRootDir === "string" && ctx.clientRootDir.trim()
+        ? normalizeResolvedPath(ctx.clientRootDir.trim())
+        : typeof ctx.defaultDir === "string" && ctx.defaultDir.trim()
+          ? normalizeResolvedPath(ctx.defaultDir.trim())
+          : normalizeResolvedPath(process.cwd());
+    roots.push(fallback);
+  }
+  return roots;
+}
+
+/**
  * Validates and normalizes a relative local image path (stripping query/hash and decoding URI segments).
  * @param {string} rawSrc
  * @returns {{ relativePath: string, mimeType: string }}
@@ -302,29 +361,36 @@ export function normalizeRelativeImageSrc(rawSrc) {
 }
 
 /**
- * Resolves a validated directory from explicit `dirArg`, client MCP root, persisted state, or `defaultDir`.
+ * Resolves a validated directory from explicit `dirArg`, client MCP root, persisted state, or `defaultDir`,
+ * strictly enforcing realpath containment inside authorized workspace roots.
  * @param {string | undefined} dirArg
- * @param {{ dataDir?: string | null, defaultDir?: string, clientRootDir?: string | null }} ctx
+ * @param {{ dataDir?: string | null, defaultDir?: string, clientRootDir?: string | null, clientRootDirs?: string[] }} ctx
  * @returns {string}
  */
 export function resolveTargetDirectory(dirArg, ctx = {}) {
-  const fallbackBase =
-    typeof ctx.clientRootDir === "string" &&
-    ctx.clientRootDir.trim() &&
-    fs.existsSync(ctx.clientRootDir.trim()) &&
-    fs.statSync(ctx.clientRootDir.trim()).isDirectory()
-      ? normalizeResolvedPath(ctx.clientRootDir.trim())
-      : typeof ctx.defaultDir === "string" && ctx.defaultDir.trim()
-        ? normalizeResolvedPath(ctx.defaultDir.trim())
-        : normalizeResolvedPath(process.cwd());
+  const authorizedRoots = getAuthorizedWorkspaceRoots(ctx);
+  const fallbackBase = authorizedRoots[0];
 
   if (typeof dirArg === "string" && dirArg.trim()) {
     const normalized = normalizePathOrUri(dirArg);
     const resolved = path.isAbsolute(normalized)
       ? normalizeResolvedPath(normalized)
       : normalizeResolvedPath(path.resolve(fallbackBase, normalized));
+    const lexicallyAllowed = authorizedRoots.some(
+      (root) => resolved === root || isPathInsideDir(root, resolved)
+    );
+    if (!lexicallyAllowed) {
+      throw new Error(
+        `CRITICAL: Refusing to access directory outside workspace directory: ${dirArg}`
+      );
+    }
     if (!fs.existsSync(resolved) || !fs.statSync(resolved).isDirectory()) {
       throw new Error(`CRITICAL: Directory does not exist: ${resolved}`);
+    }
+    if (!authorizedRoots.some((root) => isRealDirEqualOrInsideRoot(root, resolved))) {
+      throw new Error(
+        `CRITICAL: Refusing to access directory outside workspace directory: ${dirArg}`
+      );
     }
     return resolved;
   }
@@ -342,7 +408,8 @@ export function resolveTargetDirectory(dirArg, ctx = {}) {
   if (
     persisted.lastDir &&
     fs.existsSync(persisted.lastDir) &&
-    fs.statSync(persisted.lastDir).isDirectory()
+    fs.statSync(persisted.lastDir).isDirectory() &&
+    authorizedRoots.some((root) => isRealDirEqualOrInsideRoot(root, persisted.lastDir))
   ) {
     return persisted.lastDir;
   }
@@ -355,14 +422,16 @@ export function resolveTargetDirectory(dirArg, ctx = {}) {
 
 /**
  * Resolves a target `.mdo` or `.opt.md` file path (absolute, `file://` URI, or relative to `dir`),
- * enforcing workspace containment for relative paths and validating extension + file existence.
+ * strictly enforcing realpath workspace containment across all path forms and validating extension + file existence.
  * @param {string} rawPath
  * @param {string | undefined} dirArg
- * @param {{ dataDir?: string | null, defaultDir?: string, clientRootDir?: string | null }} ctx
+ * @param {{ dataDir?: string | null, defaultDir?: string, clientRootDir?: string | null, clientRootDirs?: string[] }} ctx
  * @returns {{ dir: string, file: string, path: string, extension: ".mdo" | ".opt.md" }}
  */
 export function resolveMdoFileTarget(rawPath, dirArg, ctx = {}) {
   const normalizedInput = normalizePathOrUri(rawPath);
+  const authorizedRoots = getAuthorizedWorkspaceRoots(ctx);
+  const hasExplicitDir = typeof dirArg === "string" && Boolean(dirArg.trim());
   const baseDir = resolveTargetDirectory(dirArg, ctx);
 
   let candidate;
@@ -370,8 +439,20 @@ export function resolveMdoFileTarget(rawPath, dirArg, ctx = {}) {
 
   if (path.isAbsolute(normalizedInput)) {
     candidate = normalizeResolvedPath(normalizedInput);
-    if (!isPathInsideDir(baseDir, candidate)) {
-      effectiveDir = normalizeResolvedPath(path.dirname(candidate));
+    if (hasExplicitDir) {
+      if (!isPathInsideDir(baseDir, candidate)) {
+        throw new Error(
+          `CRITICAL: Refusing to access document outside workspace directory: ${rawPath}`
+        );
+      }
+    } else {
+      const matchedRoot = authorizedRoots.find((root) => isPathInsideDir(root, candidate));
+      if (!matchedRoot) {
+        throw new Error(
+          `CRITICAL: Refusing to access document outside workspace directory: ${rawPath}`
+        );
+      }
+      effectiveDir = matchedRoot;
     }
   } else {
     candidate = normalizeResolvedPath(path.resolve(baseDir, normalizedInput));
@@ -385,6 +466,15 @@ export function resolveMdoFileTarget(rawPath, dirArg, ctx = {}) {
   const extension = assertSupportedMdoPath(candidate);
   if (!fs.existsSync(candidate) || !fs.statSync(candidate).isFile()) {
     throw new Error(`CRITICAL: Target document file does not exist: ${candidate}`);
+  }
+
+  if (
+    !isRealPathInsideDir(effectiveDir, candidate) ||
+    !authorizedRoots.some((root) => isRealPathInsideDir(root, candidate))
+  ) {
+    throw new Error(
+      `CRITICAL: Refusing to access document outside workspace directory: ${rawPath}`
+    );
   }
 
   const rel = path.relative(effectiveDir, candidate).replace(/\\/g, "/");
@@ -741,14 +831,19 @@ function resolveImageSearchWorkspaces(requestedDir, ctx = {}) {
   if (typeof requestedDir === "string" && requestedDir.trim()) {
     return [resolveTargetDirectory(requestedDir, ctx)];
   }
+  const authorizedRoots = getAuthorizedWorkspaceRoots(ctx);
   /** @type {string[]} */
   const candidates = [];
-  const pushValidDir = (dir) => {
+  const pushAuthorizedDir = /** @param {unknown} dir */ (dir) => {
     if (typeof dir !== "string" || !dir.trim()) return;
     const normalized = normalizeResolvedPath(dir.trim());
     if (candidates.includes(normalized)) return;
     try {
-      if (fs.existsSync(normalized) && fs.statSync(normalized).isDirectory()) {
+      if (
+        fs.existsSync(normalized) &&
+        fs.statSync(normalized).isDirectory() &&
+        authorizedRoots.some((root) => isRealDirEqualOrInsideRoot(root, normalized))
+      ) {
         candidates.push(normalized);
       }
     } catch {
@@ -756,16 +851,12 @@ function resolveImageSearchWorkspaces(requestedDir, ctx = {}) {
     }
   };
 
-  if (Array.isArray(ctx.clientRootDirs)) {
-    for (const root of ctx.clientRootDirs) {
-      pushValidDir(root);
-    }
+  for (const root of authorizedRoots) {
+    pushAuthorizedDir(root);
   }
-  pushValidDir(ctx.clientRootDir);
-  pushValidDir(ctx.defaultDir);
 
   const persisted = readPersistedState(ctx.dataDir);
-  pushValidDir(persisted.lastDir);
+  pushAuthorizedDir(persisted.lastDir);
 
   if (candidates.length === 0) {
     return [resolveTargetDirectory(undefined, ctx)];

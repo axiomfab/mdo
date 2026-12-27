@@ -222,7 +222,7 @@ test("MCP server — registers ui://mdo/app.html resource, open_mdo entrypoints 
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "mdo-mcp-server-"));
   const wsDir = path.join(tmpDir, "workspace");
   const dataDir = path.join(tmpDir, "plugin-data");
-  const emptyDir = path.join(tmpDir, "empty");
+  const emptyDir = path.join(wsDir, "empty");
   fs.mkdirSync(path.join(wsDir, "docs"), { recursive: true });
   fs.mkdirSync(emptyDir, { recursive: true });
 
@@ -1258,3 +1258,85 @@ test("mcpAppMode VM — clicking external links delegates to mcpApp.openLink and
   const standardClick = standardVm.dispatchLinkClick(makeLink("https://example.com"));
   assert.equal(standardClick.prevented, false);
 });
+
+test("HIGH-02: MCP server strictly enforces realpath workspace containment across absolute paths, file:// URIs, dir args, symlinks, and mdo_read_image", async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "mdo-mcp-high02-"));
+  const wsDir = path.join(tmpDir, "workspace");
+  const outsideDir = path.join(tmpDir, "outside");
+  const dataDir = path.join(tmpDir, "data");
+  fs.mkdirSync(wsDir, { recursive: true });
+  fs.mkdirSync(outsideDir, { recursive: true });
+  fs.mkdirSync(dataDir, { recursive: true });
+
+  const sampleMdo = fs.readFileSync(path.resolve("examples/telemetry-engine.mdo"), "utf8");
+  const insideMdo = path.join(wsDir, "inside.mdo");
+  const outsideMdo = path.join(outsideDir, "secret.mdo");
+  const outsidePng = path.join(outsideDir, "secret.png");
+  fs.writeFileSync(insideMdo, sampleMdo, "utf8");
+  fs.writeFileSync(outsideMdo, sampleMdo, "utf8");
+  fs.writeFileSync(
+    outsidePng,
+    Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+      "base64"
+    )
+  );
+
+  // Symlink inside workspace pointing to outside .mdo and outside directory
+  const symlinkMdo = path.join(wsDir, "symlink-leak.mdo");
+  const symlinkDir = path.join(wsDir, "symlink-outside-dir");
+  fs.symlinkSync(outsideMdo, symlinkMdo);
+  fs.symlinkSync(outsideDir, symlinkDir);
+
+  // Pre-poison persisted state with outsideDir
+  writePersistedState(dataDir, { lastDir: outsideDir, lastFile: "secret.mdo" });
+
+  const { server } = createMdoMcpServer({ dataDir, defaultDir: wsDir });
+  const client = new Client({ name: "mdo-containment-client", version: "1.0.0" });
+  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+  await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
+
+  try {
+    // 1. Absolute path and file:// URI outside workspace are rejected across open_mdo, mdo_read_file, mdo_save_file
+    for (const badPath of [outsideMdo, pathToFileURL(outsideMdo).href, symlinkMdo]) {
+      const openRes = await client.callTool({ name: "open_mdo", arguments: { path: badPath } });
+      assert.equal(openRes.isError, true);
+      assert.match(openRes.content[0].text, /outside workspace directory/i);
+
+      const readRes = await client.callTool({ name: "mdo_read_file", arguments: { path: badPath } });
+      assert.equal(readRes.isError, true);
+      assert.match(readRes.content[0].text, /outside workspace directory/i);
+
+      const saveRes = await client.callTool({
+        name: "mdo_save_file",
+        arguments: { path: badPath, content: sampleMdo },
+      });
+      assert.equal(saveRes.isError, true);
+      assert.match(saveRes.content[0].text, /outside workspace directory/i);
+    }
+
+    // 2. Outside dir and symlinked outside dir are rejected
+    for (const badDir of [outsideDir, "../outside", symlinkDir]) {
+      const dirRes = await client.callTool({ name: "open_mdo", arguments: { dir: badDir } });
+      assert.equal(dirRes.isError, true);
+      assert.match(dirRes.content[0].text, /outside workspace directory/i);
+    }
+
+    // 3. Poisoned persisted.lastDir cannot be used by mdo_read_image to exfiltrate outsidePng
+    const imgRes = await client.callTool({
+      name: "mdo_read_image",
+      arguments: { src: "./secret.png", docFile: "secret.mdo" },
+    });
+    assert.equal(imgRes.isError, true);
+
+    // 4. Valid absolute path inside workspace still succeeds
+    const okRes = await client.callTool({ name: "open_mdo", arguments: { path: insideMdo } });
+    assert.equal(okRes.isError, undefined);
+    assert.equal(okRes.structuredContent.file, "inside.mdo");
+  } finally {
+    await client.close();
+    await server.close();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
