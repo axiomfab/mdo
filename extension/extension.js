@@ -1,3 +1,4 @@
+const crypto = require("node:crypto");
 const fs = require("node:fs");
 const path = require("node:path");
 const { pathToFileURL } = require("node:url");
@@ -57,11 +58,48 @@ function renderErrorHtml(message) {
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;");
+  const errorScriptInner = `
+    const vscode = acquireVsCodeApi();
+    function syncBodyTheme() {
+      if (!document.body || !document.documentElement) return;
+      const cls = document.body.className || "";
+      const isLight = cls.includes("vscode-light") || cls.includes("vscode-high-contrast-light");
+      const isHigh = cls.includes("vscode-high-contrast");
+      document.documentElement.dataset.theme = isLight ? "light" : "dark";
+      document.documentElement.dataset.contrast = isHigh ? "high" : "normal";
+    }
+    syncBodyTheme();
+    if (typeof MutationObserver !== "undefined" && document.body) {
+      new MutationObserver(syncBodyTheme).observe(document.body, { attributes: true, attributeFilter: ["class"] });
+    }
+    window.addEventListener("message", (event) => {
+      const msg = event && event.data;
+      if (msg && (msg.type === "theme-change" || msg.type === "themeChange")) {
+        const mode = (msg.payload && msg.payload.theme) || msg.theme || msg.mode;
+        if (mode === "light" || mode === "dark") document.documentElement.dataset.theme = mode;
+      }
+    });
+    document.getElementById("open-raw").addEventListener("click", () => vscode.postMessage({ type: "openSource" }));
+    document.addEventListener("keydown", (e) => {
+      const key = typeof e.key === "string" ? e.key.toLowerCase() : "";
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && key === "z") {
+        e.preventDefault();
+        vscode.postMessage({ type: "undo" });
+        return;
+      }
+      if (((e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey && key === "z") || (e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey && key === "y")) {
+        e.preventDefault();
+        vscode.postMessage({ type: "redo" });
+      }
+    });
+  `.replace(/\r\n/g, "\n");
+  const errorScriptSha256 = crypto.createHash("sha256").update(errorScriptInner, "utf8").digest("base64");
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-${errorScriptSha256}'; style-src 'unsafe-inline';" />
   <style>
     * { box-sizing: border-box; }
     body {
@@ -149,41 +187,7 @@ function renderErrorHtml(message) {
       <span class="mdo-state-hint">Press Ctrl+Z to undo the last edit.</span>
     </div>
   </div>
-  <script>
-    const vscode = acquireVsCodeApi();
-    function syncBodyTheme() {
-      if (!document.body || !document.documentElement) return;
-      const cls = document.body.className || "";
-      const isLight = cls.includes("vscode-light") || cls.includes("vscode-high-contrast-light");
-      const isHigh = cls.includes("vscode-high-contrast");
-      document.documentElement.dataset.theme = isLight ? "light" : "dark";
-      document.documentElement.dataset.contrast = isHigh ? "high" : "normal";
-    }
-    syncBodyTheme();
-    if (typeof MutationObserver !== "undefined" && document.body) {
-      new MutationObserver(syncBodyTheme).observe(document.body, { attributes: true, attributeFilter: ["class"] });
-    }
-    window.addEventListener("message", (event) => {
-      const msg = event && event.data;
-      if (msg && (msg.type === "theme-change" || msg.type === "themeChange")) {
-        const mode = (msg.payload && msg.payload.theme) || msg.theme || msg.mode;
-        if (mode === "light" || mode === "dark") document.documentElement.dataset.theme = mode;
-      }
-    });
-    document.getElementById("open-raw").addEventListener("click", () => vscode.postMessage({ type: "openSource" }));
-    document.addEventListener("keydown", (e) => {
-      const key = typeof e.key === "string" ? e.key.toLowerCase() : "";
-      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && key === "z") {
-        e.preventDefault();
-        vscode.postMessage({ type: "undo" });
-        return;
-      }
-      if (((e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey && key === "z") || (e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey && key === "y")) {
-        e.preventDefault();
-        vscode.postMessage({ type: "redo" });
-      }
-    });
-  </script>
+  <script>${errorScriptInner}</script>
 </body>
 </html>`;
 }
