@@ -5311,6 +5311,44 @@ export function resolveMdoSatState(metadata, overrides = {}) {
   // when satisfiable, no CNF or PB rule can be violated under `effectiveSelections`.
   const satCheck = solveSatAssignment(decisions, allConstraints, effectiveSelections);
 
+  // Populate `disabledOptions` for undecided choice/boolean decisions: an option is disabled when
+  // no valid completion exists with it selected under the current effective selections.
+  if (satCheck.satisfiable) {
+    /** @type {Array<{ sourceDecisionId: string, sourceOptionId: string }>} */
+    const fixedSources = [];
+    for (const srcId of decisionIds) {
+      const srcSel = effectiveSelections[srcId];
+      if (
+        typeof srcSel === "string" &&
+        !isNumericDecision(decisions[srcId]) &&
+        !isPermutationDecision(decisions[srcId])
+      ) {
+        fixedSources.push({ sourceDecisionId: srcId, sourceOptionId: srcSel });
+      }
+    }
+    for (const id of decisionIds) {
+      const dec = decisions[id];
+      if (isNumericDecision(dec) || isPermutationDecision(dec) || effectiveSelections[id] !== null) {
+        continue;
+      }
+      for (const optId of Object.keys(dec.options || {})) {
+        if (
+          satCheck.assignment &&
+          String(satCheck.assignment[id]) === optId
+        ) {
+          continue;
+        }
+        const probe = solveSatAssignment(decisions, allConstraints, {
+          ...effectiveSelections,
+          [id]: optId,
+        });
+        if (!probe.satisfiable) {
+          disabledOptions[id][optId] = fixedSources.filter((src) => src.sourceDecisionId !== id);
+        }
+      }
+    }
+  }
+
   if (!satCheck.satisfiable) {
     // Evaluate every compiled CNF rule symmetrically
     for (const rule of constraintRules) {

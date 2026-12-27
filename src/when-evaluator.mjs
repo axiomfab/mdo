@@ -2189,7 +2189,12 @@ function evaluateLinearBounds(linear, validMeta, effective, satResolved) {
     }
   }
 
-  if (multiDecTerms.length > 0 && pendingMax - pendingMin > 1e-11) {
+  // Per-decision bounds treat open decisions as independent; cross-decision global constraints
+  // (e.g. `!(a == mid && b == mid)`, `sum(cost) <= 60`) can make those extremes jointly infeasible.
+  const hasGlobalConstraints = Array.isArray(validMeta.constraints) && validMeta.constraints.length > 0;
+  const needsJointTightening =
+    multiDecTerms.length > 0 || (hasGlobalConstraints && singleDecTerms.size >= 2);
+  if (needsJointTightening && pendingMax - pendingMin > 1e-11) {
     const tightenedAll = tightenViaPbBinarySearch(
       allPendingTerms,
       pendingMin,
