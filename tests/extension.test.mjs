@@ -18,6 +18,7 @@ import { renderInteractiveHtml } from "../src/html-renderer.mjs";
 const require = createRequire(import.meta.url);
 const {
   activate,
+  escapeGlobPattern,
   readMarkdownPreviewConfig,
   renderErrorHtml,
   MdoCustomEditorProvider,
@@ -842,3 +843,68 @@ test("renderErrorHtml — binds to VS Code theme tokens, monochrome SVGs, and li
   assert.match(errHtml, /theme-change/);
 });
 
+
+test("MED-09: openSource falls back to active tab, watcher globs are escaped, and save failures are surfaced", async () => {
+  // 1. Command Palette invocation while the custom editor is focused (no activeTextEditor)
+  const commands = new Map();
+  const openWithCalls = [];
+  const tabUri = { scheme: "file", fsPath: "/tmp/doc.mdo", toString: () => "file:///tmp/doc.mdo" };
+  const fakeVscode = {
+    window: {
+      registerCustomEditorProvider: () => ({ dispose() {} }),
+      activeTextEditor: undefined,
+      tabGroups: { activeTabGroup: { activeTab: { input: { uri: tabUri, viewType: "mdo.editor" } } } },
+    },
+    commands: {
+      registerCommand: (name, fn) => {
+        commands.set(name, fn);
+        return { dispose() {} };
+      },
+      executeCommand: async (...args) => {
+        openWithCalls.push(args);
+      },
+    },
+    workspace: {},
+  };
+  activate({ subscriptions: [], extensionPath: path.resolve("extension") }, fakeVscode);
+  await commands.get("mdo.openSource")(undefined);
+  assert.deepEqual(openWithCalls, [["vscode.openWith", tabUri, "default"]]);
+
+  // 2. Glob metacharacters in file names are matched literally
+  assert.equal(escapeGlobPattern("rfc-[draft].mdo"), "rfc-[[]draft[]].mdo");
+  assert.equal(escapeGlobPattern("plan-{v2}*?.mdo"), "plan-[{]v2[}][*][?].mdo");
+  assert.equal(escapeGlobPattern("plain.mdo"), "plain.mdo");
+
+  const harness = createMockVscodeHarness(path.resolve("examples/rfc-[draft].mdo"), EDITOR_SAMPLE_MDO);
+  const errors = [];
+  harness.vscodeApi.window.showErrorMessage = async (msg) => {
+    errors.push(msg);
+  };
+  let patternSeen = null;
+  const origWatcher = harness.vscodeApi.workspace.createFileSystemWatcher;
+  harness.vscodeApi.workspace.createFileSystemWatcher = (pattern) => {
+    patternSeen = pattern;
+    return origWatcher(pattern);
+  };
+  harness.document.save = async () => {
+    throw new Error("EACCES: permission denied");
+  };
+  const provider = new MdoCustomEditorProvider(
+    { extensionPath: path.resolve("extension") },
+    {
+      vscodeApi: harness.vscodeApi,
+      moduleLoader: async () => ({ parseMdoAst, renderInteractiveHtml }),
+      readDiskFile: async () => harness.getDiskText(),
+      undoSaveDelayMs: 10,
+    }
+  );
+  await provider.resolveCustomTextEditor(harness.document, harness.webviewPanel);
+  assert.equal(patternSeen.pattern, "rfc-[[]draft[]].mdo");
+
+  // 3. document.save() failure is reported to the user; the edit stays applied in the buffer
+  const edited = EDITOR_SAMPLE_MDO.replace('selected: "cpp"', 'selected: "python"');
+  await harness.sendFromWebview({ type: "syncDocument", content: edited });
+  assert.equal(harness.getDocText(), edited);
+  assert.equal(errors.length, 1);
+  assert.match(errors[0], /Failed to save rfc-\[draft\]\.mdo to disk: EACCES: permission denied/);
+});
