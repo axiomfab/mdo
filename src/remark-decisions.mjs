@@ -303,6 +303,13 @@ function scanSegments(value, basePoint, mode) {
       }
     }
 
+    // Skip HTML comments (`<!-- ... -->`) so commented-out MDO tags are left untouched.
+    if (value.startsWith("<!--", cursor)) {
+      const closeIdx = value.indexOf("-->", cursor + 4);
+      cursor = closeIdx !== -1 ? closeIdx + 3 : value.length;
+      continue;
+    }
+
     if (value[cursor] === "<") {
       const candidate = value.slice(cursor);
       const tagStartMatch = /^<(\/?)(Decision|Choice|When|Constraint|Value|Permutation|Item)\b/.exec(candidate);
@@ -644,6 +651,10 @@ function expandChildNode(child, isBlockContainer, rawSource) {
 
   const blockHtmlMode = isBlockContainer && child.type === "html";
   const segments = scanSegments(child.value, child.position.start, { blockHtmlMode });
+  if (!segments.some((seg) => seg.kind === "tag")) {
+    // Only skip-zone content (HTML comments, code, math) matched the hint: keep the node verbatim.
+    return [child];
+  }
   /** @type {ExpandedChild[]} */
   const expanded = [];
 
