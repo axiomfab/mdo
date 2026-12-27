@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * Strict schema validation and cross-decision boolean/SAT constraint solver for .mdo and .opt.md.
  */
@@ -1226,6 +1227,7 @@ export function validateMdoMetadata(rawMetadata) {
       if (typeof c.text !== "string" || !c.text.trim()) {
         throw new TypeError(`CRITICAL: metadata.comments[${i}].text must be a non-empty string.`);
       }
+      /** @type {{ id: string, target: string, text: string, quote?: string, author?: string, resolved: boolean, created_at?: string }} */
       const entry = {
         id: c.id.trim(),
         target: c.target.trim(),
@@ -1252,7 +1254,7 @@ export function validateMdoMetadata(rawMetadata) {
 /**
  * Resolves effective selections, SAT implications, symmetric lock-aware conflicts, and completions.
  * @param {ValidatedMdoMetadata} metadata
- * @param {Record<string, string | number | boolean | string[] | null>} [overrides={}]
+ * @param {Record<string, import("./ast-types.d.ts").MdoSelectionInput>} [overrides={}]
  * @returns {ResolvedDecisionState}
  */
 export function resolveDecisionState(metadata, overrides = {}) {
