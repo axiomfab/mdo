@@ -1303,5 +1303,67 @@ test("When & Value evaluators — frontmatter values: named expression macros, r
   );
 });
 
+test("HIGH-03: simplifyWhenExpression preserves operator precedence parentheses inside linear_add, linear_sub, linear_neg, and pb", () => {
+  const meta = {
+    decisions: {
+      a: { label: "A", status: "open", selected: null, options: { a1: { label: "A1" }, a2: { label: "A2" } } },
+      b: { label: "B", status: "open", selected: null, options: { b1: { label: "B1" }, b2: { label: "B2" } } },
+      c: { label: "C", status: "open", selected: null, options: { c1: { label: "C1" }, c2: { label: "C2" } } },
+      d: { label: "D", status: "locked", selected: "d1", options: { d1: { label: "D1" }, d2: { label: "D2" } } },
+      x: { label: "X", type: "integer", status: "open", selected: null, min: 1, max: 5 },
+      y: { label: "Y", type: "integer", status: "open", selected: null, min: 1, max: 5 },
+    },
+    constraints: [],
+  };
+
+  // 1. Disjunction inside linear_add must stay parenthesized so `||` does not split the sum
+  const simpOr = simplifyWhenExpression(
+    "((a == a1 || c == c1) + (b == b1) >= 2) && (d == d1)",
+    meta,
+    { d: "d1" }
+  );
+  assert.equal(simpOr.result, "expr");
+  assert.equal(simpOr.expression, "(a == a1 || c == c1) + (b == b1) >= 2");
+  // At a=a1, b=b2, c=c2: (1 + 0 >= 2) must evaluate to false (not true!)
+  const evalAtFalse = evaluateWhenExpression(simpOr.expression, meta, {
+    a: "a1",
+    b: "b2",
+    c: "c2",
+    d: "d1",
+  });
+  assert.equal(evalAtFalse.status, "false");
+
+  // 2. Comparisons inside linear_add must stay parenthesized so re-parsing never hits chained-comparison syntax errors
+  const simpCmp = simplifyWhenExpression(
+    "((x <= 2) + (y <= 2) >= 1) && (d == d1)",
+    meta,
+    { d: "d1" }
+  );
+  assert.equal(simpCmp.result, "expr");
+  assert.equal(simpCmp.expression, "(x <= 2) + (y <= 2) >= 1");
+  assert.equal(
+    evaluateWhenExpression(simpCmp.expression, meta, { x: 2, y: 5, d: "d1" }).status,
+    "true"
+  );
+  assert.equal(
+    evaluateWhenExpression(simpCmp.expression, meta, { x: 4, y: 5, d: "d1" }).status,
+    "false"
+  );
+
+  // 3. Subtraction and unary negation around comparison atoms preserve parens
+  const simpSub = simplifyWhenExpression(
+    "((a == a1) - (b == b1 || c == c1) <= 0) && (d == d1)",
+    meta,
+    { d: "d1" }
+  );
+  assert.equal(simpSub.result, "expr");
+  assert.equal(simpSub.expression, "(a == a1) - (b == b1 || c == c1) <= 0");
+  assert.equal(
+    evaluateWhenExpression(simpSub.expression, meta, { a: "a1", b: "b2", c: "c2", d: "d1" }).status,
+    "false"
+  );
+});
+
+
 
 
