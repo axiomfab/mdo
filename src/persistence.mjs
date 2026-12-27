@@ -560,23 +560,6 @@ export function spliceCommentsUpdate(rawSource, comments, parsedAst) {
 }
 
 /**
- * Checks whether a constraint expression references at least one materialized decision ID.
- * @param {string} expr
- * @param {ValidatedMdoMetadata} metadata
- * @param {Set<string>} targetSet
- * @returns {boolean}
- */
-function constraintReferencesMaterializedDecision(expr, metadata, targetSet) {
-  const ast = parseConstraintExpr(expr, metadata.decisions, metadata.values);
-  for (const id of collectConstraintDecisionIds(ast)) {
-    if (targetSet.has(id)) {
-      return true;
-    }
-  }
-  return false;
-}
-
-/**
  * Expands a single-tag deletion span to consume its own whole-line indentation and single newline
  * when the tag stands alone on a line, bounded strictly by `[minFloor, maxCeiling]`.
  * @param {string} rawSource
@@ -860,15 +843,36 @@ function collectBodyMaterializationEdits(
     }
 
     if (child.type === "constraint") {
-      if (child.source === "body" && constraintReferencesMaterializedDecision(child.expression, metadata, targetSet)) {
+      if (child.source === "body") {
         const startOffset = child.position?.start?.offset;
         const endOffset = child.position?.end?.offset;
         if (typeof startOffset !== "number" || typeof endOffset !== "number") {
           throw new Error("CRITICAL: Body ConstraintNode is missing exact source offsets.");
         }
-        const span = computeLineAwareRemovalSpan(rawSource, startOffset, endOffset, cursorFloor, nextCeiling);
-        bodyEdits.push({ startOffset: span.startOffset, endOffset: span.endOffset, newText: "" });
-        cursorFloor = Math.max(cursorFloor, span.endOffset);
+        if (isFullyMaterialized) {
+          const span = computeLineAwareRemovalSpan(rawSource, startOffset, endOffset, cursorFloor, nextCeiling);
+          bodyEdits.push({ startOffset: span.startOffset, endOffset: span.endOffset, newText: "" });
+          cursorFloor = Math.max(cursorFloor, span.endOffset);
+          continue;
+        }
+        const co = simplifyWhenExpression(child.expression, metadata, fixedForMaterialization);
+        if (co.result === "false") {
+          throw new Error(
+            `CRITICAL: Cannot materialize decisions because constraint '${child.expression}' becomes unsatisfiable.`
+          );
+        }
+        if (co.result === "true") {
+          const span = computeLineAwareRemovalSpan(rawSource, startOffset, endOffset, cursorFloor, nextCeiling);
+          bodyEdits.push({ startOffset: span.startOffset, endOffset: span.endOffset, newText: "" });
+          cursorFloor = Math.max(cursorFloor, span.endOffset);
+        } else if (co.result === "expr" && typeof co.expression === "string") {
+          bodyEdits.push({
+            startOffset,
+            endOffset,
+            newText: `<Constraint expr="${co.expression}" />`,
+          });
+          cursorFloor = Math.max(cursorFloor, endOffset);
+        }
       }
       continue;
     }
@@ -1465,6 +1469,14 @@ export function spliceMaterializeDecisions(rawSource, options = {}) {
   const edits = [];
   const eol = frontmatterOffsets.eol;
 
+  /** @type {Record<string, string | number | string[] | null>} */
+  const fixedForMaterialization = {};
+  for (const id of allIds) {
+    fixedForMaterialization[id] = targetSet.has(id)
+      ? (resolved.effectiveSelections[id] ?? null)
+      : null;
+  }
+
   if (isFullyMaterialized) {
     let stripEnd = frontmatterOffsets.bodyStartOffset;
     while (
@@ -1510,18 +1522,35 @@ export function spliceMaterializeDecisions(rawSource, options = {}) {
     }
 
     const constraintsBlock = frontmatterOffsets.constraintsBlock;
-    if (constraintsBlock && metadata.constraints.length > 0) {
-      /** @type {Array<{ expr: string, index: number, drop: boolean }>} */
-      const fmEvaluations = metadata.constraints.map((expr, index) => ({
-        expr,
-        index,
-        drop: constraintReferencesMaterializedDecision(expr, metadata, targetSet),
-      }));
-      const kept = fmEvaluations.filter((item) => !item.drop);
-      const dropped = fmEvaluations.filter((item) => item.drop);
+    const fmAstEntries = Array.isArray(constraintGraph?.astNodes)
+      ? constraintGraph.astNodes.filter((n) => n.source === "frontmatter")
+      : [];
+    const fmConstraints =
+      fmAstEntries.length > 0
+        ? fmAstEntries.map((n) => n.expression)
+        : metadata.constraints;
+    if (constraintsBlock && fmConstraints.length > 0) {
+      /** @type {Array<{ expr: string, nextExpr: string | null, index: number, action: "keep" | "replace" | "drop" }>} */
+      const fmEvaluations = fmConstraints.map((expr, index) => {
+        const co = simplifyWhenExpression(expr, metadata, fixedForMaterialization);
+        if (co.result === "false") {
+          throw new Error(
+            `CRITICAL: Cannot materialize decisions because constraint '${expr}' becomes unsatisfiable.`
+          );
+        }
+        if (co.result === "true") {
+          return { expr, nextExpr: null, index, action: "drop" };
+        }
+        if (co.result === "expr" && typeof co.expression === "string") {
+          return { expr, nextExpr: co.expression, index, action: "replace" };
+        }
+        return { expr, nextExpr: expr, index, action: "keep" };
+      });
+      const surviving = fmEvaluations.filter((item) => item.action !== "drop");
+      const modified = fmEvaluations.filter((item) => item.action !== "keep");
 
-      if (dropped.length > 0) {
-        if (kept.length === 0) {
+      if (modified.length > 0) {
+        if (surviving.length === 0) {
           edits.push({
             startOffset: constraintsBlock.startOffset,
             endOffset: constraintsBlock.endOffset,
@@ -1529,7 +1558,7 @@ export function spliceMaterializeDecisions(rawSource, options = {}) {
           });
         } else {
           const allMultiline =
-            frontmatterOffsets.constraintItems.length === metadata.constraints.length &&
+            frontmatterOffsets.constraintItems.length === fmConstraints.length &&
             frontmatterOffsets.constraintItems.every((span) => rawSource[span.startOffset] !== "[");
           const isLineLevelList =
             allMultiline &&
@@ -1540,18 +1569,34 @@ export function spliceMaterializeDecisions(rawSource, options = {}) {
             );
 
           if (isLineLevelList) {
-            for (const item of dropped) {
+            for (const item of modified) {
               const span = frontmatterOffsets.constraintItems[item.index];
-              edits.push({
-                startOffset: span.startOffset,
-                endOffset: span.endOffset,
-                newText: "",
-              });
+              if (item.action === "drop") {
+                edits.push({
+                  startOffset: span.startOffset,
+                  endOffset: span.endOffset,
+                  newText: "",
+                });
+              } else if (item.action === "replace" && typeof item.nextExpr === "string") {
+                const rawItem = rawSource.slice(span.startOffset, span.endOffset);
+                const indentMatch = /^[ \t]*/.exec(rawItem);
+                const indent = indentMatch ? indentMatch[0] : "  ";
+                const trailingEol = rawItem.endsWith("\r\n")
+                  ? "\r\n"
+                  : rawItem.endsWith("\n")
+                    ? "\n"
+                    : "";
+                edits.push({
+                  startOffset: span.startOffset,
+                  endOffset: span.endOffset,
+                  newText: `${indent}- ${JSON.stringify(item.nextExpr)}${trailingEol}`,
+                });
+              }
             }
           } else {
             const replacement =
               `constraints:${eol}` +
-              kept.map((item) => `  - ${JSON.stringify(item.expr)}`).join(eol) +
+              surviving.map((item) => `  - ${JSON.stringify(item.nextExpr ?? item.expr)}`).join(eol) +
               eol;
             edits.push({
               startOffset: constraintsBlock.startOffset,
@@ -1565,13 +1610,6 @@ export function spliceMaterializeDecisions(rawSource, options = {}) {
 
     const valuesBlock = frontmatterOffsets.valuesBlock;
     if (valuesBlock && metadata.values && Object.keys(metadata.values).length > 0) {
-      /** @type {Record<string, string | number | string[] | null>} */
-      const fixedForValues = {};
-      for (const id of allIds) {
-        fixedForValues[id] = targetSet.has(id)
-          ? (resolved.effectiveSelections[id] ?? null)
-          : null;
-      }
       let anyValueTouched = false;
       /** @type {Array<[string, string]>} */
       const nextValueEntries = [];
@@ -1584,7 +1622,7 @@ export function spliceMaterializeDecisions(rawSource, options = {}) {
           continue;
         }
         anyValueTouched = true;
-        const simplified = simplifyNamedValueExpression(valExpr, metadata, fixedForValues, valId);
+        const simplified = simplifyNamedValueExpression(valExpr, metadata, fixedForMaterialization, valId);
         if (simplified.result === "expr" && typeof simplified.expression === "string") {
           nextValueEntries.push([valId, simplified.expression]);
         }
@@ -1612,13 +1650,6 @@ export function spliceMaterializeDecisions(rawSource, options = {}) {
   }
 
   if (targetSet.size > 0) {
-    /** @type {Record<string, string | number | string[] | null>} */
-    const fixedForMaterialization = {};
-    for (const id of allIds) {
-      fixedForMaterialization[id] = targetSet.has(id)
-        ? (resolved.effectiveSelections[id] ?? null)
-        : null;
-    }
     collectBodyMaterializationEdits(
       rawSource,
       tree.children,

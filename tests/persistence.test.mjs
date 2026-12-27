@@ -935,4 +935,110 @@ test("spliceMaterializeDecisions — cyclic permutation Choice loop closure, par
   );
 });
 
+test("CRIT-02: spliceMaterializeDecisions cofactors cross-decision constraints instead of deleting them", () => {
+  const src = [
+    "---",
+    'title: "Cross-Decision Constraint Cofactoring"',
+    "decisions:",
+    "  lang:",
+    '    label: "Language"',
+    "    status: locked",
+    "    selected: cpp",
+    "    options:",
+    "      cpp:",
+    '        label: "C++20"',
+    "        attributes:",
+    "          cost: 120",
+    "      python:",
+    '        label: "Python"',
+    "        attributes:",
+    "          cost: 40",
+    "  store:",
+    '    label: "Store"',
+    "    status: open",
+    "    selected: null",
+    "    options:",
+    "      rocksdb:",
+    '        label: "RocksDB"',
+    "        attributes:",
+    "          cost: 50",
+    "      postgres:",
+    '        label: "Postgres"',
+    "        attributes:",
+    "          cost: 30",
+    "      duckdb:",
+    '        label: "DuckDB"',
+    "        attributes:",
+    "          cost: 25",
+    "      sqlite:",
+    '        label: "SQLite"',
+    "        attributes:",
+    "          cost: 15",
+    "  replicas:",
+    '    label: "Replicas"',
+    "    type: integer",
+    "    status: locked",
+    "    selected: 6",
+    "    min: 1",
+    "    max: 8",
+    "  workers:",
+    '    label: "Workers"',
+    "    type: integer",
+    "    status: open",
+    "    selected: null",
+    "    min: 1",
+    "    max: 8",
+    "constraints:",
+    "  # Keep YAML comment above constraints",
+    '  - "lang == cpp => store != sqlite"',
+    '  - "sum(cost) <= 160"',
+    '  - "lang == python => store == sqlite"',
+    "---",
+    "",
+    'Using <Decision id="lang" />, <Decision id="store" />, <Decision id="replicas" />, <Decision id="workers" />.',
+    "",
+    '<Constraint expr="replicas + workers <= 8" />',
+    "",
+  ].join("\n");
+
+  const partial = spliceMaterializeDecisions(src, {
+    parsedAst: parseMdoAst(src),
+    onlyLocked: true,
+  });
+  assert.equal(partial.isFullyMaterialized, false);
+  // Tautological constraint `lang == python => store == sqlite` (false => ...) is dropped,
+  // while residual constraints on `store` and `workers` are cofactored and preserved!
+  assert.match(partial.output, /# Keep YAML comment above constraints/);
+  assert.match(partial.output, /- "store != sqlite"/);
+  assert.match(partial.output, /- "120 \+ store\.cost <= 160"/);
+  assert.doesNotMatch(partial.output, /lang == python/);
+  assert.match(partial.output, /<Constraint expr="6 \+ workers <= 8" \/>/);
+
+  const reparsed = parseMdoAst(partial.output);
+  assert.equal(reparsed.constraintGraph.resolved.isSatisfiable, true);
+  assert.equal(reparsed.metadata.decisions.store.selected, null);
+  assert.equal(
+    parseMdoAst(partial.output, { overrides: { store: "sqlite" } }).constraintGraph.resolved.isSatisfiable,
+    false
+  );
+  assert.equal(
+    parseMdoAst(partial.output, { overrides: { store: "rocksdb" } }).constraintGraph.resolved.isSatisfiable,
+    false
+  );
+  assert.equal(
+    parseMdoAst(partial.output, { overrides: { store: "postgres" } }).constraintGraph.resolved.isSatisfiable,
+    true
+  );
+  assert.equal(
+    parseMdoAst(partial.output, { overrides: { store: "duckdb" } }).constraintGraph.resolved.isSatisfiable,
+    true
+  );
+  assert.deepEqual(reparsed.constraintGraph.resolved.numericBounds?.workers, {
+    min: 1,
+    max: 2,
+    viableValues: [1, 2],
+  });
+});
+
+
 

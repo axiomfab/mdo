@@ -519,15 +519,27 @@ export function analyzeWhenBranchGroup(expressions, metadata, selections) {
 }
 
 /**
- * Checks whether any decision atom or numeric variable inside `node` resolves under `resolveAtom` / `resolveNum`.
+ * Checks whether any decision atom, numeric variable, permutation item attribute, or `sum(attr)` contributor
+ * inside `node` resolves under `resolveAtom` / `resolveNum` / `fixedCtx`.
  * @param {Record<string, unknown>} node
  * @param {(decisionId: string, optionId: string) => boolean | null} resolveAtom
  * @param {(decisionId: string) => number | null} [resolveNum]
+ * @param {{ isDecisionFixed?: (decisionId: string) => boolean, hasFixedAttrContributor?: (attrName: string) => boolean }} [fixedCtx]
  * @returns {boolean}
  */
-function hasAnyResolvedAtom(node, resolveAtom, resolveNum = () => null) {
+function hasAnyResolvedAtom(node, resolveAtom, resolveNum = () => null, fixedCtx) {
   if (!isPlainObject(node)) {
     return false;
+  }
+  if (isPlainObject(node.orderMeta) && fixedCtx?.isDecisionFixed?.(String(node.orderMeta.decisionId))) {
+    return true;
+  }
+  if (
+    isPlainObject(node.attrMeta) &&
+    node.attrMeta.kind === "attr_sum" &&
+    fixedCtx?.hasFixedAttrContributor?.(String(node.attrMeta.attribute))
+  ) {
+    return true;
   }
   if (node.type === "perm_transition") {
     return resolveAtom(String(node.auxVar), "true") !== null;
@@ -539,11 +551,11 @@ function hasAnyResolvedAtom(node, resolveAtom, resolveNum = () => null) {
     return resolveNum(String(node.decisionId)) !== null;
   }
   if (node.type === "not" || node.type === "linear_neg") {
-    return hasAnyResolvedAtom(/** @type {Record<string, unknown>} */ (node.child), resolveAtom, resolveNum);
+    return hasAnyResolvedAtom(/** @type {Record<string, unknown>} */ (node.child), resolveAtom, resolveNum, fixedCtx);
   }
   return (
-    hasAnyResolvedAtom(/** @type {Record<string, unknown>} */ (node.left), resolveAtom, resolveNum) ||
-    hasAnyResolvedAtom(/** @type {Record<string, unknown>} */ (node.right), resolveAtom, resolveNum)
+    hasAnyResolvedAtom(/** @type {Record<string, unknown>} */ (node.left), resolveAtom, resolveNum, fixedCtx) ||
+    hasAnyResolvedAtom(/** @type {Record<string, unknown>} */ (node.right), resolveAtom, resolveNum, fixedCtx)
   );
 }
 
@@ -554,15 +566,25 @@ function hasAnyResolvedAtom(node, resolveAtom, resolveNum = () => null) {
  * @param {(decisionId: string, optionId: string) => boolean | null} resolveAtom
  * @param {(decisionId: string) => number | null} [resolveNum]
  * @param {boolean} [preserveValueMacros=false]
+ * @param {{ isDecisionFixed?: (decisionId: string) => boolean, hasFixedAttrContributor?: (attrName: string) => boolean }} [fixedCtx]
  * @returns {Record<string, unknown>}
  */
-function simplifyAstWithAtomResolver(node, resolveAtom, resolveNum = () => null, preserveValueMacros = false) {
+function simplifyAstWithAtomResolver(
+  node,
+  resolveAtom,
+  resolveNum = () => null,
+  preserveValueMacros = false,
+  fixedCtx
+) {
   if (node.type === "perm_transition") {
     const val = resolveAtom(String(node.auxVar), "true");
     return typeof val === "boolean" ? { type: "const", value: val } : node;
   }
   if (isPlainObject(node.orderMeta)) {
     if (node.orderMeta.kind === "item_attr") {
+      if (fixedCtx?.isDecisionFixed?.(String(node.orderMeta.decisionId))) {
+        return { type: "number", value: Number(node.value), raw: String(node.value) };
+      }
       return node;
     }
     if (node.orderMeta.kind === "item_pos") {
@@ -581,12 +603,16 @@ function simplifyAstWithAtomResolver(node, resolveAtom, resolveNum = () => null,
       const leftSimp = simplifyAstWithAtomResolver(
         /** @type {Record<string, unknown>} */ (node.left),
         resolveAtom,
-        resolveNum
+        resolveNum,
+        preserveValueMacros,
+        fixedCtx
       );
       const rightSimp = simplifyAstWithAtomResolver(
         /** @type {Record<string, unknown>} */ (node.right),
         resolveAtom,
-        resolveNum
+        resolveNum,
+        preserveValueMacros,
+        fixedCtx
       );
       if (leftSimp.type === "number" && rightSimp.type === "number") {
         const lv = Number(leftSimp.value);
@@ -601,20 +627,24 @@ function simplifyAstWithAtomResolver(node, resolveAtom, resolveNum = () => null,
     }
   }
   if (isPlainObject(node.valueMeta)) {
-    if (!hasAnyResolvedAtom(node, resolveAtom, resolveNum)) {
+    if (!hasAnyResolvedAtom(node, resolveAtom, resolveNum, fixedCtx)) {
       return node;
     }
     if (preserveValueMacros) {
       const { valueMeta: _ignored, ...innerNode } = node;
-      const innerSimplified = simplifyAstWithAtomResolver(innerNode, resolveAtom, resolveNum, false);
+      const innerSimplified = simplifyAstWithAtomResolver(innerNode, resolveAtom, resolveNum, false, fixedCtx);
       if (innerSimplified.type === "const" || innerSimplified.type === "number") {
         return innerSimplified;
       }
       return node;
     }
   }
-  if (isPlainObject(node.attrMeta) && !hasAnyResolvedAtom(node, resolveAtom, resolveNum)) {
-    return node;
+  if (isPlainObject(node.attrMeta)) {
+    if (!hasAnyResolvedAtom(node, resolveAtom, resolveNum, fixedCtx)) {
+      return node;
+    }
+    const { attrMeta: _ignored, ...innerAttrNode } = node;
+    return simplifyAstWithAtomResolver(innerAttrNode, resolveAtom, resolveNum, preserveValueMacros, fixedCtx);
   }
   if (node.type === "const" || node.type === "number") {
     return node;
@@ -636,7 +666,8 @@ function simplifyAstWithAtomResolver(node, resolveAtom, resolveNum = () => null,
       /** @type {Record<string, unknown>} */ (node.child),
       resolveAtom,
       resolveNum,
-      preserveValueMacros
+      preserveValueMacros,
+      fixedCtx
     );
     if (child.type === "const") {
       return { type: "const", value: !child.value };
@@ -652,7 +683,8 @@ function simplifyAstWithAtomResolver(node, resolveAtom, resolveNum = () => null,
       /** @type {Record<string, unknown>} */ (node.child),
       resolveAtom,
       resolveNum,
-      preserveValueMacros
+      preserveValueMacros,
+      fixedCtx
     );
     if (child.type === "const") {
       const v = child.value ? -1 : 0;
@@ -675,13 +707,15 @@ function simplifyAstWithAtomResolver(node, resolveAtom, resolveNum = () => null,
       /** @type {Record<string, unknown>} */ (node.left),
       resolveAtom,
       resolveNum,
-      preserveValueMacros
+      preserveValueMacros,
+      fixedCtx
     );
     const rawRight = simplifyAstWithAtomResolver(
       /** @type {Record<string, unknown>} */ (node.right),
       resolveAtom,
       resolveNum,
-      preserveValueMacros
+      preserveValueMacros,
+      fixedCtx
     );
     const left =
       rawLeft.type === "const"
@@ -731,13 +765,15 @@ function simplifyAstWithAtomResolver(node, resolveAtom, resolveNum = () => null,
       /** @type {Record<string, unknown>} */ (node.left),
       resolveAtom,
       resolveNum,
-      preserveValueMacros
+      preserveValueMacros,
+      fixedCtx
     );
     const rawRight = simplifyAstWithAtomResolver(
       /** @type {Record<string, unknown>} */ (node.right),
       resolveAtom,
       resolveNum,
-      preserveValueMacros
+      preserveValueMacros,
+      fixedCtx
     );
     const left =
       rawLeft.type === "const"
@@ -789,13 +825,15 @@ function simplifyAstWithAtomResolver(node, resolveAtom, resolveNum = () => null,
     /** @type {Record<string, unknown>} */ (node.left),
     resolveAtom,
     resolveNum,
-    preserveValueMacros
+    preserveValueMacros,
+    fixedCtx
   );
   const right = simplifyAstWithAtomResolver(
     /** @type {Record<string, unknown>} */ (node.right),
     resolveAtom,
     resolveNum,
-    preserveValueMacros
+    preserveValueMacros,
+    fixedCtx
   );
 
   if (node.type === "and") {
@@ -822,7 +860,7 @@ function simplifyAstWithAtomResolver(node, resolveAtom, resolveNum = () => null,
     }
     if (left.type === "const" && left.value === true) return right;
     if (right.type === "const" && right.value === false) {
-      return simplifyAstWithAtomResolver({ type: "not", child: left }, resolveAtom, resolveNum);
+      return simplifyAstWithAtomResolver({ type: "not", child: left }, resolveAtom, resolveNum, preserveValueMacros, fixedCtx);
     }
     return { type: "implies", left, right };
   }
@@ -834,10 +872,10 @@ function simplifyAstWithAtomResolver(node, resolveAtom, resolveNum = () => null,
     if (left.type === "const" && left.value === true) return right;
     if (right.type === "const" && right.value === true) return left;
     if (left.type === "const" && left.value === false) {
-      return simplifyAstWithAtomResolver({ type: "not", child: right }, resolveAtom, resolveNum);
+      return simplifyAstWithAtomResolver({ type: "not", child: right }, resolveAtom, resolveNum, preserveValueMacros, fixedCtx);
     }
     if (right.type === "const" && right.value === false) {
-      return simplifyAstWithAtomResolver({ type: "not", child: left }, resolveAtom, resolveNum);
+      return simplifyAstWithAtomResolver({ type: "not", child: left }, resolveAtom, resolveNum, preserveValueMacros, fixedCtx);
     }
     return { type: "iff", left, right };
   }
@@ -1251,12 +1289,68 @@ function reduceContingentAst(ast, validMeta, effective, baseClauses, isBaseSatis
 }
 
 /**
+ * Checks whether a decision definition defines numeric `attrName` on its options, items, or decision attributes.
+ * @param {Record<string, any> | undefined} decDef
+ * @param {string} attrName
+ * @returns {boolean}
+ */
+function decisionDefinesNumericAttribute(decDef, attrName) {
+  if (!isPlainObject(decDef)) return false;
+  if (isPlainObject(decDef.attributes) && typeof decDef.attributes[attrName] === "number") {
+    return true;
+  }
+  if (isPlainObject(decDef.options)) {
+    for (const opt of Object.values(decDef.options)) {
+      if (isPlainObject(opt) && isPlainObject(opt.attributes) && typeof opt.attributes[attrName] === "number") {
+        return true;
+      }
+    }
+  }
+  if (isPlainObject(decDef.items)) {
+    for (const item of Object.values(decDef.items)) {
+      if (isPlainObject(item) && isPlainObject(item.attributes) && typeof item.attributes[attrName] === "number") {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+/**
+ * Builds `fixedCtx` helpers for `simplifyAstWithAtomResolver` from `fixedSelections` and optional `decisions`.
+ * @param {Record<string, string | number | string[] | null>} fixedSelections
+ * @param {Record<string, any>} [decisions]
+ * @returns {{ isDecisionFixed: (decId: string) => boolean, hasFixedAttrContributor: (attrName: string) => boolean }}
+ */
+function buildFixedDecisionContext(fixedSelections, decisions) {
+  return {
+    isDecisionFixed: (decId) =>
+      fixedSelections[decId] !== null && fixedSelections[decId] !== undefined,
+    hasFixedAttrContributor: (attrName) => {
+      if (!isPlainObject(decisions)) return false;
+      for (const [decId, decDef] of Object.entries(decisions)) {
+        if (
+          fixedSelections[decId] !== null &&
+          fixedSelections[decId] !== undefined &&
+          decisionDefinesNumericAttribute(/** @type {Record<string, any>} */ (decDef), attrName)
+        ) {
+          return true;
+        }
+      }
+      return false;
+    },
+  };
+}
+
+/**
  * Cofactors a boolean AST against fixed materialized selections and applies algebraic boolean reductions.
  * @param {Record<string, unknown>} node
  * @param {Record<string, string | number | string[] | null>} fixedSelections
+ * @param {Record<string, any>} [decisions]
  * @returns {Record<string, unknown>}
  */
-function cofactorBooleanAst(node, fixedSelections) {
+function cofactorBooleanAst(node, fixedSelections, decisions) {
+  const fixedCtx = buildFixedDecisionContext(fixedSelections, decisions);
   return simplifyAstWithAtomResolver(
     node,
     (decId, optId) => {
@@ -1286,7 +1380,9 @@ function cofactorBooleanAst(node, fixedSelections) {
       const fixed = fixedSelections[decId];
       return fixed !== null && fixed !== undefined ? String(fixed) === optId : null;
     },
-    (decId) => (typeof fixedSelections[decId] === "number" ? fixedSelections[decId] : null)
+    (decId) => (typeof fixedSelections[decId] === "number" ? fixedSelections[decId] : null),
+    false,
+    fixedCtx
   );
 }
 
@@ -1460,12 +1556,13 @@ export function simplifyWhenExpression(expr, metadata, fixedSelections) {
     throw new TypeError("CRITICAL: simplifyWhenExpression requires a fixedSelections plain object.");
   }
   const normalizedFixed = normalizeSelectionMap(validMeta, fixedSelections, "simplifyWhenExpression");
+  const fixedCtx = buildFixedDecisionContext(normalizedFixed, validMeta.decisions);
   const referenced = collectExpressionDecisionIds(ast);
-  const touched = referenced.some(
-    (id) => normalizedFixed[id] !== null && normalizedFixed[id] !== undefined
-  );
+  const touched =
+    referenced.some((id) => normalizedFixed[id] !== null && normalizedFixed[id] !== undefined) ||
+    hasAnyResolvedAtom(ast, () => null, () => null, fixedCtx);
 
-  const simplified = cofactorBooleanAst(ast, normalizedFixed);
+  const simplified = cofactorBooleanAst(ast, normalizedFixed, validMeta.decisions);
   if (simplified.type === "const") {
     return {
       result: simplified.value ? "true" : "false",
@@ -2525,7 +2622,7 @@ export function simplifyNamedValueExpression(expr, metadata, fixedSelections, ma
     throw new TypeError("CRITICAL: simplifyNamedValueExpression requires a fixedSelections plain object.");
   }
   const normalizedFixed = normalizeSelectionMap(validMeta, fixedSelections, "simplifyNamedValueExpression");
-  const simplified = cofactorBooleanAst(ast, normalizedFixed);
+  const simplified = cofactorBooleanAst(ast, normalizedFixed, validMeta.decisions);
   if (simplified.type === "const") {
     return { result: "const_bool", expression: null };
   }
