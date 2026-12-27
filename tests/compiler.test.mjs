@@ -6283,3 +6283,32 @@ Cache is enabled with audit trail.
 
 
 
+
+test("LOW-01: multiline rationale stays inside its Decision Records bullet", () => {
+  const doc = `---
+title: "Rationale"
+version: "0.1.0"
+decisions:
+  db:
+    label: "Database"
+    status: "locked"
+    selected: "pg"
+    rationale: "We need MVCC.\\nAlso strong JSON support.\\n\\nRevisit in Q3."
+    options:
+      pg:
+        label: "Postgres"
+        pros: ["MVCC"]
+        cons: ["Ops"]
+      sqlite:
+        label: "SQLite"
+        pros: ["Embedded"]
+        cons: ["Single writer"]
+---
+
+Use <Decision id="db" />.
+`;
+  const md = compileToMarkdown(doc);
+  assert.match(md, /- \*\*Rationale:\*\* We need MVCC\.\n  Also strong JSON support\.\n\n  Revisit in Q3\.\n- \*\*/);
+  assert.doesNotMatch(md, /^Also strong JSON support\./m);
+  assert.doesNotMatch(md, /^Revisit in Q3\./m);
+});

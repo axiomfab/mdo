@@ -1253,6 +1253,20 @@ function formatRejectedAlternativeLine(opt, pct) {
 }
 
 /**
+ * Formats a `- **Rationale:**` bullet, indenting continuation lines of multiline rationale text
+ * so they stay inside the list item instead of breaking out as top-level paragraphs.
+ * @param {string} rationale
+ * @param {string} eol
+ * @returns {string}
+ */
+function formatRationaleBullet(rationale, eol) {
+  const lines = rationale.trim().split(/\r?\n/);
+  return `- **Rationale:** ${lines
+    .map((line, idx) => (idx === 0 ? line : line.trim() ? `  ${line}` : ""))
+    .join(eol)}`;
+}
+
+/**
  * Formats the Decision Records appendix appended after materialization.
  * @param {ValidatedMdoMetadata} metadata
  * @param {ResolvedDecisionState} resolved
@@ -1289,7 +1303,7 @@ function buildDecisionRecordsSection(metadata, resolved, materializedIds, eol) {
         `### Decision — ${dec.label}: ${headerSequence}`,
         `- **Status:** ${statusLabel}`,
         ...(matchedPreset ? [`- **Confidence:** ${matchedPreset.percentage}%`] : []),
-        ...(dec.rationale && dec.rationale.trim() ? [`- **Rationale:** ${dec.rationale.trim()}`] : []),
+        ...(dec.rationale && dec.rationale.trim() ? [formatRationaleBullet(dec.rationale, eol)] : []),
         `- **Selected Order:**`,
         ...orderedLines,
       ];
@@ -1311,7 +1325,7 @@ function buildDecisionRecordsSection(metadata, resolved, materializedIds, eol) {
         ...(matchedConf ? [`- **Confidence:** ${matchedConf.percentage}%`] : []),
         `- **Domain:** ${domainDesc}`,
         ...(chosenAttrs ? [`- **Attributes:** ${chosenAttrs}`] : []),
-        ...(dec.rationale && dec.rationale.trim() ? [`- **Rationale:** ${dec.rationale.trim()}`] : []),
+        ...(dec.rationale && dec.rationale.trim() ? [formatRationaleBullet(dec.rationale, eol)] : []),
       ];
       blocks.push(numLines.join(eol));
       continue;
@@ -1334,7 +1348,7 @@ function buildDecisionRecordsSection(metadata, resolved, materializedIds, eol) {
       `- **Status:** ${statusLabel}`,
       ...(typeof chosenPct === "number" ? [`- **Confidence:** ${chosenPct}%`] : []),
       ...(chosenAttrs ? [`- **Attributes:** ${chosenAttrs}`] : []),
-      ...(dec.rationale && dec.rationale.trim() ? [`- **Rationale:** ${dec.rationale.trim()}`] : []),
+      ...(dec.rationale && dec.rationale.trim() ? [formatRationaleBullet(dec.rationale, eol)] : []),
       ...(chosen.summary ? [`- **Summary:** ${chosen.summary}`] : []),
       ...(chosen.details.length > 0 ? [`- **Details:** ${chosen.details.join("; ")}`] : []),
       ...(chosen.pros.length > 0 ? [`- **Accepted Pros:** ${chosen.pros.join("; ")}`] : []),
