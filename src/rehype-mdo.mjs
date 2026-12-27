@@ -488,6 +488,38 @@ export function renderFormulaHast(expr, decisions, values) {
         ...right,
       ];
     }
+    if (node.type === "linear_div") {
+      if (!isPlainObject(node.left) || !isPlainObject(node.right)) {
+        throw new Error("CRITICAL: Invalid 'linear_div' AST node in renderFormulaHast.");
+      }
+      const lAtomic =
+        node.left.type === "number" ||
+        node.left.type === "num_var" ||
+        isPlainObject(node.left.valueMeta) ||
+        isPlainObject(node.left.attrMeta) ||
+        isAtomicOrderLinear(node.left) ||
+        node.left.type === "linear_mul" ||
+        node.left.type === "linear_div";
+      const rAtomic =
+        node.right.type === "number" ||
+        node.right.type === "num_var" ||
+        isPlainObject(node.right.valueMeta) ||
+        isPlainObject(node.right.attrMeta) ||
+        isAtomicOrderLinear(node.right);
+      const left = lAtomic
+        ? renderAstTokens(node.left)
+        : [buildParenElement("("), ...renderAstTokens(node.left), buildParenElement(")")];
+      const right = rAtomic
+        ? renderAstTokens(node.right)
+        : [buildParenElement("("), ...renderAstTokens(node.right), buildParenElement(")")];
+      return [
+        ...left,
+        { type: "text", value: " " },
+        buildOpElement("÷"),
+        { type: "text", value: " " },
+        ...right,
+      ];
+    }
     if (node.type === "linear_add" || node.type === "linear_sub") {
       if (!isPlainObject(node.left) || !isPlainObject(node.right)) {
         throw new Error(`CRITICAL: Invalid '${node.type}' AST node in renderFormulaHast.`);
