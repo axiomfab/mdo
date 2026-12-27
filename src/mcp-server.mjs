@@ -997,10 +997,14 @@ export function handleReadImage(args = {}, ctx = {}) {
 }
 
 let cachedMcpAppHtml = null;
+/** Serialized host theme the cached HTML was rendered with; a change (IDE theme switch) invalidates the cache. */
+let cachedMcpAppThemeKey = null;
 
 /**
  * Builds (or loads via `MDO_MCP_APP_HTML` override) the single-file HTML document for `ui://mdo/app.html`.
- * @param {{ htmlOverridePath?: string, forceRebuild?: boolean }} [options={}]
+ * The rendered HTML is cached per resolved host theme, so switching the IDE theme while the MCP server
+ * is running produces a freshly themed app on the next request.
+ * @param {{ htmlOverridePath?: string, forceRebuild?: boolean, hostThemeOptions?: Record<string, unknown> }} [options={}]
  * @returns {string}
  */
 export function buildMdoMcpAppHtml(options = {}) {
@@ -1011,14 +1015,16 @@ export function buildMdoMcpAppHtml(options = {}) {
   if (overridePath && fs.existsSync(overridePath) && fs.statSync(overridePath).isFile()) {
     return fs.readFileSync(overridePath, "utf8");
   }
-  if (cachedMcpAppHtml !== null && options.forceRebuild !== true) {
+  const hostTheme = resolveAntigravityHostTheme(options.hostThemeOptions ?? {});
+  const themeKey = JSON.stringify(hostTheme);
+  if (cachedMcpAppHtml !== null && cachedMcpAppThemeKey === themeKey && options.forceRebuild !== true) {
     return cachedMcpAppHtml;
   }
-  const hostTheme = resolveAntigravityHostTheme();
   cachedMcpAppHtml = renderInteractiveHtml(MCP_PLACEHOLDER_MDO, {
     mcpAppMode: true,
     hostTheme,
   });
+  cachedMcpAppThemeKey = themeKey;
   return cachedMcpAppHtml;
 }
 
