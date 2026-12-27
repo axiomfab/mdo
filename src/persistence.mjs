@@ -1358,8 +1358,11 @@ function buildDecisionRecordsSection(metadata, resolved, materializedIds, eol) {
  *   decisionIds?: string[],
  *   onlyLocked?: boolean,
  *   allowUndecided?: boolean,
- *   appendDecisionRecords?: boolean
+ *   appendDecisionRecords?: boolean,
+ *   preserveFrontmatter?: boolean
  * }} [options={}]
+ * When `preserveFrontmatter` is true and every remaining decision is materialized, the YAML
+ * frontmatter is kept (with `decisions: {}`) so the document stays a valid `.mdo` file on disk.
  * @returns {MaterializeResult}
  */
 export function spliceMaterializeDecisions(rawSource, options = {}) {
@@ -1376,7 +1379,8 @@ export function spliceMaterializeDecisions(rawSource, options = {}) {
       key !== "decisionIds" &&
       key !== "onlyLocked" &&
       key !== "allowUndecided" &&
-      key !== "appendDecisionRecords"
+      key !== "appendDecisionRecords" &&
+      key !== "preserveFrontmatter"
     ) {
       throw new TypeError(`CRITICAL: Unknown option '${key}' in spliceMaterializeDecisions.`);
     }
@@ -1392,6 +1396,9 @@ export function spliceMaterializeDecisions(rawSource, options = {}) {
   }
   if (options.appendDecisionRecords !== undefined && typeof options.appendDecisionRecords !== "boolean") {
     throw new TypeError("CRITICAL: options.appendDecisionRecords must be a boolean.");
+  }
+  if (options.preserveFrontmatter !== undefined && typeof options.preserveFrontmatter !== "boolean") {
+    throw new TypeError("CRITICAL: options.preserveFrontmatter must be a boolean.");
   }
 
   const ast = assertParsedAst(options.parsedAst, "spliceMaterializeDecisions");
@@ -1430,7 +1437,11 @@ export function spliceMaterializeDecisions(rawSource, options = {}) {
 
   const targetSet = new Set(materializedIds);
   const remainingIds = allIds.filter((id) => !targetSet.has(id));
-  const isFullyMaterialized = remainingIds.length === 0 && targetSet.size === allIds.length;
+  const allDecisionsMaterialized = remainingIds.length === 0 && targetSet.size === allIds.length;
+  const preserveFrontmatter = options.preserveFrontmatter === true;
+  // When preserving frontmatter, the body is still fully materialized but the YAML header stays.
+  const isFullyMaterialized = allDecisionsMaterialized && !preserveFrontmatter;
+  const keepEmptyFrontmatter = allDecisionsMaterialized && preserveFrontmatter && targetSet.size > 0;
 
   if (targetSet.size > 0 && !resolved.isSatisfiable) {
     throw new Error(
@@ -1474,6 +1485,21 @@ export function spliceMaterializeDecisions(rawSource, options = {}) {
       stripEnd += 1;
     }
     edits.push({ startOffset: 0, endOffset: stripEnd, newText: "" });
+  } else if (keepEmptyFrontmatter) {
+    const decisionsBlock = frontmatterOffsets.decisionsBlock;
+    if (!decisionsBlock) {
+      throw new Error("CRITICAL: Missing frontmatter offsets for the 'decisions' block.");
+    }
+    edits.push({
+      startOffset: decisionsBlock.startOffset,
+      endOffset: decisionsBlock.endOffset,
+      newText: `decisions: {}${eol}`,
+    });
+    for (const block of [frontmatterOffsets.constraintsBlock, frontmatterOffsets.valuesBlock]) {
+      if (block) {
+        edits.push({ startOffset: block.startOffset, endOffset: block.endOffset, newText: "" });
+      }
+    }
   } else if (targetSet.size > 0) {
     for (const id of materializedIds) {
       const decOffsets = frontmatterOffsets.decisions[id];
@@ -1629,7 +1655,7 @@ export function spliceMaterializeDecisions(rawSource, options = {}) {
       rawSource.length,
       edits,
       allowUndecided,
-      isFullyMaterialized,
+      allDecisionsMaterialized,
       fixedForMaterialization
     );
   }

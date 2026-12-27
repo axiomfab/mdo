@@ -3094,9 +3094,11 @@ function renderClientScript(initialPayload, browserRuntimeBundle, mcpAppRuntimeB
         }
         const matOne = btn.getAttribute("data-materialize-one");
         if (matOne) {
-          if ((vscode || usesLocalUndo) && Object.keys(parsedAst.metadata.decisions).length > 1) {
+          if (vscode || usesLocalUndo) {
+            // Splice in place (keeping the YAML header even for the final decision) so the
+            // on-disk .mdo file stays valid and the edit is undoable.
             const { baseSource, edits } = applySourceMutation(
-              spliceMaterializeDecisions(liveSource, { parsedAst, decisionIds: [matOne] })
+              spliceMaterializeDecisions(liveSource, { parsedAst, decisionIds: [matOne], preserveFrontmatter: true })
             );
             closeDecisionMenu();
             renderAll();
