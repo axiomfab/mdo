@@ -488,7 +488,7 @@ Storage: <Decision id="storage" />
 Total BOM cost: $<Value>sum(cost_usd)</Value>
 `;
 
-  // Partial materialization (onlyLocked: mcu): mcu.cost_usd is finalized -> 4.5; sum(cost_usd) still references open storage -> kept
+  // Partial materialization (onlyLocked: mcu): mcu.cost_usd is finalized -> 4.5; sum(cost_usd) cofactors mcu's 4.5 into 4.5 + storage.cost_usd
   const partialAst = parseMdoAst(valueDoc);
   const partialMat = spliceMaterializeDecisions(valueDoc, {
     parsedAst: partialAst,
@@ -496,7 +496,12 @@ Total BOM cost: $<Value>sum(cost_usd)</Value>
   });
   assert.equal(partialMat.isFullyMaterialized, false);
   assert.match(partialMat.output, /MCU: \*\*STM32\*\* \(Cost: \$4\.5\)/);
-  assert.match(partialMat.output, /Total BOM cost: \$<Value>sum\(cost_usd\)<\/Value>/);
+  assert.match(partialMat.output, /Total BOM cost: \$<Value>4\.5 \+ storage\.cost_usd<\/Value>/);
+  const step2Mat = spliceMaterializeDecisions(partialMat.output, {
+    parsedAst: parseMdoAst(partialMat.output, { overrides: { storage: "flash" } }),
+    onlyLocked: false,
+  });
+  assert.match(step2Mat.output, /Total BOM cost: \$6/);
 
   // Full materialization with storage=flash: sum(cost_usd) -> 6
   const fullAst = parseMdoAst(valueDoc, { overrides: { storage: "flash" } });
@@ -934,5 +939,78 @@ test("spliceMaterializeDecisions — cyclic permutation Choice loop closure, par
     /### Decision — City Tour: Florence → Venice → Milan → Rome → Florence/
   );
 });
+
+test("CRIT-03: spliceMaterializeDecisions cofactors explicit <Value> refs and eliminated const_bool values: macros cleanly", () => {
+  const src = [
+    "---",
+    'title: "Partial Value Cofactoring"',
+    "decisions:",
+    "  lang:",
+    '    label: "Language"',
+    "    status: locked",
+    "    selected: cpp",
+    "    options:",
+    "      cpp:",
+    '        label: "C++20"',
+    "        attributes:",
+    "          cost: 4.5",
+    "      python:",
+    '        label: "Python"',
+    "        attributes:",
+    "          cost: 2.0",
+    "  storage:",
+    '    label: "Storage"',
+    "    status: open",
+    "    selected: null",
+    "    options:",
+    "      flash:",
+    '        label: "Flash"',
+    "        attributes:",
+    "          cost: 1.5",
+    "      sd:",
+    '        label: "SD"',
+    "        attributes:",
+    "          cost: 3.0",
+    "  replicas:",
+    '    label: "Replicas"',
+    "    type: integer",
+    "    status: open",
+    "    selected: null",
+    "    min: 1",
+    "    max: 4",
+    "values:",
+    '  is_cpp: "lang == cpp"',
+    "---",
+    "",
+    'Explicit sum: <Value format="$0.00">lang.cost + storage.cost</Value>',
+    'Self-closing: <Value expr="lang.cost + storage.cost" format="$0.00" />',
+    'Macro bonus: <Value>10 * is_cpp + replicas</Value>',
+    "",
+  ].join("\n");
+
+  const partial = spliceMaterializeDecisions(src, {
+    parsedAst: parseMdoAst(src),
+    onlyLocked: true,
+  });
+  assert.equal(partial.isFullyMaterialized, false);
+  assert.doesNotMatch(partial.output, /\bvalues:/);
+  assert.match(partial.output, /Explicit sum: <Value format="\$0\.00">4\.5 \+ storage\.cost<\/Value>/);
+  assert.match(partial.output, /Self-closing: <Value expr="4\.5 \+ storage\.cost" format="\$0\.00" \/>/);
+  assert.match(partial.output, /Macro bonus: <Value>10 \+ replicas<\/Value>/);
+
+  // Re-parsing and finalizing step 2 succeeds without dangling references and yields exact totals
+  const reparsed = parseMdoAst(partial.output, {
+    overrides: { storage: "flash", replicas: 3 },
+  });
+  const finalMat = spliceMaterializeDecisions(partial.output, {
+    parsedAst: reparsed,
+    onlyLocked: false,
+  });
+  assert.equal(finalMat.isFullyMaterialized, true);
+  assert.match(finalMat.output, /Explicit sum: \$6\.00/);
+  assert.match(finalMat.output, /Self-closing: \$6\.00/);
+  assert.match(finalMat.output, /Macro bonus: 13/);
+});
+
 
 
