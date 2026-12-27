@@ -147,7 +147,9 @@ export function remarkConstraintGraph(options = {}) {
 
       if (node.type === "permutation") {
         const permNode = /** @type {PermutationNode} */ (node);
-        const decDef = validatedMeta.decisions[permNode.id];
+        const decDef = Object.prototype.hasOwnProperty.call(validatedMeta.decisions, permNode.id)
+          ? validatedMeta.decisions[permNode.id]
+          : undefined;
         if (!decDef) {
           throw new Error(
             `CRITICAL: Body line ${line}: <Permutation id="${permNode.id}"> references unknown decision '${permNode.id}'.`
@@ -181,7 +183,9 @@ export function remarkConstraintGraph(options = {}) {
           }
           seenItemIds.add(child.id);
 
-          const itemCfg = decDef.items[child.id];
+          const itemCfg = decDef.items && Object.prototype.hasOwnProperty.call(decDef.items, child.id)
+            ? decDef.items[child.id]
+            : undefined;
           if (
             itemCfg &&
             itemCfg.label === child.id &&
@@ -213,7 +217,9 @@ export function remarkConstraintGraph(options = {}) {
 
       if (node.type === "choice") {
         const choiceNode = /** @type {ChoiceNode} */ (node);
-        const decisionDef = validatedMeta.decisions[choiceNode.id];
+        const decisionDef = Object.prototype.hasOwnProperty.call(validatedMeta.decisions, choiceNode.id)
+          ? validatedMeta.decisions[choiceNode.id]
+          : undefined;
         if (!decisionDef) {
           throw new Error(
             `CRITICAL: Body line ${line}: <Choice id="${choiceNode.id}" /> references unknown decision '${choiceNode.id}'.`

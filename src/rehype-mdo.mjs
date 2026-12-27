@@ -75,6 +75,17 @@ function isPlainObject(value) {
 }
 
 /**
+ * Returns `map[key]` only when `key` is an own property (so IDs like `constructor` never
+ * resolve to `Object.prototype` members).
+ * @param {unknown} map
+ * @param {string} key
+ * @returns {any}
+ */
+function ownValue(map, key) {
+  return isPlainObject(map) && Object.prototype.hasOwnProperty.call(map, key) ? map[key] : undefined;
+}
+
+/**
  * Normalizes a HAST `className` property into an array of unique class tokens.
  * @param {unknown} existing
  * @returns {string[]}
@@ -202,9 +213,9 @@ export function renderFormulaHast(expr, decisions, values) {
    * @returns {HastElement}
    */
   function buildAtomElement(decId, optId, negated) {
-    const decDef = decisions[decId];
+    const decDef = ownValue(decisions, decId);
     const isBoolDecision = isPlainObject(decDef) && decDef.type === "boolean";
-    const optDef = decDef && isPlainObject(decDef.options) ? decDef.options[optId] : null;
+    const optDef = decDef && isPlainObject(decDef.options) ? ownValue(decDef.options, optId) : null;
     const decLabel =
       decDef && typeof decDef.label === "string" && decDef.label.trim()
         ? decDef.label.trim()
@@ -345,7 +356,7 @@ export function renderFormulaHast(expr, decisions, values) {
     }
     if (isPlainObject(node.orderMeta)) {
       const decId = String(node.orderMeta.decisionId);
-      const decDef = decisions[decId];
+      const decDef = ownValue(decisions, decId);
       const decLabel =
         decDef && typeof decDef.label === "string" && decDef.label.trim()
           ? decDef.label.trim()
@@ -354,8 +365,8 @@ export function renderFormulaHast(expr, decisions, values) {
         const lId = String(node.orderMeta.leftItemId);
         const rId = String(node.orderMeta.rightItemId);
         const opWord = String(node.orderMeta.operator);
-        const lItem = decDef && isPlainObject(decDef.items) ? decDef.items[lId] : null;
-        const rItem = decDef && isPlainObject(decDef.items) ? decDef.items[rId] : null;
+        const lItem = decDef && isPlainObject(decDef.items) ? ownValue(decDef.items, lId) : null;
+        const rItem = decDef && isPlainObject(decDef.items) ? ownValue(decDef.items, rId) : null;
         const lLabel =
           isPlainObject(lItem) && typeof lItem.label === "string" && lItem.label.trim()
             ? lItem.label.trim()
@@ -374,7 +385,7 @@ export function renderFormulaHast(expr, decisions, values) {
       }
       if (node.orderMeta.kind === "item_pos") {
         const itemId = String(node.orderMeta.itemId);
-        const itemDef = decDef && isPlainObject(decDef.items) ? decDef.items[itemId] : null;
+        const itemDef = decDef && isPlainObject(decDef.items) ? ownValue(decDef.items, itemId) : null;
         const itemLabel =
           isPlainObject(itemDef) && typeof itemDef.label === "string" && itemDef.label.trim()
             ? itemDef.label.trim()
@@ -384,7 +395,7 @@ export function renderFormulaHast(expr, decisions, values) {
       if (node.orderMeta.kind === "item_attr") {
         const itemId = String(node.orderMeta.itemId);
         const attr = String(node.orderMeta.attribute);
-        const itemDef = decDef && isPlainObject(decDef.items) ? decDef.items[itemId] : null;
+        const itemDef = decDef && isPlainObject(decDef.items) ? ownValue(decDef.items, itemId) : null;
         const itemLabel =
           isPlainObject(itemDef) && typeof itemDef.label === "string" && itemDef.label.trim()
             ? itemDef.label.trim()
@@ -396,7 +407,7 @@ export function renderFormulaHast(expr, decisions, values) {
       if (node.attrMeta.kind === "attr_ref") {
         const decId = String(node.attrMeta.decisionId);
         const attr = String(node.attrMeta.attribute);
-        const decDef = decisions[decId];
+        const decDef = ownValue(decisions, decId);
         const decLabel =
           decDef && typeof decDef.label === "string" && decDef.label.trim()
             ? decDef.label.trim()
@@ -413,7 +424,7 @@ export function renderFormulaHast(expr, decisions, values) {
     }
     if (node.type === "num_var") {
       const decId = String(node.decisionId);
-      const decDef = decisions[decId];
+      const decDef = ownValue(decisions, decId);
       const decLabel =
         decDef && typeof decDef.label === "string" && decDef.label.trim()
           ? decDef.label.trim()
@@ -614,7 +625,7 @@ export function resolveChoiceValue(node, metadata, resolved) {
     throw new TypeError("CRITICAL: resolveChoiceValue received an invalid resolved state object.");
   }
 
-  const decisionDef = validatedMeta.decisions[node.id];
+  const decisionDef = ownValue(validatedMeta.decisions, node.id);
   if (!decisionDef) {
     throw new Error(`CRITICAL: Unknown decision '${node.id}' referenced by ChoiceNode.`);
   }
@@ -939,7 +950,7 @@ export function createMdoToHastHandlers(context) {
    */
   function handleDecision(state, rawNode) {
     const node = /** @type {DecisionNode} */ (rawNode);
-    const decisionDef = metadata.decisions[node.id];
+    const decisionDef = ownValue(metadata.decisions, node.id);
     if (!decisionDef) {
       throw new Error(`CRITICAL: Unknown decision '${node.id}' during HAST rendering.`);
     }
@@ -951,7 +962,7 @@ export function createMdoToHastHandlers(context) {
       : (decisionDef.selected ?? null);
     const selectedOption =
       !isPerm && !isNumeric && typeof effectiveId === "string" && decisionDef.options
-        ? decisionDef.options[effectiveId]
+        ? ownValue(decisionDef.options, effectiveId)
         : undefined;
     const isLocked = decisionDef.status === "locked";
     const isMaterialized = materializedSet.has(node.id);
@@ -1721,7 +1732,7 @@ export function createMdoToHastHandlers(context) {
    */
   function handleChoice(state, rawNode) {
     const node = /** @type {ChoiceNode} */ (rawNode);
-    const decisionDef = metadata.decisions[node.id];
+    const decisionDef = ownValue(metadata.decisions, node.id);
     if (!decisionDef) {
       throw new Error(`CRITICAL: Unknown decision '${node.id}' during Choice HAST rendering.`);
     }
@@ -2020,7 +2031,7 @@ export function createMdoToHastHandlers(context) {
    */
   function handlePermutation(state, rawNode) {
     const node = /** @type {PermutationNode} */ (rawNode);
-    const decisionDef = metadata.decisions[node.id];
+    const decisionDef = ownValue(metadata.decisions, node.id);
     if (!decisionDef || !isPermutationDecision(decisionDef)) {
       throw new Error(`CRITICAL: Unknown or non-permutation decision '${node.id}' during HAST rendering.`);
     }
@@ -2933,7 +2944,7 @@ function formatCompactBranchLabel(expr, readable, sharedDecisionId, metadata) {
       if (atom.isNumeric && atom.numericLabel) {
         return atom.numericLabel;
       }
-      const decDef = metadata.decisions[sharedDecisionId];
+      const decDef = ownValue(metadata.decisions, sharedDecisionId);
       if (decDef?.type === "boolean") {
         return typeof decDef.label === "string" && decDef.label.trim()
           ? decDef.label.trim()

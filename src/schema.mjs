@@ -1264,7 +1264,9 @@ export function resolveDecisionState(metadata, overrides = {}) {
   /** @type {Record<string, string | number | string[] | null>} */
   const normalizedOverrides = {};
   for (const [decisionId, overrideOption] of Object.entries(overrides)) {
-    const decision = validated.decisions[decisionId];
+    const decision = Object.prototype.hasOwnProperty.call(validated.decisions, decisionId)
+      ? validated.decisions[decisionId]
+      : undefined;
     if (!decision) {
       throw new Error(`CRITICAL: Override references unknown decision '${decisionId}'.`);
     }
