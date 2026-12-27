@@ -1593,3 +1593,45 @@ Linear summary: <Choice id="linear_route" />
 
 
 
+
+test("MED-08: boolean <When> switcher buttons honor custom option labels and have distinct accessible names", () => {
+  const base = `---
+title: "Bool Labels"
+version: "0.1.0"
+decisions:
+  tls:
+    label: "TLS"
+    type: boolean
+    status: "open"
+    selected: null
+---
+
+<When expr="tls">
+On.
+</When>
+
+<When expr="!tls">
+Off.
+</When>
+`;
+  const render = (doc) => {
+    const parsed = parseMdoAst(doc);
+    return renderMdastToHtml(parsed.tree, { metadata: parsed.metadata, resolved: parsed.constraintGraph.resolved });
+  };
+  const defaultHtml = render(base);
+  assert.match(defaultHtml, /<button[^>]*class="mdo-when-branch-btn"[^>]*data-option-id="true"[^>]*>TLS<\/button>/);
+  assert.match(
+    defaultHtml,
+    /<button[^>]*class="mdo-when-branch-btn mdo-when-branch-btn-neg"[^>]*data-option-id="false"[^>]*aria-label="Not TLS"[^>]*>TLS<\/button>/
+  );
+
+  const customHtml = render(
+    base.replace(
+      "    selected: null\n",
+      '    selected: null\n    options:\n      true:\n        label: "Encrypted"\n      false:\n        label: "Plaintext"\n'
+    )
+  );
+  assert.match(customHtml, /<button[^>]*data-option-id="true"[^>]*>Encrypted<\/button>/);
+  assert.match(customHtml, /<button[^>]*class="mdo-when-branch-btn"[^>]*data-option-id="false"[^>]*>Plaintext<\/button>/);
+  assert.doesNotMatch(customHtml, /aria-label="Not /);
+});
