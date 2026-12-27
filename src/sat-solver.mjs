@@ -2430,6 +2430,33 @@ export function normalizeLinearAst(node) {
   return { constant: raw.constant, terms: mergedTerms };
 }
 
+/** Prefix of auxiliary Tseitin definition variables introduced by `astToCnfClauses`. */
+const CNF_TSEITIN_AUX_PREFIX = "__cnf_t:";
+
+/**
+ * Maximum clause product allowed when distributing `or` over two CNF operands before the larger
+ * operand is replaced by a Tseitin definition variable (avoids exponential CNF blow-up).
+ */
+const CNF_DISTRIBUTE_LIMIT = 64;
+
+/**
+ * Deterministic 64-bit-ish FNV-1a style hash (two 32-bit lanes) rendered in base 36.
+ * Used to give structurally identical sub-formulas the same Tseitin variable name.
+ * @param {string} text
+ * @returns {string}
+ */
+function hashCnfKey(text) {
+  let h1 = 0x811c9dc5;
+  let h2 = 0x01000193 ^ text.length;
+  for (let i = 0; i < text.length; i += 1) {
+    const c = text.charCodeAt(i);
+    h1 = Math.imul(h1 ^ c, 0x01000193) >>> 0;
+    h2 = Math.imul(h2 ^ c, 0x5bd1e995) >>> 0;
+    h2 = (h2 ^ (h2 >>> 15)) >>> 0;
+  }
+  return `${h1.toString(36)}${h2.toString(36)}`;
+}
+
 /**
  * Converts a pure boolean AST (supporting `atom`, `aux`, `not`, `and`, `or`, `implies`, `iff`)
  * into CNF clauses. Throws if a `pb` node is passed directly (use `compileAstConstraints` instead).
@@ -2469,13 +2496,77 @@ export function astToCnfClauses(ast, decisions) {
       return { type: "or", left: { type: "not", child: left }, right };
     }
     if (node.type === "iff") {
+      // Each operand appears twice in the expansion; name non-literal operands with Tseitin
+      // variables so chained `<=>` stays linear instead of doubling at every level.
+      const l = isSmallIffOperand(left) ? left : defineAuxForNnf(toNnf(left, false));
+      const r = isSmallIffOperand(right) ? right : defineAuxForNnf(toNnf(right, false));
       return {
         type: "and",
-        left: { type: "or", left: { type: "not", child: left }, right },
-        right: { type: "or", left: { type: "not", child: right }, right: left },
+        left: { type: "or", left: { type: "not", child: l }, right: r },
+        right: { type: "or", left: { type: "not", child: r }, right: l },
       };
     }
     return { type: node.type, left, right };
+  }
+
+  /**
+   * Counts AST nodes, stopping early once `cap` is exceeded.
+   * @param {Record<string, unknown>} node
+   * @param {number} cap
+   * @returns {number}
+   */
+  function countNodesCapped(node, cap) {
+    let count = 0;
+    /** @type {Array<Record<string, unknown>>} */
+    const stack = [node];
+    while (stack.length > 0 && count <= cap) {
+      const cur = /** @type {Record<string, unknown>} */ (stack.pop());
+      count += 1;
+      for (const key of ["child", "left", "right"]) {
+        const next = cur[key];
+        if (satIsPlainObject(next)) stack.push(/** @type {Record<string, unknown>} */ (next));
+      }
+    }
+    return count;
+  }
+
+  /**
+   * Small `<=>` operands are expanded inline (keeps simple constraints' clause shapes unchanged);
+   * larger ones (e.g. nested `<=>` chains) are named with a Tseitin variable.
+   * @param {Record<string, unknown>} node
+   * @returns {boolean}
+   */
+  function isSmallIffOperand(node) {
+    return countNodesCapped(node, 8) <= 8;
+  }
+
+  /** @type {Array<Array<{ decisionId?: string, optionId?: string, auxVar?: string, negated: boolean }>>} */
+  const definitionClauses = [];
+  /** @type {Map<string, string>} */
+  const definedAux = new Map();
+
+  /**
+   * Introduces (or reuses) a Tseitin variable `t` with `t <=> nnfNode`, emitting the definition
+   * clauses into `definitionClauses`, and returns an `aux` AST node for `t`. The full equivalence
+   * keeps `t` functionally determined, so model counts over decisions are unaffected.
+   * @param {Record<string, unknown>} nnfNode
+   * @returns {Record<string, unknown>}
+   */
+  function defineAuxForNnf(nnfNode) {
+    const key = JSON.stringify(nnfNode);
+    const existing = definedAux.get(key);
+    if (existing) {
+      return { type: "aux", auxVar: existing };
+    }
+    const auxVar = `${CNF_TSEITIN_AUX_PREFIX}${hashCnfKey(key)}`;
+    definedAux.set(key, auxVar);
+    const tPos = { type: "lit", auxVar, negated: false };
+    const tNeg = { type: "lit", auxVar, negated: true };
+    // t => F
+    definitionClauses.push(...distribute({ type: "or", left: tNeg, right: nnfNode }));
+    // F => t   (i.e. t || !F)
+    definitionClauses.push(...distribute({ type: "or", left: tPos, right: toNnf(nnfNode, true) }));
+    return { type: "aux", auxVar };
   }
 
   /**
@@ -2508,6 +2599,9 @@ export function astToCnfClauses(ast, decisions) {
         auxVar: /** @type {string} */ (node.auxVar),
         negated: invert,
       };
+    }
+    if (node.type === "lit") {
+      return invert ? { ...node, negated: !node.negated } : node;
     }
     if (node.type === "not") {
       return toNnf(/** @type {Record<string, unknown>} */ (node.child), !invert);
@@ -2544,8 +2638,19 @@ export function astToCnfClauses(ast, decisions) {
       ];
     }
     if (node.type === "or") {
-      const leftCnf = distribute(/** @type {Record<string, unknown>} */ (node.left));
-      const rightCnf = distribute(/** @type {Record<string, unknown>} */ (node.right));
+      let leftCnf = distribute(/** @type {Record<string, unknown>} */ (node.left));
+      let rightCnf = distribute(/** @type {Record<string, unknown>} */ (node.right));
+      if (leftCnf.length * rightCnf.length > CNF_DISTRIBUTE_LIMIT) {
+        // Replace the multi-clause operand(s) with Tseitin variables instead of an O(|L|*|R|) product.
+        if (leftCnf.length > 1) {
+          const t = defineAuxForNnf(/** @type {Record<string, unknown>} */ (node.left));
+          leftCnf = [[{ auxVar: /** @type {string} */ (t.auxVar), negated: false }]];
+        }
+        if (leftCnf.length * rightCnf.length > CNF_DISTRIBUTE_LIMIT && rightCnf.length > 1) {
+          const t = defineAuxForNnf(/** @type {Record<string, unknown>} */ (node.right));
+          rightCnf = [[{ auxVar: /** @type {string} */ (t.auxVar), negated: false }]];
+        }
+      }
       /** @type {Array<Array<{ decisionId?: string, optionId?: string, auxVar?: string, negated: boolean }>>} */
       const combined = [];
       for (const lc of leftCnf) {
@@ -2559,7 +2664,7 @@ export function astToCnfClauses(ast, decisions) {
   }
 
   const nnf = toNnf(eliminateOps(ast), false);
-  const rawClauses = distribute(nnf);
+  const rawClauses = [...distribute(nnf), ...definitionClauses];
 
   // Deduplicate literals and drop tautologies (X || !X)
   /** @type {Array<Array<{ decisionId?: string, optionId?: string, auxVar?: string, negated: boolean }>>} */
