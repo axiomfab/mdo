@@ -1510,9 +1510,18 @@ export function spliceMaterializeDecisions(rawSource, options = {}) {
     }
 
     const constraintsBlock = frontmatterOffsets.constraintsBlock;
-    if (constraintsBlock && metadata.constraints.length > 0) {
+    const fmAstEntries = Array.isArray(constraintGraph?.astNodes)
+      ? constraintGraph.astNodes.filter((n) => n.source === "frontmatter")
+      : [];
+    const fmConstraints =
+      fmAstEntries.length > 0
+        ? fmAstEntries.map((n) => n.expression)
+        : frontmatterOffsets.constraintItems.length > 0
+          ? metadata.constraints.slice(0, frontmatterOffsets.constraintItems.length)
+          : metadata.constraints;
+    if (constraintsBlock && fmConstraints.length > 0) {
       /** @type {Array<{ expr: string, index: number, drop: boolean }>} */
-      const fmEvaluations = metadata.constraints.map((expr, index) => ({
+      const fmEvaluations = fmConstraints.map((expr, index) => ({
         expr,
         index,
         drop: constraintReferencesMaterializedDecision(expr, metadata, targetSet),
@@ -1529,7 +1538,7 @@ export function spliceMaterializeDecisions(rawSource, options = {}) {
           });
         } else {
           const allMultiline =
-            frontmatterOffsets.constraintItems.length === metadata.constraints.length &&
+            frontmatterOffsets.constraintItems.length === fmConstraints.length &&
             frontmatterOffsets.constraintItems.every((span) => rawSource[span.startOffset] !== "[");
           const isLineLevelList =
             allMultiline &&
