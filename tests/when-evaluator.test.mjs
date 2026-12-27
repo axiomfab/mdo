@@ -1305,3 +1305,39 @@ test("When & Value evaluators — frontmatter values: named expression macros, r
 
 
 
+
+test("HIGH-10: non-linear <Value> bounds exclude combinations forbidden by global constraints", () => {
+  const meta = validateMdoMetadata({
+    version: "0.1",
+    id: "nonlinear-feasibility",
+    title: "Non-linear Feasibility",
+    decisions: {
+      x: { label: "X", type: "integer", status: "open", min: 1, max: 10, selected: null },
+      y: { label: "Y", type: "integer", status: "open", min: 1, max: 10, selected: null },
+    },
+    constraints: ["!(x == 10 && y == 10)"],
+  });
+  const prod = evaluateValueExpression("x * y", meta);
+  assert.equal(prod.status, "range");
+  assert.equal(prod.min, 1);
+  assert.equal(prod.max, 90, "x = y = 10 is infeasible, so max(x * y) = 10 * 9 = 90");
+
+  const sq = evaluateValueExpression("x * x", meta, { y: 10 });
+  assert.equal(sq.max, 81, "with y = 10, x cannot be 10");
+
+  const divMeta = validateMdoMetadata({
+    version: "0.1",
+    id: "nonlinear-div-feasibility",
+    title: "Non-linear Division Feasibility",
+    decisions: {
+      d: { label: "D", type: "integer", status: "open", min: -20, max: 20, selected: null },
+      n: { label: "N", type: "integer", status: "open", min: 1, max: 2, selected: null },
+    },
+    constraints: ["d != 0", "d >= 2 || d <= -2", "!(n == 2 && d == 2)"],
+  });
+  const quot = evaluateValueExpression("(100 * n) / d", divMeta);
+  assert.equal(quot.status, "range");
+  // n == 2 && d == 2 (=100) is forbidden; best is n=2,d=3 (66.67) vs n=1,d=2 (50).
+  assert.ok(Math.abs(quot.max - 200 / 3) < 1e-6, `expected max 66.67, got ${quot.max}`);
+  assert.equal(quot.min, -100, "n = 2, d = -2 remains feasible");
+});

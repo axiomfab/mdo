@@ -2372,6 +2372,17 @@ function evaluateNonLinearValueBounds(
   hasGlobalConstraints,
   expr
 ) {
+  /** @type {Array<unknown> | null} */
+  let baseConstraints = null;
+  /** @returns {Array<unknown>} */
+  const getBaseConstraints = () => {
+    if (!baseConstraints) {
+      const { domainClauses, constraintRules, pbRules } = compileMdoClauses(validMeta);
+      baseConstraints = [...domainClauses, ...constraintRules.map((r) => r.literals), ...pbRules];
+    }
+    return baseConstraints;
+  };
+
   /**
    * @param {Record<string, unknown>} n
    * @returns {string[]}
@@ -2414,11 +2425,14 @@ function evaluateNonLinearValueBounds(
     /** @type {Record<string, string | number | string[] | null>} */
     const candidate = { ...effective };
 
+    // Every fully enumerated combination must be jointly feasible under the global
+    // constraints; per-decision candidate pruning alone admits cross-decision
+    // combinations the constraints forbid (e.g. `!(x == 10 && y == 10)`).
     const checkFeasible = () => {
-      if (!hasGlobalConstraints || pendingIds.length <= 1) {
+      if (!hasGlobalConstraints || pendingIds.length === 0) {
         return true;
       }
-      return resolveMdoSatState(validMeta, candidate).isSatisfiable;
+      return solveSatAssignment(validMeta.decisions, getBaseConstraints(), candidate).satisfiable;
     };
 
     /**
@@ -2428,6 +2442,9 @@ function evaluateNonLinearValueBounds(
       if (idx === dims.length) {
         try {
           const val = evalValueAstAtSelection(n, candidate, expr);
+          if ((val < minVal || val > maxVal) && !checkFeasible()) {
+            return;
+          }
           if (val < minVal) minVal = val;
           if (val > maxVal) maxVal = val;
         } catch (err) {
@@ -2470,7 +2487,12 @@ function evaluateNonLinearValueBounds(
     const lPending = getPendingIds(leftNode);
     const rPending = getPendingIds(rightNode);
     const rSet = new Set(rPending);
-    if (lPending.some((id) => rSet.has(id))) {
+    // Enumerate exactly when operands share decisions, or when global constraints may
+    // couple decisions across operands (interval arithmetic would treat them as independent).
+    if (
+      lPending.some((id) => rSet.has(id)) ||
+      (hasGlobalConstraints && lPending.length > 0 && rPending.length > 0)
+    ) {
       const exact = enumerateNodeBounds(n, getPendingIds(n));
       if (exact) {
         return exact;
