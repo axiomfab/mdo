@@ -530,4 +530,49 @@ Body.
   );
 });
 
+test("HIGH-05: UTF-8 BOM (\\uFEFF) documents keep body AST offsets aligned with frontmatter offsets during materialization and compilation", async () => {
+  const { compileToMarkdown, materializeDecisions } = await import("../src/compiler.mjs");
+  const bomDoc =
+    "\uFEFF" +
+    [
+      "---",
+      'title: "UTF-8 BOM Alignment"',
+      "decisions:",
+      "  lang:",
+      '    label: "Language"',
+      "    status: locked",
+      "    selected: ts",
+      "    options:",
+      "      ts:",
+      '        label: "TypeScript"',
+      "      go:",
+      '        label: "Go"',
+      "  cache:",
+      '    label: "Cache"',
+      "    status: open",
+      "    selected: redis",
+      "    options:",
+      "      redis:",
+      '        label: "Redis"',
+      "      mem:",
+      '        label: "In-Memory"',
+      "---",
+      "",
+      'Hello <Decision id="lang" /> with <Choice id="cache" />!',
+      "",
+      '<When expr="lang == ts">',
+      "TS block intact.",
+      "</When>",
+      "",
+    ].join("\n");
+
+  const partial = materializeDecisions(bomDoc);
+  assert.match(partial.output, /Hello \*\*TypeScript\*\* with <Choice id="cache" \/>!/);
+  assert.doesNotMatch(partial.output, /\*\*TypeScript\*\*>/);
+
+  const compiled = compileToMarkdown(bomDoc, { appendDecisionRecords: false });
+  assert.equal(compiled.trim(), "Hello **TypeScript** with Redis!\n\nTS block intact.");
+});
+
+
 
