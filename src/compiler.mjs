@@ -276,9 +276,12 @@ export function compileToMarkdown(sourceOrBody, secondArg, thirdArg) {
     }
   }
 
+  // A valid zero-decision document (`decisions: {}`) has nothing to select; materialize it fully
+  // (strip frontmatter, evaluate constant body tags) instead of passing an empty `decisionIds`.
+  const isZeroDecisionDoc = explicitIds === undefined && allIds.length === 0;
   const result = spliceMaterializeDecisions(rawSource, {
     parsedAst,
-    decisionIds: targetIds,
+    ...(isZeroDecisionDoc ? { onlyLocked: false } : { decisionIds: targetIds }),
     allowUndecided: options.requireAllSelected === false,
     ...(options.appendDecisionRecords !== undefined
       ? { appendDecisionRecords: options.appendDecisionRecords }

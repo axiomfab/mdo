@@ -6283,3 +6283,32 @@ Cache is enabled with audit trail.
 
 
 
+
+test("MED-04: compileToMarkdown supports valid zero-decision documents", () => {
+  const zeroDoc = [
+    "---",
+    'title: "Zero Decisions"',
+    'version: "1.0.0"',
+    "decisions: {}",
+    "---",
+    "",
+    "# Hello",
+    "",
+    "Total: <Value>2 + 3</Value>.",
+    "",
+    '<Constraint expr="1 <= 2" />',
+    "",
+  ].join("\n");
+  const md = compileToMarkdown(zeroDoc);
+  assert.doesNotMatch(md, /^---/);
+  assert.doesNotMatch(md, /decisions:/);
+  assert.match(md, /^# Hello\n\nTotal: 5\./);
+  assert.doesNotMatch(md, /<Constraint|<Value/);
+  assert.doesNotMatch(md, /Decision Records/);
+
+  // An explicit empty decisionIds array is still rejected.
+  assert.throws(() => materializeDecisions(zeroDoc, { decisionIds: [] }), {
+    name: "TypeError",
+    message: /decisionIds must be a non-empty array/,
+  });
+});

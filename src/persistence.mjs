@@ -860,7 +860,10 @@ function collectBodyMaterializationEdits(
     }
 
     if (child.type === "constraint") {
-      if (child.source === "body" && constraintReferencesMaterializedDecision(child.expression, metadata, targetSet)) {
+      if (
+        child.source === "body" &&
+        (isFullyMaterialized || constraintReferencesMaterializedDecision(child.expression, metadata, targetSet))
+      ) {
         const startOffset = child.position?.start?.offset;
         const endOffset = child.position?.end?.offset;
         if (typeof startOffset !== "number" || typeof endOffset !== "number") {
@@ -1611,7 +1614,7 @@ export function spliceMaterializeDecisions(rawSource, options = {}) {
     }
   }
 
-  if (targetSet.size > 0) {
+  if (targetSet.size > 0 || isFullyMaterialized) {
     /** @type {Record<string, string | number | string[] | null>} */
     const fixedForMaterialization = {};
     for (const id of allIds) {
