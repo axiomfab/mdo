@@ -2581,9 +2581,53 @@ function themeHastContainer(container, parentTag) {
       case "a": {
         addElementClasses(child, ["mdo-link"]);
         const href = child.properties?.href;
-        if (typeof href === "string" && /^https?:\/\//i.test(href)) {
-          child.properties.target = "_blank";
-          child.properties.rel = ["noopener", "noreferrer"];
+        if (typeof href === "string") {
+          let decodedHref = href;
+          try {
+            decodedHref = decodeURIComponent(href);
+          } catch {
+            decodedHref = href;
+          }
+          const compactHref = decodedHref.replace(/[\u0000-\u0020]+/g, "");
+          const schemeMatch = /^([a-zA-Z][a-zA-Z0-9+.-]*):/.exec(compactHref);
+          if (schemeMatch) {
+            const scheme = schemeMatch[1].toLowerCase();
+            if (scheme !== "http" && scheme !== "https" && scheme !== "mailto") {
+              delete child.properties.href;
+              break;
+            }
+          }
+          if (/^https?:\/\//i.test(href.trim())) {
+            child.properties.target = "_blank";
+            child.properties.rel = ["noopener", "noreferrer"];
+          }
+        }
+        break;
+      }
+      case "img": {
+        const src = child.properties?.src;
+        if (typeof src === "string") {
+          let decodedSrc = src;
+          try {
+            decodedSrc = decodeURIComponent(src);
+          } catch {
+            decodedSrc = src;
+          }
+          const compactSrc = decodedSrc.replace(/[\u0000-\u0020]+/g, "");
+          const rawCompactSrc = src.replace(/[\u0000-\u0020]+/g, "");
+          const schemeMatch = /^([a-zA-Z][a-zA-Z0-9+.-]*):/.exec(compactSrc);
+          if (schemeMatch) {
+            const scheme = schemeMatch[1].toLowerCase();
+            const allowedHttp = scheme === "http" || scheme === "https";
+            const allowedDataImg =
+              scheme === "data" &&
+              /^data:image\/(?:png|jpe?g|gif|webp|bmp|avif|svg\+xml);base64,[a-zA-Z0-9+/=]+$/i.test(
+                rawCompactSrc
+              );
+            if (!allowedHttp && !allowedDataImg) {
+              delete child.properties.src;
+            }
+          }
         }
         break;
       }
