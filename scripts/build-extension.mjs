@@ -326,7 +326,9 @@ export function buildVsixPackage() {
 
     if (process.platform === "win32") {
       const zipTemp = path.join(stageDir, `${pkg.name}.zip`);
-      const psCmd = `Compress-Archive -Path '${stageDir}\\*' -DestinationPath '${zipTemp}' -Force`;
+      const psCmd =
+        `Get-ChildItem -LiteralPath ${quotePowerShellLiteral(stageDir)} | ` +
+        `Compress-Archive -DestinationPath ${quotePowerShellLiteral(zipTemp)} -Force`;
       execFileSync("powershell.exe", ["-NoProfile", "-Command", psCmd], { stdio: "inherit" });
       fs.copyFileSync(zipTemp, vsixPath);
     } else {
@@ -382,6 +384,33 @@ export function resolveDefaultIdeCandidates(platform, localAppData) {
 }
 
 /**
+ * Quotes a string as a PowerShell single-quoted literal (embedded `'` doubled).
+ * @param {string} value
+ * @returns {string}
+ */
+export function quotePowerShellLiteral(value) {
+  return `'${String(value).replace(/'/g, "''")}'`;
+}
+
+/**
+ * Builds a `cmd.exe /d /s /c` command string where every token is double-quoted, so paths
+ * containing spaces or `&`, `|`, `(`, `)`, `^` metacharacters (e.g. `C:\\Users\\Jane & Co`) are
+ * passed literally. With `/s`, cmd.exe strips only the outermost pair of quotes.
+ * @param {string[]} tokens
+ * @returns {string}
+ */
+export function buildCmdExeCommandLine(tokens) {
+  const quoted = tokens.map((token) => {
+    const str = String(token);
+    if (/["\r\n]/.test(str)) {
+      throw new Error(`CRITICAL: Refusing to pass argument containing quotes or newlines to cmd.exe: ${str}`);
+    }
+    return `"${str}"`;
+  });
+  return `"${quoted.join(" ")}"`;
+}
+
+/**
  * Executes an IDE CLI command via direct binary or `cmd.exe /c` shell wrapper on Windows.
  * @param {typeof execFileSync} execCommand
  * @param {{ name: string, bin: string, shell?: boolean }} target
@@ -391,7 +420,10 @@ export function resolveDefaultIdeCandidates(platform, localAppData) {
  */
 function runIdeCli(execCommand, target, ideArgs, stdio) {
   if (target.shell) {
-    execCommand("cmd.exe", ["/c", target.bin, ...ideArgs], { stdio });
+    execCommand("cmd.exe", ["/d", "/s", "/c", buildCmdExeCommandLine([target.bin, ...ideArgs])], {
+      stdio,
+      windowsVerbatimArguments: true,
+    });
   } else {
     execCommand(target.bin, ideArgs, { stdio });
   }

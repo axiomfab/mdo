@@ -10,6 +10,8 @@ import {
   buildVsixPackage,
   syncExtensionSources,
   installVsixToIdes,
+  buildCmdExeCommandLine,
+  quotePowerShellLiteral,
   LEGACY_EXTENSION_IDS,
 } from "../scripts/build-extension.mjs";
 import { parseMdoAst } from "../src/compiler.mjs";
@@ -660,16 +662,16 @@ test("installVsixToIdes — happy path runs Windows/POSIX IDE commands, uninstal
     assert.deepEqual(LEGACY_EXTENSION_IDS, ["axiomfab.xspec-editor"]);
 
     // Happy path: explicit candidates via injectable execCommand install VSIX & uninstall legacy extension IDs
-    /** @type {Array<{ bin: string, args: string[] }>} */
+    /** @type {Array<{ bin: string, args: string[], opts?: Record<string, unknown> }>} */
     const recorded = [];
     const installed = installVsixToIdes(fakeVsix, {
       candidates: [
         { name: "Antigravity IDE", bin: "C:\\Programs\\Antigravity IDE\\bin\\antigravity-ide.cmd", shell: true },
         { name: "VS Code", bin: "code" },
       ],
-      execCommand(bin, args) {
-        recorded.push({ bin, args });
-        if (args.includes("--uninstall-extension")) {
+      execCommand(bin, args, opts) {
+        recorded.push({ bin, args, opts });
+        if (args.some((a) => a.includes("--uninstall-extension"))) {
           throw new Error("not installed");
         }
       },
@@ -678,18 +680,18 @@ test("installVsixToIdes — happy path runs Windows/POSIX IDE commands, uninstal
     assert.equal(recorded.length, 4);
     assert.equal(recorded[0].bin, "cmd.exe");
     assert.deepEqual(recorded[0].args, [
+      "/d",
+      "/s",
       "/c",
-      "C:\\Programs\\Antigravity IDE\\bin\\antigravity-ide.cmd",
-      "--install-extension",
-      path.resolve(fakeVsix),
-      "--force",
+      `""C:\\Programs\\Antigravity IDE\\bin\\antigravity-ide.cmd" "--install-extension" "${path.resolve(fakeVsix)}" "--force""`,
     ]);
+    assert.equal(recorded[0].opts?.windowsVerbatimArguments, true);
     assert.equal(recorded[1].bin, "cmd.exe");
     assert.deepEqual(recorded[1].args, [
+      "/d",
+      "/s",
       "/c",
-      "C:\\Programs\\Antigravity IDE\\bin\\antigravity-ide.cmd",
-      "--uninstall-extension",
-      "axiomfab.xspec-editor",
+      '""C:\\Programs\\Antigravity IDE\\bin\\antigravity-ide.cmd" "--uninstall-extension" "axiomfab.xspec-editor""',
     ]);
     assert.equal(recorded[2].bin, "code");
     assert.deepEqual(recorded[2].args, ["--install-extension", path.resolve(fakeVsix), "--force"]);
@@ -842,3 +844,11 @@ test("renderErrorHtml — binds to VS Code theme tokens, monochrome SVGs, and li
   assert.match(errHtml, /theme-change/);
 });
 
+test("MED-02: Windows shell quoting keeps paths with spaces, ampersands, and quotes literal", () => {
+  assert.equal(
+    buildCmdExeCommandLine(["C:\\Users\\Jane & Co\\code.cmd", "--install-extension", "C:\\a (b)\\x.vsix"]),
+    '""C:\\Users\\Jane & Co\\code.cmd" "--install-extension" "C:\\a (b)\\x.vsix""'
+  );
+  assert.throws(() => buildCmdExeCommandLine(['bad"arg']), /quotes or newlines/);
+  assert.equal(quotePowerShellLiteral("C:\\Users\\O'Brien\\stage"), "'C:\\Users\\O''Brien\\stage'");
+});
