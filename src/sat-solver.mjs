@@ -6350,8 +6350,9 @@ export function countSatSolutions(metadata, options = {}) {
         for (const term of pbc.terms || []) recordLiteralDecision(term);
       }
       for (const pbr of pbRule.compiled.pbReified || []) {
-        recordLiteralDecision(pbr.indicator);
-        for (const term of pbr.terms || []) recordLiteralDecision(term);
+        if (pbr.auxVar) recordLiteralDecision({ auxVar: pbr.auxVar });
+        for (const term of pbr.pos?.terms || []) recordLiteralDecision(term);
+        for (const term of pbr.neg?.terms || []) recordLiteralDecision(term);
       }
     }
   }
