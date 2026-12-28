@@ -605,3 +605,20 @@ test("host-theme — resolves Antigravity presets, contrast, font scaling, and m
   assert.throws(() => resolveAntigravityHostTheme(null), { name: "TypeError" });
 });
 
+
+test("LOW-04: plugin manifests share the package version", () => {
+  const rootVersion = JSON.parse(fs.readFileSync(path.resolve("package.json"), "utf8")).version;
+  for (const rel of [
+    "extension/package.json",
+    "plugin/plugin.json",
+    "plugin/.claude-plugin/plugin.json",
+    "plugin/.codex-plugin/plugin.json",
+  ]) {
+    assert.equal(JSON.parse(fs.readFileSync(path.resolve(rel), "utf8")).version, rootVersion, rel);
+  }
+  for (const wf of [".github/workflows/deploy-demo.yml", ".github/workflows/release.yml"]) {
+    const text = fs.readFileSync(path.resolve(wf), "utf8");
+    assert.match(text, /run: npm run typecheck/, wf);
+    assert.match(text, /run: npm test/, wf);
+  }
+});

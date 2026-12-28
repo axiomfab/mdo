@@ -18,6 +18,7 @@ import {
   parseMcpServerArgs,
   readPersistedState,
   writePersistedState,
+  buildMdoMcpAppHtml,
 } from "../src/mcp-server.mjs";
 import { installAntigravityPlugin, validatePluginBundle } from "../scripts/install-plugin.mjs";
 
@@ -1394,3 +1395,18 @@ test("HIGH-02: MCP server strictly enforces realpath workspace containment acros
   }
 });
 
+test("LOW-04: buildMdoMcpAppHtml re-renders when the host IDE theme changes", () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "mdo-mcp-theme-"));
+  try {
+    const configPath = path.join(tmpDir, "config.json");
+    fs.writeFileSync(configPath, JSON.stringify({ userSettings: { themeMode: "THEME_MODE_DARK" } }), "utf8");
+    const darkHtml = buildMdoMcpAppHtml({ hostThemeOptions: { configPath } });
+    assert.equal(buildMdoMcpAppHtml({ hostThemeOptions: { configPath } }), darkHtml, "unchanged theme reuses cache");
+
+    fs.writeFileSync(configPath, JSON.stringify({ userSettings: { themeMode: "THEME_MODE_LIGHT" } }), "utf8");
+    const lightHtml = buildMdoMcpAppHtml({ hostThemeOptions: { configPath } });
+    assert.notEqual(lightHtml, darkHtml, "theme switch must invalidate the cached app HTML");
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
