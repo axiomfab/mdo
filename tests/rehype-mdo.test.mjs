@@ -1643,3 +1643,48 @@ test("HIGH-01: applyMdoHastTheme strips javascript:, data:, and vbscript: link/i
 
 
 
+
+test("HIGH-11: renderFormulaHast renders division (linear_div) with correct parenthesization", () => {
+  const doc = [
+    "---",
+    'title: "Division Formula"',
+    'version: "1.0.0"',
+    "decisions:",
+    "  replicas:",
+    '    label: "Replicas"',
+    "    type: integer",
+    "    min: 1",
+    "    max: 12",
+    "    status: open",
+    "    selected: null",
+    "  shards:",
+    '    label: "Shards"',
+    "    type: integer",
+    "    min: 1",
+    "    max: 4",
+    "    status: open",
+    "    selected: null",
+    "---",
+    "",
+    'Replicas: <Decision id="replicas" /> Shards: <Decision id="shards" />',
+    "",
+  ].join("\n");
+  const { metadata } = parseMdoAst(doc);
+  const toHtml = (/** @type {string} */ expr) =>
+    String(
+      unified()
+        .use(rehypeStringify)
+        .stringify({ type: "root", children: [renderFormulaHast(expr, metadata.decisions)] })
+    );
+  const text = (/** @type {string} */ html) => html.replace(/<[^>]+>/g, "");
+
+  const simple = toHtml("replicas / 2 >= shards");
+  assert.match(simple, /<span class="mdo-formula-op">÷<\/span>/);
+  assert.match(text(simple), /Replicas ÷ 2/);
+
+  const grouped = toHtml("replicas / (2 + 1) >= shards");
+  assert.match(text(grouped), /Replicas ÷ \(2 \+ 1\)/);
+
+  const sumNumerator = toHtml("(replicas + shards) / 2 >= 3");
+  assert.match(text(sumNumerator), /\(Replicas \+ Shards\) ÷ 2/);
+});
