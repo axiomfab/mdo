@@ -1356,6 +1356,45 @@ export function isSupportedContainerType(nodeType) {
  * @param {Record<string, unknown>} [options={}]
  * @returns {(tree: MdastRoot, file: VFile) => void}
  */
+/**
+ * Shifts all `position` byte/character offsets in `node` and its descendants by `delta`
+ * (used when `micromark` strips a leading `\uFEFF` UTF-8 BOM so body offsets stay aligned with `rawSource`).
+ * @param {MdastRoot | MdastRootContent} node
+ * @param {number} delta
+ * @returns {void}
+ */
+function shiftTreeOffsetsForBom(node, delta) {
+  if (node.position) {
+    if (typeof node.position.start?.offset === "number") {
+      node.position.start = {
+        ...node.position.start,
+        ...(node.position.start.line === 1
+          ? { column: node.position.start.column + delta }
+          : {}),
+        offset: node.position.start.offset + delta,
+      };
+    }
+    if (typeof node.position.end?.offset === "number") {
+      node.position.end = {
+        ...node.position.end,
+        ...(node.position.end.line === 1
+          ? { column: node.position.end.column + delta }
+          : {}),
+        offset: node.position.end.offset + delta,
+      };
+    }
+  }
+  if ("children" in node && Array.isArray(node.children)) {
+    for (const child of node.children) {
+      shiftTreeOffsetsForBom(/** @type {MdastRootContent} */ (child), delta);
+    }
+  }
+}
+
+/**
+ * @param {Record<string, unknown>} [options={}]
+ * @returns {(tree: MdastRoot, file: VFile) => void}
+ */
 export function remarkDecisions(options = {}) {
   if (!isPlainObject(options)) {
     throw new TypeError("CRITICAL: remarkDecisions options must be a plain object.");
@@ -1368,6 +1407,9 @@ export function remarkDecisions(options = {}) {
 
     const rawSource = typeof file?.value === "string" ? file.value : String(file ?? "");
     const firstChild = tree.children[0];
+    if (rawSource.charCodeAt(0) === 0xfeff && firstChild?.position?.start?.offset === 0) {
+      shiftTreeOffsetsForBom(tree, 1);
+    }
     if (firstChild && firstChild.type === "yaml" && rawSource.trim()) {
       const parsed = parseMdoDocumentWithOffsets(rawSource);
       if (file && isPlainObject(file.data)) {
