@@ -1412,6 +1412,40 @@ function serializeBooleanAst(node) {
     );
   }
 
+  /**
+   * Computes exact serialized token precedence matching `parseConstraintExpr` (`sat-solver.mjs`),
+   * where bare identifiers/numbers/attributes are primary (`9`) while `a == opt` (`atom`) and `a != opt`
+   * (`not(atom)`) are comparison expressions (`5`, lower than `+`, `-`, `*`, `/`, unary `-`, `!`).
+   * @param {Record<string, unknown>} n
+   * @returns {number}
+   */
+  function getSerializedPrecedence(n) {
+    if (
+      n.type === "number" ||
+      n.type === "num_var" ||
+      isPlainObject(n.valueMeta) ||
+      isPlainObject(n.attrMeta) ||
+      isAtomicOrderLinear(n)
+    ) {
+      return EXPR_PRECEDENCE.number;
+    }
+    if (isPlainObject(n.orderMeta)) {
+      return EXPR_PRECEDENCE.pb;
+    }
+    if (n.type === "atom" || n.type === "perm_transition" || n.type === "pb") {
+      return EXPR_PRECEDENCE.pb;
+    }
+    if (
+      n.type === "not" &&
+      isPlainObject(n.child) &&
+      n.child.type === "atom" &&
+      !isPlainObject(n.child.valueMeta)
+    ) {
+      return EXPR_PRECEDENCE.pb;
+    }
+    return EXPR_PRECEDENCE[String(n.type)] ?? 0;
+  }
+
   if (isPlainObject(node.valueMeta) && typeof node.valueMeta.name === "string") {
     return node.valueMeta.name;
   }
@@ -1449,79 +1483,59 @@ function serializeBooleanAst(node) {
     if (child.type === "atom" && !isPlainObject(child.valueMeta)) {
       return `${String(child.decisionId)} != ${String(child.optionId)}`;
     }
-    const childPrec = isPlainObject(child.valueMeta)
-      ? EXPR_PRECEDENCE.atom
-      : EXPR_PRECEDENCE[String(child.type)] ?? 0;
+    const childPrec = getSerializedPrecedence(child);
     const inner = serializeBooleanAst(child);
     return childPrec < EXPR_PRECEDENCE.not ? `!(${inner})` : `!${inner}`;
   }
   if (node.type === "linear_neg") {
     const child = /** @type {Record<string, unknown>} */ (node.child);
-    const childPrec =
-      isPlainObject(child.valueMeta) || isPlainObject(child.attrMeta) || isAtomicOrderLinear(child) || child.type === "num_var"
-        ? EXPR_PRECEDENCE.number
-        : EXPR_PRECEDENCE[String(child.type)] ?? 0;
+    const childPrec = getSerializedPrecedence(child);
     const inner = serializeBooleanAst(child);
     return childPrec < EXPR_PRECEDENCE.linear_neg ? `-(${inner})` : `-${inner}`;
   }
   if (node.type === "linear_mul") {
     const left = /** @type {Record<string, unknown>} */ (node.left);
     const right = /** @type {Record<string, unknown>} */ (node.right);
-    const lAtomic =
-      left.type === "number" ||
-      left.type === "num_var" ||
-      isPlainObject(left.valueMeta) ||
-      isPlainObject(left.attrMeta) ||
-      isAtomicOrderLinear(left);
-    const rAtomic =
-      right.type === "number" ||
-      right.type === "num_var" ||
-      isPlainObject(right.valueMeta) ||
-      isPlainObject(right.attrMeta) ||
-      isAtomicOrderLinear(right);
-    const lStr = lAtomic ? serializeBooleanAst(left) : `(${serializeBooleanAst(left)})`;
-    const rStr = rAtomic ? serializeBooleanAst(right) : `(${serializeBooleanAst(right)})`;
+    const lPrec = getSerializedPrecedence(left);
+    const rPrec = getSerializedPrecedence(right);
+    const lStr =
+      lPrec < EXPR_PRECEDENCE.linear_mul ? `(${serializeBooleanAst(left)})` : serializeBooleanAst(left);
+    const rStr =
+      rPrec < EXPR_PRECEDENCE.linear_mul ? `(${serializeBooleanAst(right)})` : serializeBooleanAst(right);
     return `${lStr} * ${rStr}`;
   }
   if (node.type === "linear_div") {
     const left = /** @type {Record<string, unknown>} */ (node.left);
     const right = /** @type {Record<string, unknown>} */ (node.right);
-    const lAtomic =
-      left.type === "number" ||
-      left.type === "num_var" ||
-      isPlainObject(left.valueMeta) ||
-      isPlainObject(left.attrMeta) ||
-      isAtomicOrderLinear(left) ||
-      left.type === "linear_mul" ||
-      left.type === "linear_div";
-    const rAtomic =
-      right.type === "number" ||
-      right.type === "num_var" ||
-      isPlainObject(right.valueMeta) ||
-      isPlainObject(right.attrMeta) ||
-      isAtomicOrderLinear(right);
-    const lStr = lAtomic ? serializeBooleanAst(left) : `(${serializeBooleanAst(left)})`;
-    const rStr = rAtomic ? serializeBooleanAst(right) : `(${serializeBooleanAst(right)})`;
+    const lPrec = getSerializedPrecedence(left);
+    const rPrec = getSerializedPrecedence(right);
+    const lStr =
+      lPrec < EXPR_PRECEDENCE.linear_div ? `(${serializeBooleanAst(left)})` : serializeBooleanAst(left);
+    const rStr =
+      rPrec <= EXPR_PRECEDENCE.linear_div ? `(${serializeBooleanAst(right)})` : serializeBooleanAst(right);
     return `${lStr} / ${rStr}`;
   }
   if (node.type === "linear_add" || node.type === "linear_sub") {
     const sym = node.type === "linear_add" ? "+" : "-";
     const left = /** @type {Record<string, unknown>} */ (node.left);
     const right = /** @type {Record<string, unknown>} */ (node.right);
-    const lStr = serializeBooleanAst(left);
-    const rPrec =
-      isPlainObject(right.valueMeta) || isPlainObject(right.attrMeta) || isAtomicOrderLinear(right) || right.type === "num_var"
-        ? EXPR_PRECEDENCE.number
-        : EXPR_PRECEDENCE[String(right.type)] ?? 0;
-    const needRParens =
-      node.type === "linear_sub" && rPrec <= EXPR_PRECEDENCE.linear_sub;
+    const opPrec = EXPR_PRECEDENCE[node.type];
+    const lPrec = getSerializedPrecedence(left);
+    const rPrec = getSerializedPrecedence(right);
+    const needLParens = lPrec < opPrec;
+    const needRParens = node.type === "linear_sub" ? rPrec <= opPrec : rPrec < opPrec;
+    const lStr = needLParens ? `(${serializeBooleanAst(left)})` : serializeBooleanAst(left);
     const rStr = needRParens ? `(${serializeBooleanAst(right)})` : serializeBooleanAst(right);
     return `${lStr} ${sym} ${rStr}`;
   }
   if (node.type === "pb") {
     const left = /** @type {Record<string, unknown>} */ (node.left);
     const right = /** @type {Record<string, unknown>} */ (node.right);
-    return `${serializeBooleanAst(left)} ${String(node.operator)} ${serializeBooleanAst(right)}`;
+    const lPrec = getSerializedPrecedence(left);
+    const rPrec = getSerializedPrecedence(right);
+    const lStr = lPrec <= EXPR_PRECEDENCE.pb ? `(${serializeBooleanAst(left)})` : serializeBooleanAst(left);
+    const rStr = rPrec <= EXPR_PRECEDENCE.pb ? `(${serializeBooleanAst(right)})` : serializeBooleanAst(right);
+    return `${lStr} ${String(node.operator)} ${rStr}`;
   }
 
   /** @type {Record<string, string>} */
@@ -1531,14 +1545,8 @@ function serializeBooleanAst(node) {
   const opPrec = EXPR_PRECEDENCE[op];
   const left = /** @type {Record<string, unknown>} */ (node.left);
   const right = /** @type {Record<string, unknown>} */ (node.right);
-  const leftPrec =
-    left.type === "not" && isPlainObject(left.child) && left.child.type === "atom"
-      ? EXPR_PRECEDENCE.atom
-      : EXPR_PRECEDENCE[String(left.type)] ?? 0;
-  const rightPrec =
-    right.type === "not" && isPlainObject(right.child) && right.child.type === "atom"
-      ? EXPR_PRECEDENCE.atom
-      : EXPR_PRECEDENCE[String(right.type)] ?? 0;
+  const leftPrec = getSerializedPrecedence(left);
+  const rightPrec = getSerializedPrecedence(right);
 
   const leftStr = leftPrec < opPrec ? `(${serializeBooleanAst(left)})` : serializeBooleanAst(left);
   const needRightParens =
