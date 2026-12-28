@@ -1591,5 +1591,55 @@ Linear summary: <Choice id="linear_route" />
   assert.match(formulaHtml, /Florence/);
 });
 
+test("HIGH-01: applyMdoHastTheme strips javascript:, data:, and vbscript: link/image XSS vectors while preserving safe URIs", () => {
+  const doc = [
+    "---",
+    'title: "URI Sanitization"',
+    "decisions:",
+    "  a:",
+    '    label: "A"',
+    "    type: boolean",
+    "    status: open",
+    "    selected: null",
+    "---",
+    "",
+    "[JS Link](javascript:alert(document.domain))",
+    "[Obfuscated JS](jav&#x09;ascript:alert(1))",
+    "[Data HTML](data:text/html,<script>alert(1)</script>)",
+    "[VBScript](vbscript:msgbox(1))",
+    "[Safe HTTPS](https://example.com/docs)",
+    "[Safe Mailto](mailto:security@example.com)",
+    "[Safe Hash](#overview)",
+    "[Safe Relative](./guide.md)",
+    "![Bad Img](javascript:alert(1))",
+    "![Raw SVG Data](data:image/svg+xml,%3Csvg%20onload=alert(1)%3E)",
+    "![Safe Base64 PNG](data:image/png;base64,AAAA)",
+    "",
+  ].join("\n");
+
+  const parsed = parseMdoAst(doc);
+  const html = renderMdastToHtml(parsed.tree, {
+    metadata: parsed.metadata,
+    resolved: parsed.constraintGraph.resolved,
+  });
+
+  assert.doesNotMatch(html, /javascript:/i);
+  assert.doesNotMatch(html, /vbscript:/i);
+  assert.doesNotMatch(html, /data:text\/html/i);
+  assert.doesNotMatch(html, /onload=/i);
+  assert.match(html, /<a class="mdo-link">JS Link<\/a>/);
+  assert.match(html, /<a class="mdo-link">Obfuscated JS<\/a>/);
+  assert.match(html, /<a class="mdo-link">Data HTML<\/a>/);
+  assert.match(html, /<a class="mdo-link">VBScript<\/a>/);
+  assert.match(html, /href="https:\/\/example\.com\/docs"[^>]*target="_blank"/);
+  assert.match(html, /href="mailto:security@example\.com"/);
+  assert.match(html, /href="#overview"/);
+  assert.match(html, /href="\.\/guide\.md"/);
+  assert.match(html, /<img alt="Bad Img">/);
+  assert.match(html, /<img alt="Raw SVG Data">/);
+  assert.match(html, /<img src="data:image\/png;base64,AAAA" alt="Safe Base64 PNG">/);
+});
+
+
 
 
