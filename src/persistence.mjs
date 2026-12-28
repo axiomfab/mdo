@@ -1538,7 +1538,9 @@ export function spliceMaterializeDecisions(rawSource, options = {}) {
     const fmConstraints =
       fmAstEntries.length > 0
         ? fmAstEntries.map((n) => n.expression)
-        : metadata.constraints;
+        : frontmatterOffsets.constraintItems.length > 0
+          ? metadata.constraints.slice(0, frontmatterOffsets.constraintItems.length)
+          : metadata.constraints;
     if (constraintsBlock && fmConstraints.length > 0) {
       /** @type {Array<{ expr: string, nextExpr: string | null, index: number, action: "keep" | "replace" | "drop" }>} */
       const fmEvaluations = fmConstraints.map((expr, index) => {

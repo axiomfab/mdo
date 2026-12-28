@@ -1006,6 +1006,54 @@ test("CRIT-02: spliceMaterializeDecisions cofactors cross-decision constraints i
     "",
   ].join("\n");
 
+test("HIGH-06: spliceMaterializeDecisions preserves frontmatter YAML comments and avoids duplicating body <Constraint /> into frontmatter", () => {
+  const src = [
+    "---",
+    'title: "Mixed Frontmatter and Body Constraints"',
+    "decisions:",
+    "  a:",
+    '    label: "A"',
+    "    type: boolean",
+    "    status: locked",
+    "    selected: true",
+    "  b:",
+    '    label: "B"',
+    "    type: boolean",
+    "    status: open",
+    "    selected: null",
+    "  c:",
+    '    label: "C"',
+    "    type: boolean",
+    "    status: open",
+    "    selected: null",
+    "constraints:",
+    "  # Comment above surviving frontmatter constraint",
+    '  - "a == true"',
+    '  - "b == true || c == true"',
+    "---",
+    "",
+    'Decisions: <Decision id="a" />, <Decision id="b" />, <Decision id="c" />.',
+    "",
+    '<Constraint expr="!(b == true && c == true)" />',
+    "",
+  ].join("\n");
+
+  const partial = spliceMaterializeDecisions(src, {
+    parsedAst: parseMdoAst(src),
+    onlyLocked: true,
+  });
+  assert.equal(partial.isFullyMaterialized, false);
+  assert.match(partial.output, /# Comment above surviving frontmatter constraint/);
+  // Body <Constraint /> must stay in body only and NEVER be copied into frontmatter constraints:
+  const [fmPart, bodyPart] = partial.output.split(/\n---\n/);
+  assert.doesNotMatch(fmPart, /!\(b == true && c == true\)/);
+  assert.match(fmPart, /- "b == true \|\| c == true"/);
+  assert.match(bodyPart, /<Constraint expr="!\(b == true && c == true\)" \/>/);
+  assert.equal(parseMdoAst(partial.output).constraintGraph.resolved.isSatisfiable, true);
+});
+
+
+
   const partial = spliceMaterializeDecisions(src, {
     parsedAst: parseMdoAst(src),
     onlyLocked: true,
