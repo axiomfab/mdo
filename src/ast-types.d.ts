@@ -151,6 +151,8 @@ export interface DecisionFieldOffsets {
   selected?: OffsetSpan;
   rationale?: OffsetSpan;
   statusLineEndOffset: number;
+  /** Offset of the closing `}` when the decision is written as an inline flow map. */
+  inlineMapCloseOffset?: number;
 }
 
 export interface MdoFrontmatterOffsets {

@@ -161,7 +161,7 @@ function splitInlineArray(inner, lineNumber, innerBaseOffset) {
  * @param {string} rawValue
  * @param {number} lineNumber
  * @param {number} [valueStartOffset=0]
- * @returns {{ value: string | number | boolean | null | Array<string | number> | Record<string, unknown>, inlineItemSpans: OffsetSpan[] }}
+ * @returns {{ value: string | number | boolean | null | Array<string | number> | Record<string, unknown>, inlineItemSpans: OffsetSpan[], inlineFieldSpans?: Record<string, OffsetSpan>, inlineMapCloseOffset?: number }}
  */
 function parseScalarWithSpans(rawValue, lineNumber, valueStartOffset = 0) {
   const trimmed = rawValue.trim();
@@ -192,6 +192,8 @@ function parseScalarWithSpans(rawValue, lineNumber, valueStartOffset = 0) {
     const parts = splitInlineArray(innerRaw, lineNumber, trimmedStart + 1);
     /** @type {Record<string, unknown>} */
     const obj = {};
+    /** @type {Record<string, OffsetSpan>} */
+    const inlineFieldSpans = {};
     for (const part of parts) {
       const colonIdx = part.text.indexOf(":");
       if (colonIdx <= 0) {
@@ -206,7 +208,8 @@ function parseScalarWithSpans(rawValue, lineNumber, valueStartOffset = 0) {
           `CRITICAL: Frontmatter line ${lineNumber}: Duplicate inline mapping key '${propKey}'.`
         );
       }
-      const valRaw = part.text.slice(colonIdx + 1).trim();
+      const afterColon = part.text.slice(colonIdx + 1);
+      const valRaw = afterColon.trim();
       if (!valRaw) {
         throw new Error(
           `CRITICAL: Frontmatter line ${lineNumber}: Missing value for inline mapping key '${propKey}'.`
@@ -224,8 +227,21 @@ function parseScalarWithSpans(rawValue, lineNumber, valueStartOffset = 0) {
         );
       }
       obj[propKey] = parsed.value;
+      const valueStartOffset =
+        part.startOffset + colonIdx + 1 + (afterColon.length - afterColon.trimStart().length);
+      inlineFieldSpans[propKey] = {
+        startOffset: valueStartOffset,
+        endOffset: valueStartOffset + valRaw.length,
+        startLine: lineNumber,
+        endLine: lineNumber,
+      };
     }
-    return { value: obj, inlineItemSpans: [] };
+    return {
+      value: obj,
+      inlineItemSpans: [],
+      inlineFieldSpans,
+      inlineMapCloseOffset: trimmedStart + trimmed.length - 1,
+    };
   }
 
   if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
@@ -502,6 +518,31 @@ function parseMappingEntryFromLine(
         startLine: entryLine.lineNumber,
         endLine: entryLine.lineNumber,
       };
+    } else if (
+      childPath.length === 2 &&
+      childPath[0] === "decisions" &&
+      parsedScalar.value !== null &&
+      typeof parsedScalar.value === "object" &&
+      !Array.isArray(parsedScalar.value) &&
+      typeof parsedScalar.inlineMapCloseOffset === "number"
+    ) {
+      // Inline flow-map decision: `id: { type: boolean, status: open, selected: null }`.
+      const fieldSpans = parsedScalar.inlineFieldSpans || {};
+      /** @type {DecisionFieldOffsets} */
+      const inlineDecOffsets = {
+        block: {
+          startOffset: entryLine.lineStartOffset,
+          endOffset: entryLine.lineEndOffset,
+          startLine: entryLine.lineNumber,
+          endLine: entryLine.lineNumber,
+        },
+        statusLineEndOffset: entryLine.lineEndOffset,
+        inlineMapCloseOffset: parsedScalar.inlineMapCloseOffset,
+      };
+      if (fieldSpans.status) inlineDecOffsets.status = fieldSpans.status;
+      if (fieldSpans.selected) inlineDecOffsets.selected = fieldSpans.selected;
+      if (fieldSpans.rationale) inlineDecOffsets.rationale = fieldSpans.rationale;
+      offsets.decisions[childPath[1]] = inlineDecOffsets;
     } else if (childPath.length === 3 && childPath[0] === "decisions") {
       const decId = childPath[1];
       const decOffsets = offsets.decisions[decId];

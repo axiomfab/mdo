@@ -1163,4 +1163,65 @@ test("CRIT-03: spliceMaterializeDecisions cofactors explicit <Value> refs and el
   assert.match(finalMat.output, /Explicit sum: \$6\.00/);
   assert.match(finalMat.output, /Self-closing: \$6\.00/);
   assert.match(finalMat.output, /Macro bonus: 13/);
+
+
+test("HIGH-07: persistence edits inline flow-map decisions in place without corrupting YAML", () => {
+  const inlineDoc = [
+    "---",
+    'title: "Inline Flow Map"',
+    'version: "1.0.0"',
+    "decisions:",
+    '  flag: { label: "Flag", type: boolean, status: open, selected: null }',
+    '  bare: { label: "Bare", type: boolean, status: open }',
+    "---",
+    "",
+    'Flag: <Decision id="flag" />. Bare: <Decision id="bare" />.',
+    "",
+  ].join("\n");
+
+  const ast = parseMdoAst(inlineDoc);
+  assert.equal(typeof ast.frontmatterOffsets.decisions.flag.inlineMapCloseOffset, "number");
+
+  // Update an existing inline field.
+  const sel = spliceDecisionSelection(inlineDoc, "flag", true, ast);
+  assert.match(sel.output, /flag: \{ label: "Flag", type: boolean, status: open, selected: true \}\n/);
+  const selAst = parseMdoAst(sel.output);
+  assert.equal(String(selAst.metadata.decisions.flag.selected), "true");
+
+  // Insert omitted fields into an inline map.
+  const selBare = spliceDecisionSelection(inlineDoc, "bare", false, ast);
+  assert.match(selBare.output, /bare: \{ label: "Bare", type: boolean, status: open, selected: false \}\n/);
+  assert.equal(String(parseMdoAst(selBare.output).metadata.decisions.bare.selected), "false");
+
+  const locked = spliceDecisionStatus(inlineDoc, "bare", "locked", {
+    parsedAst: ast,
+    selected: true,
+    rationale: "Because, reasons",
+  });
+  assert.match(
+    locked.output,
+    /bare: \{ label: "Bare", type: boolean, status: locked, selected: true, rationale: "Because, reasons" \}\n/
+  );
+  const lockedAst = parseMdoAst(locked.output);
+  assert.equal(lockedAst.metadata.decisions.bare.status, "locked");
+  assert.equal(String(lockedAst.metadata.decisions.bare.selected), "true");
+  assert.equal(lockedAst.metadata.decisions.bare.rationale, "Because, reasons");
+  assert.equal(lockedAst.metadata.decisions.flag.selected, null);
+
+  // Updating existing status/selected on an inline map keeps the rest intact.
+  const lockedFlag = spliceDecisionStatus(sel.output, "flag", "locked", { parsedAst: selAst });
+  assert.match(lockedFlag.output, /flag: \{ label: "Flag", type: boolean, status: locked, selected: true \}\n/);
+
+  // Partial materialization removes just the inline decision line.
+  const lockedFlagAst = parseMdoAst(lockedFlag.output);
+  const mat = spliceMaterializeDecisions(lockedFlag.output, {
+    parsedAst: lockedFlagAst,
+    decisionIds: ["flag"],
+  });
+  assert.equal(mat.isFullyMaterialized, false);
+  assert.doesNotMatch(mat.output, /flag: \{/);
+  assert.match(mat.output, /bare: \{ label: "Bare", type: boolean, status: open \}\n/);
+  assert.match(mat.output, /Flag: \*\*True\*\*\./);
+  const matAst = parseMdoAst(mat.output);
+  assert.deepEqual(Object.keys(matAst.metadata.decisions), ["bare"]);
 });

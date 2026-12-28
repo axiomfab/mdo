@@ -297,14 +297,36 @@ export function spliceDecisionSelection(rawSource, decisionId, selectedOptionId,
         endOffset: decOffsets.selected.endOffset,
         newText: needsColonSpace ? ` ${formatted}` : formatted,
       }
-    : {
-        startOffset: decOffsets.statusLineEndOffset,
-        endOffset: decOffsets.statusLineEndOffset,
-        newText: `    selected: ${formatted}${eol}`,
-      };
+    : typeof decOffsets.inlineMapCloseOffset === "number"
+      ? buildInlineMapInsertEdit(rawSource, decOffsets.inlineMapCloseOffset, [
+          `selected: ${formatted}`,
+        ])
+      : {
+          startOffset: decOffsets.statusLineEndOffset,
+          endOffset: decOffsets.statusLineEndOffset,
+          newText: `    selected: ${formatted}${eol}`,
+        };
 
   const edits = [edit];
   return { output: applyOffsetEdits(rawSource, edits), edits };
+}
+
+/**
+ * Builds an edit inserting `key: value` pairs right before the closing `}` of an inline
+ * flow-map decision (e.g. `flag: { type: boolean, status: open }`).
+ * @param {string} rawSource
+ * @param {number} closeOffset Offset of the closing `}`.
+ * @param {string[]} pairs Already formatted `key: value` strings.
+ * @returns {OffsetEdit}
+ */
+function buildInlineMapInsertEdit(rawSource, closeOffset, pairs) {
+  let insertAt = closeOffset;
+  while (insertAt > 0 && (rawSource[insertAt - 1] === " " || rawSource[insertAt - 1] === "\t")) {
+    insertAt -= 1;
+  }
+  const isEmptyMap = rawSource[insertAt - 1] === "{";
+  const prefix = isEmptyMap ? " " : ", ";
+  return { startOffset: insertAt, endOffset: insertAt, newText: `${prefix}${pairs.join(", ")}` };
 }
 
 /**
@@ -363,7 +385,10 @@ function buildDecisionFieldEdits(rawSource, decOffsets, eol, fields, decisionTyp
     }
   }
 
-  if (insertLines.length > 0) {
+  if (insertLines.length > 0 && typeof decOffsets.inlineMapCloseOffset === "number") {
+    const pairs = insertLines.map((line) => line.trim());
+    edits.push(buildInlineMapInsertEdit(rawSource, decOffsets.inlineMapCloseOffset, pairs));
+  } else if (insertLines.length > 0) {
     edits.push({
       startOffset: decOffsets.statusLineEndOffset,
       endOffset: decOffsets.statusLineEndOffset,
