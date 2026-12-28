@@ -6162,23 +6162,49 @@ export function countSatSolutions(metadata, options = {}) {
 
   /** @type {Set<string>} */
   const constrainedIds = new Set();
+  /** @param {Record<string, any> | null | undefined} lit */
+  const recordLiteralDecision = (lit) => {
+    if (!lit || typeof lit !== "object") return;
+    if (typeof lit.decisionId === "string") {
+      const p = parsePermRowId(lit.decisionId);
+      const targetId = p ? p.decisionId : lit.decisionId;
+      if (Object.prototype.hasOwnProperty.call(decisions, targetId)) {
+        constrainedIds.add(targetId);
+      }
+    }
+    if (typeof lit.auxVar === "string") {
+      const b = parseBitAuxVar(lit.auxVar);
+      if (b && Object.prototype.hasOwnProperty.call(decisions, b.decisionId)) {
+        constrainedIds.add(b.decisionId);
+      }
+      const e = parsePermEdgeAuxVar(lit.auxVar);
+      if (e && Object.prototype.hasOwnProperty.call(decisions, e.decisionId)) {
+        constrainedIds.add(e.decisionId);
+      }
+    }
+  };
   for (const r of constraintRules) {
     for (const lit of r.literals) {
-      if (typeof lit.decisionId === "string") {
-        const p = parsePermRowId(lit.decisionId);
-        constrainedIds.add(p ? p.decisionId : lit.decisionId);
-      }
-      if (typeof lit.auxVar === "string") {
-        const b = parseBitAuxVar(lit.auxVar);
-        if (b) constrainedIds.add(b.decisionId);
-        const e = parsePermEdgeAuxVar(lit.auxVar);
-        if (e) constrainedIds.add(e.decisionId);
-      }
+      recordLiteralDecision(lit);
     }
   }
   for (const pbRule of pbRules) {
     for (const id of pbRule.involvedDecisions) {
-      constrainedIds.add(id);
+      if (Object.prototype.hasOwnProperty.call(decisions, id)) {
+        constrainedIds.add(id);
+      }
+    }
+    if (pbRule.compiled) {
+      for (const clause of pbRule.compiled.clauses || []) {
+        for (const lit of clause) recordLiteralDecision(lit);
+      }
+      for (const pbc of pbRule.compiled.pbConstraints || []) {
+        for (const term of pbc.terms || []) recordLiteralDecision(term);
+      }
+      for (const pbr of pbRule.compiled.pbReified || []) {
+        recordLiteralDecision(pbr.indicator);
+        for (const term of pbr.terms || []) recordLiteralDecision(term);
+      }
     }
   }
 
@@ -6201,24 +6227,17 @@ export function countSatSolutions(metadata, options = {}) {
     return { count: 0, exact: true };
   }
 
-  if (Object.keys(constrainedDecisions).length === 0) {
-    if (freeMultiplier > BigInt(maxCount)) {
-      return { count: maxCount, exact: false };
-    }
-    return { count: Number(freeMultiplier), exact: true };
-  }
-
-  const subCompiled = compileMdoClauses({
-    decisions: constrainedDecisions,
-    constraints: metadata.constraints || [],
-    ...(satIsPlainObject(metadata.values)
-      ? { values: /** @type {Record<string, string>} */ (metadata.values) }
-      : {}),
-  });
+  const { domainClauses: subDomainClauses } =
+    Object.keys(constrainedDecisions).length > 0
+      ? compileMdoClauses({
+          decisions: constrainedDecisions,
+          constraints: [],
+        })
+      : { domainClauses: [] };
   const subConstraints = [
-    ...subCompiled.domainClauses,
-    ...subCompiled.constraintRules.map((r) => r.literals),
-    ...subCompiled.pbRules,
+    ...subDomainClauses,
+    ...constraintRules.map((r) => r.literals),
+    ...pbRules,
   ];
 
   const prepared = preparePbSolverState(constrainedDecisions, subConstraints, constrainedFixed);

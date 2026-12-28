@@ -1811,4 +1811,83 @@ test("single-literal Boolean canonicalization eliminates optionId 'false' across
   assert.equal(mixedPbResolved.impliedSelections.tls, "true");
 });
 
+test("CRIT-04: countSatSolutions preserves permutation and constant-attribute boolean contributions in sum(attr)", () => {
+  // 1. Permutation (items cost 4 + 6 = 10) + select (cheap=5, expensive=12) under sum(cost) <= 15:
+  //    Only tier=cheap (10 + 5 <= 15) is valid across 2! = 2 orderings -> exact count = 2 (not 4).
+  const mixedMeta = {
+    decisions: {
+      order: {
+        label: "Order",
+        type: "permutation",
+        status: "open",
+        selected: null,
+        items: {
+          i1: { label: "I1", attributes: { cost: 4 } },
+          i2: { label: "I2", attributes: { cost: 6 } },
+        },
+      },
+      tier: {
+        label: "Tier",
+        status: "open",
+        selected: null,
+        options: {
+          cheap: { label: "Cheap", attributes: { cost: 5 } },
+          expensive: { label: "Expensive", attributes: { cost: 12 } },
+        },
+      },
+    },
+    constraints: ["sum(cost) <= 15"],
+  };
+  assert.deepEqual(countSatSolutions(mixedMeta), { count: 2, exact: true });
+
+  // 2. Only permutation defines `cost` in `flag == true => sum(cost) <= 15`: must not crash (2! * 2 = 4; or <= 5 -> flag must be false -> 2! * 1 = 2)
+  const permOnlySatMeta = {
+    decisions: {
+      order: mixedMeta.decisions.order,
+      flag: {
+        label: "Flag",
+        type: "boolean",
+        status: "open",
+        selected: null,
+        options: { true: { label: "T" }, false: { label: "F" } },
+      },
+    },
+    constraints: ["flag == true => sum(cost) <= 15"],
+  };
+  assert.deepEqual(countSatSolutions(permOnlySatMeta), { count: 4, exact: true });
+
+  const permOnlyTightMeta = {
+    ...permOnlySatMeta,
+    constraints: ["flag == true => sum(cost) <= 5"],
+  };
+  assert.deepEqual(countSatSolutions(permOnlyTightMeta), { count: 2, exact: true });
+
+  // 3. Unconditionally UNSAT constant sum (`sum(cost) <= 5` on permutation summing to 10) -> count = 0
+  const permUnsatMeta = {
+    decisions: { order: mixedMeta.decisions.order },
+    constraints: ["sum(cost) <= 5"],
+  };
+  assert.deepEqual(countSatSolutions(permUnsatMeta), { count: 0, exact: true });
+
+  // 4. Constant-attribute boolean decision (`true.cost == false.cost == 10`) in `sum(cost) <= 15`
+  const constBoolMeta = {
+    decisions: {
+      const_flag: {
+        label: "Const Flag",
+        type: "boolean",
+        status: "open",
+        selected: null,
+        options: {
+          true: { label: "T", attributes: { cost: 10 } },
+          false: { label: "F", attributes: { cost: 10 } },
+        },
+      },
+      tier: mixedMeta.decisions.tier,
+    },
+    constraints: ["sum(cost) <= 15"],
+  };
+  assert.deepEqual(countSatSolutions(constBoolMeta), { count: 2, exact: true });
+});
+
+
 
