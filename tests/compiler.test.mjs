@@ -6,7 +6,7 @@ import path from "node:path";
 import vm from "node:vm";
 import { visit } from "unist-util-visit";
 import { parseMdoDocument } from "../src/frontmatter.mjs";
-import { validateMdoMetadata } from "../src/schema.mjs";
+import { validateMdoMetadata, resolveDecisionState } from "../src/schema.mjs";
 import {
   parseMdoAst,
   validateMdoBody,
@@ -6274,16 +6274,6 @@ Cache is enabled with audit trail.
   }
 });
 
-
-
-
-
-
-
-
-
-
-
 test("HIGH-08: vscodeWebview materializing the final decision keeps a valid .mdo frontmatter", () => {
   const source = `---
 title: "Final Decision VM"
@@ -6415,4 +6405,32 @@ test("MED-04: compileToMarkdown supports valid zero-decision documents", () => {
     name: "TypeError",
     message: /decisionIds must be a non-empty array/,
   });
+});
+
+test("MED-05: Object.prototype member names never resolve as decisions, options, or items", () => {
+  const fm = [
+    "---",
+    'title: "Prototype Keys"',
+    'version: "1.0.0"',
+    "decisions:",
+    "  db:",
+    '    label: "DB"',
+    "    status: open",
+    "    selected: null",
+    "    options:",
+    "      a:",
+    '        label: "A"',
+    "      b:",
+    '        label: "B"',
+    "---",
+    "",
+    "",
+  ].join("\n");
+  assert.throws(() => parseMdoAst(`${fm}<Choice id="constructor" />\n`), /references unknown decision 'constructor'/);
+  assert.throws(
+    () => parseMdoAst(`${fm}<Permutation id="constructor">\n<Item id="x">X</Item>\n</Permutation>\n`),
+    /references unknown decision 'constructor'/
+  );
+  const { metadata } = parseMdoAst(`${fm}Body.\n`);
+  assert.throws(() => resolveDecisionState(metadata, { constructor: "a" }), /Override references unknown decision 'constructor'/);
 });

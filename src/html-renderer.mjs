@@ -983,7 +983,7 @@ function renderClientScript(initialPayload, browserRuntimeBundle, mcpAppRuntimeB
 
     function showOptionHoverCard(decisionId, optId, rowEl) {
       const d = parsedAst.metadata.decisions[decisionId];
-      if (!d || !d.options[optId]) return;
+      if (!d || !d.options || !Object.prototype.hasOwnProperty.call(d.options, optId)) return;
       const opt = d.options[optId];
       const confidencePctMap = computeConfidencePercentages(d);
       const optConfidencePct = confidencePctMap ? confidencePctMap[optId] : null;
@@ -1494,7 +1494,7 @@ function renderClientScript(initialPayload, browserRuntimeBundle, mcpAppRuntimeB
       const prev = selectEl.value;
       selectEl.innerHTML = ['<option value="general">General Document</option>',
         ...Object.entries(parsedAst.metadata.decisions).map(([id, d]) => '<option value="' + escapeHtml(id) + '">' + escapeHtml(d.label) + "</option>")].join("");
-      if (prev && (prev === "general" || parsedAst.metadata.decisions[prev])) selectEl.value = prev;
+      if (prev && (prev === "general" || Object.prototype.hasOwnProperty.call(parsedAst.metadata.decisions, prev))) selectEl.value = prev;
       const listEl = document.getElementById("comments-list");
       listEl.innerHTML = comments.length === 0
         ? '<div class="mdo-comments-empty">No review comments yet. Select a decision or add a general note below.</div>'
@@ -2483,7 +2483,7 @@ function renderClientScript(initialPayload, browserRuntimeBundle, mcpAppRuntimeB
     function showPermItemHoverCard(decisionId, itemId, rowEl) {
       if (dragPermState || state.openMenuDecisionId !== null) return;
       const d = parsedAst.metadata.decisions[decisionId];
-      if (!d || !isPermutationDecision(d) || !d.items || !d.items[itemId]) return;
+      if (!d || !isPermutationDecision(d) || !d.items || !Object.prototype.hasOwnProperty.call(d.items, itemId)) return;
       const item = d.items[itemId];
       const resolved = parsedAst.constraintGraph.resolved;
       const permBounds = resolved.permutationBounds ? resolved.permutationBounds[decisionId] : null;
