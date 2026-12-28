@@ -1367,3 +1367,49 @@ test("HIGH-03: simplifyWhenExpression preserves operator precedence parentheses 
 
 
 
+
+test("HIGH-09: linear <Value> bounds honor cross-decision constraints and disabled options", () => {
+  const meta = validateMdoMetadata({
+    version: "0.1",
+    id: "linear-joint-bounds",
+    title: "Linear Joint Bounds",
+    decisions: {
+      a: {
+        label: "A",
+        type: "select",
+        status: "open",
+        selected: null,
+        options: {
+          low: { label: "Low", attributes: { cost: 10 } },
+          mid: { label: "Mid", attributes: { cost: 20 } },
+          high: { label: "High", attributes: { cost: 40 } },
+        },
+      },
+      b: {
+        label: "B",
+        type: "select",
+        status: "open",
+        selected: null,
+        options: {
+          low: { label: "Low", attributes: { cost: 10 } },
+          mid: { label: "Mid", attributes: { cost: 20 } },
+          high: { label: "High", attributes: { cost: 40 } },
+        },
+      },
+    },
+    constraints: ["sum(cost) <= 60", "!(a == low && b == low)"],
+  });
+  const res = evaluateValueExpression("sum(cost)", meta);
+  assert.equal(res.status, "range");
+  assert.equal(res.min, 30, "low+low is forbidden");
+  assert.equal(res.max, 60, "high+high (80) and high+mid (60 ok) => max 60");
+
+  const explicit = evaluateValueExpression("a.cost + b.cost", meta);
+  assert.equal(explicit.min, 30);
+  assert.equal(explicit.max, 60);
+
+  // With a = high fixed, b can only be low or mid (sum <= 60): b.cost in [10, 20].
+  const fixed = evaluateValueExpression("b.cost", meta, { a: "high" });
+  assert.equal(fixed.min, 10);
+  assert.equal(fixed.max, 20);
+});

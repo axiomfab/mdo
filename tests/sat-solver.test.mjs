@@ -1891,3 +1891,34 @@ test("CRIT-04: countSatSolutions preserves permutation and constant-attribute bo
 
 
 
+
+test("HIGH-09: resolveMdoSatState populates disabledOptions for infeasible options", () => {
+  const meta = {
+    decisions: {
+      db: {
+        label: "DB",
+        status: "locked",
+        selected: "sqlite",
+        options: { sqlite: { label: "SQLite" }, pg: { label: "Postgres" } },
+      },
+      host: {
+        label: "Host",
+        status: "open",
+        selected: null,
+        options: {
+          edge: { label: "Edge" },
+          vm: { label: "VM" },
+          k8s: { label: "K8s" },
+        },
+      },
+    },
+    constraints: ["db == sqlite => host != k8s"],
+  };
+  const resolved = resolveMdoSatState(meta);
+  assert.equal(resolved.isSatisfiable, true);
+  assert.deepEqual(Object.keys(resolved.disabledOptions.host), ["k8s"]);
+  assert.deepEqual(resolved.disabledOptions.host.k8s, [
+    { sourceDecisionId: "db", sourceOptionId: "sqlite" },
+  ]);
+  assert.deepEqual(resolved.disabledOptions.db, {});
+});
