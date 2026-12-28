@@ -1453,6 +1453,11 @@ function renderClientScript(initialPayload, browserRuntimeBundle, mcpAppRuntimeB
       menu.innerHTML =
         '<div class="mdo-popover-header"><span class="mdo-popover-title">' + escapeHtml(d.label) + "</span>" + clearHeaderBtn + "</div>" +
         rationaleHtml +
+        (hasConflict
+          ? '<div class="mdo-popover-conflict-wrap"><div class="mdo-constraint-conflict-row">' +
+              decConflicts.map((msg) => "<div>" + renderConstraintMessageHtml(msg) + "</div>").join("") +
+            "</div></div>"
+          : "") +
         '<div id="decision-options-list" class="mdo-options-list">' + rowsHtml + "</div>" +
         '<div class="mdo-popover-footer">' +
           '<button type="button" data-lock="' + escapeHtml(decisionId) + '" aria-label="' + escapeHtml(lockTitle) + '" title="' + escapeHtml(lockTitle) + '" ' + (!isLocked && !lockCheck.canLock ? "disabled " : "") + 'class="mdo-btn mdo-btn-icon-sq">' + (isLocked ? UNLOCK_ICON_SVG : LOCK_ICON_SVG) + "</button>" +
@@ -3491,7 +3496,7 @@ function renderClientScript(initialPayload, browserRuntimeBundle, mcpAppRuntimeB
         lines.push("- " + id + " (" + dec.status + "): " + (val === null || val === undefined ? "undecided" : JSON.stringify(val)));
       }
       if (conflicts.length > 0) {
-        lines.push("Conflicts (" + conflicts.length + "): " + conflicts.map((c) => c.message || c.id || "conflict").join("; "));
+        lines.push("Conflicts (" + conflicts.length + "): " + conflicts.map((c) => (typeof c === "string" ? c : (c && (c.message || c.id)) || "conflict")).join("; "));
       }
       if (unresolved.length > 0) {
         lines.push("Unresolved Comments (" + unresolved.length + "):");

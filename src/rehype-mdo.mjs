@@ -3006,6 +3006,45 @@ function isWhitespaceHastText(node) {
 }
 
 /**
+ * Returns an author-provided boolean option label (`options.true.label` / `options.false.label`),
+ * or null when the option only carries the schema default ("True" / "False").
+ * @param {any} decDef
+ * @param {string} optionId
+ * @returns {string | null}
+ */
+function getCustomBooleanOptionLabel(decDef, optionId) {
+  if (optionId !== "true" && optionId !== "false") {
+    return null;
+  }
+  const optDef = decDef?.options && Object.prototype.hasOwnProperty.call(decDef.options, optionId)
+    ? decDef.options[optionId]
+    : null;
+  const label = optDef && typeof optDef.label === "string" ? optDef.label.trim() : "";
+  const defaultLabel = optionId === "true" ? "True" : "False";
+  return label && label !== defaultLabel ? label : null;
+}
+
+/**
+ * Accessible name for a boolean `<When>` branch button. Negated branches that reuse the parent
+ * decision label are only distinguished visually (strikethrough), so they get `Not <Label>`.
+ * @param {string} expr
+ * @param {string} label
+ * @param {ValidatedMdoMetadata} metadata
+ * @returns {string | undefined}
+ */
+function getBooleanBranchAriaLabel(expr, label, metadata) {
+  const atom = extractSimpleAtom(expr, metadata.decisions, metadata.values);
+  if (!atom || !atom.isBoolFalse) {
+    return undefined;
+  }
+  const decDef = metadata.decisions[atom.decisionId];
+  if (getCustomBooleanOptionLabel(decDef, atom.optionId)) {
+    return undefined;
+  }
+  return `Not ${label}`;
+}
+
+/**
  * Formats a compact chip label for a branch inside a mutually exclusive `<mdo-when-group>`.
  * @param {string} expr
  * @param {string} readable
@@ -3022,6 +3061,10 @@ function formatCompactBranchLabel(expr, readable, sharedDecisionId, metadata) {
       }
       const decDef = ownValue(metadata.decisions, sharedDecisionId);
       if (decDef?.type === "boolean") {
+        const customLabel = getCustomBooleanOptionLabel(decDef, atom.optionId);
+        if (customLabel) {
+          return customLabel;
+        }
         return typeof decDef.label === "string" && decDef.label.trim()
           ? decDef.label.trim()
           : sharedDecisionId;
@@ -3081,7 +3124,8 @@ function buildWhenGroupElement(group, groupId, metadata, selections) {
           tagName: "button",
           properties: {
             type: "button",
-            className: singleAtom.isBoolFalse
+            className: singleAtom.isBoolFalse &&
+              !getCustomBooleanOptionLabel(metadata.decisions[singleAtom.decisionId], singleAtom.optionId)
               ? ["mdo-when-branch-btn", "mdo-when-branch-btn-neg"]
               : ["mdo-when-branch-btn"],
             dataDecisionId: singleAtom.decisionId,
@@ -3090,6 +3134,11 @@ function buildWhenGroupElement(group, groupId, metadata, selections) {
             dataWhenGroup: groupId,
             dataWhenBranch: branchId,
             ariaExpanded: "false",
+            ariaLabel: getBooleanBranchAriaLabel(
+              expr,
+              formatCompactBranchLabel(expr, readable, singleAtom.decisionId, metadata),
+              metadata
+            ),
           },
           children: [
             {
@@ -3198,7 +3247,12 @@ function buildWhenGroupElement(group, groupId, metadata, selections) {
       const atom = extractSimpleAtom(expr, metadata.decisions, metadata.values);
       const branchOptionId =
         atom && atom.decisionId === groupInfo.sharedDecisionId ? atom.optionId : "";
-      const isNegatedBool = Boolean(atom && atom.isBoolFalse);
+      // Custom `options.false.label` text is shown as-is (no strikethrough negation styling).
+      const isNegatedBool = Boolean(
+        atom &&
+          atom.isBoolFalse &&
+          !getCustomBooleanOptionLabel(metadata.decisions[atom.decisionId], atom.optionId)
+      );
       tabButtons.push({
         type: "element",
         tagName: "button",
@@ -3213,6 +3267,9 @@ function buildWhenGroupElement(group, groupId, metadata, selections) {
           dataWhenGroup: groupId,
           dataWhenBranch: branchId,
           ariaExpanded: "false",
+          ariaLabel: groupInfo.sharedDecisionId
+            ? getBooleanBranchAriaLabel(expr, compactLabel, metadata)
+            : undefined,
         },
         children: [{ type: "text", value: compactLabel }],
       });

@@ -6434,3 +6434,82 @@ test("MED-05: Object.prototype member names never resolve as decisions, options,
   const { metadata } = parseMdoAst(`${fm}Body.\n`);
   assert.throws(() => resolveDecisionState(metadata, { constructor: "a" }), /Override references unknown decision 'constructor'/);
 });
+
+test("MED-08: select/boolean decision menus show conflicts and MCP summary keeps conflict messages", () => {
+  const conflictDoc = `---
+title: "Conflict Menu"
+version: "0.1.0"
+decisions:
+  auth:
+    label: "Authentication Mode"
+    status: "open"
+    selected: "mtls"
+    options:
+      mtls:
+        label: "Mutual TLS"
+        pros: ["Fast"]
+        cons: ["Certs"]
+      jwt:
+        label: "JWT"
+        pros: ["Stateless"]
+        cons: ["JWKS"]
+  cache:
+    label: "Cache"
+    type: boolean
+    status: "open"
+    selected: false
+constraints:
+  - "auth == mtls => cache"
+---
+
+Use <Decision id="auth" /> and <Decision id="cache" />.
+`;
+  const html = renderInteractiveHtml(conflictDoc);
+  const scriptMatch = html.match(/<script>([\s\S]*?)<\/script>/);
+  assert.ok(scriptMatch);
+  const elements = new Map();
+  const makeClassList = () => {
+    const set = new Set();
+    return {
+      add: (...names) => names.forEach((n) => set.add(n)),
+      remove: (...names) => names.forEach((n) => set.delete(n)),
+      toggle: (n, f) => (f === undefined ? (set.has(n) ? (set.delete(n), false) : (set.add(n), true)) : (f ? set.add(n) : set.delete(n), Boolean(f))),
+      contains: (n) => set.has(n),
+    };
+  };
+  const getEl = (id) => {
+    if (!elements.has(id)) {
+      elements.set(id, {
+        id, textContent: "", innerHTML: "", value: "", checked: false, style: {},
+        classList: makeClassList(), addEventListener() {}, querySelectorAll: () => [],
+        getBoundingClientRect: () => ({ left: 10, right: 200, top: 10, bottom: 30 }),
+      });
+    }
+    return elements.get(id);
+  };
+  const ctx = vm.createContext({
+    URLSearchParams,
+    navigator: { clipboard: { writeText: async () => {} } },
+    setTimeout,
+    console,
+    document: {
+      title: "", getElementById: getEl, querySelector: () => null, querySelectorAll: () => [],
+      addEventListener() {},
+    },
+    window: { innerWidth: 1024, innerHeight: 768, location: { search: "" }, addEventListener() {} },
+  });
+  vm.runInContext(scriptMatch[1], ctx);
+  const trigger = { classList: makeClassList(), getBoundingClientRect: () => ({ left: 20, right: 120, top: 40, bottom: 60 }) };
+
+  for (const id of ["auth", "cache"]) {
+    ctx.openDecisionMenu(id, trigger);
+    const menuHtml = getEl("decision-menu").innerHTML;
+    assert.match(menuHtml, /mdo-popover-conflict-wrap/, id);
+    assert.match(menuHtml, /mdo-constraint-conflict-row/, id);
+  }
+
+  const summary = ctx.buildMcpStateSummaryText();
+  assert.match(summary, /Conflicts \(\d+\): /);
+  assert.doesNotMatch(summary, /Conflicts \(\d+\): conflict(?:; conflict)*$/m);
+  assert.match(summary, /auth/);
+});
