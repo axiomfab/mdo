@@ -1097,13 +1097,6 @@ test("CRIT-03: spliceMaterializeDecisions cofactors explicit <Value> refs and el
   const src = [
     "---",
     'title: "Partial Value Cofactoring"',
-
-
-test("HIGH-08: preserveFrontmatter keeps a valid .mdo header when materializing the final decision", () => {
-  const doc = [
-    "---",
-    'title: "Final Decision"',
-    'version: "1.0.0"',
     "decisions:",
     "  lang:",
     '    label: "Language"',
@@ -1231,7 +1224,17 @@ test("HIGH-07: persistence edits inline flow-map decisions in place without corr
   assert.match(mat.output, /Flag: \*\*True\*\*\./);
   const matAst = parseMdoAst(mat.output);
   assert.deepEqual(Object.keys(matAst.metadata.decisions), ["bare"]);
+});
 
+test("HIGH-08: preserveFrontmatter keeps a valid .mdo header when materializing the final decision", () => {
+  const doc = [
+    "---",
+    'title: "Final Decision"',
+    'version: "1.0.0"',
+    "decisions:",
+    "  lang:",
+    '    label: "Language"',
+    "    status: locked",
     "    selected: ts",
     "    options:",
     "      ts:",
