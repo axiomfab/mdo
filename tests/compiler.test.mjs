@@ -6283,3 +6283,107 @@ Cache is enabled with audit trail.
 
 
 
+
+test("HIGH-08: vscodeWebview materializing the final decision keeps a valid .mdo frontmatter", () => {
+  const source = `---
+title: "Final Decision VM"
+version: "0.1.0"
+decisions:
+  lang:
+    label: "Language"
+    status: locked
+    selected: ts
+    options:
+      ts:
+        label: "TypeScript"
+      go:
+        label: "Go"
+---
+
+Use <Decision id="lang" />.
+`;
+  const html = renderInteractiveHtml(source, { vscodeWebview: true });
+  const scriptMatch = html.match(/<script>([\s\S]*?)<\/script>/);
+  assert.ok(scriptMatch);
+
+  /** @type {Array<any>} */
+  const postedMessages = [];
+  /** @type {Record<string, Array<(event: unknown) => void>>} */
+  const documentListeners = {};
+  const elements = new Map();
+  const makeClassList = () => {
+    const set = new Set(["hidden"]);
+    return {
+      add: (/** @type {string[]} */ ...n) => n.forEach((x) => set.add(x)),
+      remove: (/** @type {string[]} */ ...n) => n.forEach((x) => set.delete(x)),
+      toggle: (/** @type {string} */ name, /** @type {boolean | undefined} */ force) => {
+        const on = force === undefined ? !set.has(name) : Boolean(force);
+        if (on) set.add(name);
+        else set.delete(name);
+        return on;
+      },
+      contains: (/** @type {string} */ name) => set.has(name),
+    };
+  };
+  const getEl = (/** @type {string} */ id) => {
+    if (!elements.has(id)) {
+      elements.set(id, {
+        id,
+        textContent: "",
+        innerHTML: "",
+        value: "",
+        checked: false,
+        style: {},
+        listeners: {},
+        classList: makeClassList(),
+        addEventListener(/** @type {string} */ type, /** @type {any} */ fn) {
+          this.listeners[type] = this.listeners[type] || [];
+          this.listeners[type].push(fn);
+        },
+        focus() {},
+        getAttribute: () => null,
+        querySelectorAll: () => [],
+        getBoundingClientRect: () => ({ left: 0, right: 100, top: 0, bottom: 20 }),
+      });
+    }
+    return elements.get(id);
+  };
+  const ctx = vm.createContext({
+    URLSearchParams,
+    acquireVsCodeApi: () => ({ postMessage: (/** @type {any} */ msg) => postedMessages.push(msg) }),
+    navigator: { clipboard: { writeText: async () => {} } },
+    setTimeout,
+    console,
+    document: {
+      title: "",
+      getElementById: getEl,
+      querySelector: () => null,
+      querySelectorAll: () => [],
+      addEventListener(/** @type {string} */ type, /** @type {any} */ fn) {
+        documentListeners[type] = documentListeners[type] || [];
+        documentListeners[type].push(fn);
+      },
+    },
+    window: { innerWidth: 1024, innerHeight: 768, location: { search: "" }, addEventListener() {} },
+  });
+  vm.runInContext(scriptMatch[1], ctx);
+
+  const matButton = {
+    getAttribute: (/** @type {string} */ attr) => (attr === "data-materialize-one" ? "lang" : null),
+  };
+  for (const handler of documentListeners.click || []) {
+    handler({
+      target: {
+        closest: (/** @type {string} */ selector) => (selector === "button" ? matButton : null),
+      },
+    });
+  }
+
+  const syncs = postedMessages.filter((m) => m.type === "syncDocument");
+  assert.equal(syncs.length, 1);
+  assert.match(syncs[0].content, /^---\ntitle: "Final Decision VM"\nversion: "0\.1\.0"\ndecisions: \{\}\n---/);
+  assert.match(syncs[0].content, /Use \*\*TypeScript\*\*\./);
+  assert.equal(syncs[0].baseSource, source);
+  assert.ok(Array.isArray(syncs[0].edits) && syncs[0].edits.length > 0);
+  assert.deepEqual(parseMdoAst(syncs[0].content).metadata.decisions, {});
+});

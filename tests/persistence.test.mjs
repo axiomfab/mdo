@@ -1097,6 +1097,13 @@ test("CRIT-03: spliceMaterializeDecisions cofactors explicit <Value> refs and el
   const src = [
     "---",
     'title: "Partial Value Cofactoring"',
+
+
+test("HIGH-08: preserveFrontmatter keeps a valid .mdo header when materializing the final decision", () => {
+  const doc = [
+    "---",
+    'title: "Final Decision"',
+    'version: "1.0.0"',
     "decisions:",
     "  lang:",
     '    label: "Language"',
@@ -1224,4 +1231,52 @@ test("HIGH-07: persistence edits inline flow-map decisions in place without corr
   assert.match(mat.output, /Flag: \*\*True\*\*\./);
   const matAst = parseMdoAst(mat.output);
   assert.deepEqual(Object.keys(matAst.metadata.decisions), ["bare"]);
+
+    "    selected: ts",
+    "    options:",
+    "      ts:",
+    '        label: "TypeScript"',
+    "      go:",
+    '        label: "Go"',
+    "constraints:",
+    '  - "lang != go"',
+    "comments:",
+    "  - id: c1",
+    "    target: lang",
+    '    text: "Looks good"',
+    "    resolved: false",
+    "---",
+    "",
+    'Use <Decision id="lang" />. <When expr="lang == go">Go only.</When><When expr="lang == ts">TS only.</When>',
+    "",
+  ].join("\n");
+  const ast = parseMdoAst(doc);
+  const res = spliceMaterializeDecisions(doc, {
+    parsedAst: ast,
+    decisionIds: ["lang"],
+    preserveFrontmatter: true,
+  });
+  assert.equal(res.isFullyMaterialized, false);
+  assert.deepEqual(res.remainingIds, []);
+  assert.match(res.output, /^---\ntitle: "Final Decision"\nversion: "1\.0\.0"\ndecisions: \{\}\ncomments:\n/);
+  assert.doesNotMatch(res.output, /constraints:/);
+  assert.doesNotMatch(res.output, /Decision Records/);
+  assert.match(res.output, /Use \*\*TypeScript\*\*\./);
+  assert.match(res.output, /TS only\./);
+  assert.doesNotMatch(res.output, /Go only\./);
+
+  // Result must still parse as a valid .mdo document.
+  const reparsed = parseMdoAst(res.output);
+  assert.deepEqual(reparsed.metadata.decisions, {});
+  assert.equal(reparsed.metadata.comments?.length, 1);
+
+  // Without preserveFrontmatter the legacy full-strip behaviour is unchanged.
+  const full = spliceMaterializeDecisions(doc, { parsedAst: ast, decisionIds: ["lang"] });
+  assert.equal(full.isFullyMaterialized, true);
+  assert.doesNotMatch(full.output, /^---/);
+
+  assert.throws(
+    () => spliceMaterializeDecisions(doc, { parsedAst: ast, preserveFrontmatter: "yes" }),
+    /preserveFrontmatter must be a boolean/
+  );
 });
