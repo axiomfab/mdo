@@ -1258,3 +1258,58 @@ test("mcpAppMode VM — clicking external links delegates to mcpApp.openLink and
   const standardClick = standardVm.dispatchLinkClick(makeLink("https://example.com"));
   assert.equal(standardClick.prevented, false);
 });
+
+test("CRIT-01: prepareMcpImageHtml prevents String.prototype.replace $' attribute breakout XSS and emits SHA-256 CSP", async () => {
+  const crypto = await import("node:crypto");
+  const xssMdo = [
+    "---",
+    'title: "Image XSS Repro"',
+    "decisions:",
+    "  a:",
+    '    label: "A"',
+    "    type: boolean",
+    "    status: open",
+    "    selected: null",
+    "---",
+    "",
+    "![ onerror=alert(1) src=x ](a$'b.png)",
+    "",
+  ].join("\n");
+
+  const html = renderInteractiveHtml(xssMdo, { mcpAppMode: true });
+  const cspMatch = html.match(/<meta http-equiv="Content-Security-Policy" content="([^"]+)" \/>/);
+  assert.ok(cspMatch, "Expected Content-Security-Policy meta tag in rendered HTML");
+  const scriptMatch = html.match(/<script>([\s\S]*?)<\/script>/);
+  assert.ok(scriptMatch, "Expected inline client <script>");
+  const expectedSha = crypto.createHash("sha256").update(scriptMatch[1], "utf8").digest("base64");
+  assert.ok(
+    cspMatch[1].includes(`script-src 'sha256-${expectedSha}'`),
+    "CSP script-src must carry exact SHA-256 hash of inline client script"
+  );
+
+  const vmEnv = mountMcpAppVm(html, {
+    __MDO_MCP_APP_SDK__: {
+      App: class {
+        async connect() {}
+        getHostContext() {
+          return { theme: "dark" };
+        }
+        getHostCapabilities() {
+          return {};
+        }
+      },
+      applyDocumentTheme: () => {},
+      applyHostStyleVariables: () => {},
+    },
+  });
+  await new Promise((r) => setImmediate(r));
+
+  vmEnv.ctx.applyLoadedViewerSource("xss.mdo", xssMdo);
+  const paneHtml = vmEnv.elements.get("pane-interactive").innerHTML;
+  assert.equal(
+    paneHtml,
+    '<p class="mdo-prose-p"><img data-mdo-orig-src="a$\'b.png" data-mdo-image-loading="true" alt=" onerror=alert(1) src=x "></p>',
+    "Alt text payload must remain strictly inside alt=\"...\" without breaking out into an onerror attribute"
+  );
+});
+

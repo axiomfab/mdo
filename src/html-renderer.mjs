@@ -4,6 +4,7 @@
  * the bundled `MdoRuntime` browser script for live SAT resolution and offset-based persistence.
  */
 
+import crypto from "node:crypto";
 import fs from "node:fs";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
@@ -541,12 +542,12 @@ function renderClientScript(initialPayload, browserRuntimeBundle, mcpAppRuntimeB
         const cached = docKey ? mcpImageCache.get(docKey + "::" + rawSrc) : null;
         const origAttr = 'data-mdo-orig-src="' + escapeHtml(rawSrc) + '"';
         if (cached && cached.status === "loaded") {
-          return "<img" + attrs.replace(/\\bsrc="[^"]*"/i, origAttr + ' src="' + escapeHtml(cached.dataUri) + '"') + ">";
+          return "<img" + attrs.replace(/\\bsrc="[^"]*"/i, () => origAttr + ' src="' + escapeHtml(cached.dataUri) + '"') + ">";
         }
         if (cached && cached.status === "error") {
-          return "<img" + attrs.replace(/\\bsrc="[^"]*"/i, origAttr + ' data-mdo-image-error="true"') + ">";
+          return "<img" + attrs.replace(/\\bsrc="[^"]*"/i, () => origAttr + ' data-mdo-image-error="true"') + ">";
         }
-        return "<img" + attrs.replace(/\\bsrc="[^"]*"/i, origAttr + ' data-mdo-image-loading="true"') + ">";
+        return "<img" + attrs.replace(/\\bsrc="[^"]*"/i, () => origAttr + ' data-mdo-image-loading="true"') + ">";
       });
     }
 
@@ -3929,11 +3930,28 @@ export function renderInteractiveHtml(rawSource, options = {}) {
     .filter(Boolean)
     .join(" ");
 
+  const rawClientScript = renderClientScript(
+    {
+      rawSource,
+      highlightReactiveDefault: opts.highlightReactiveDefault,
+      vscodeWebview: opts.vscodeWebview,
+      mcpAppMode: opts.mcpAppMode,
+      activeFile: opts.activeFile,
+      ...(opts.examples.length > 0 ? { examples: opts.examples } : {}),
+    },
+    browserRuntimeBundle,
+    mcpAppRuntimeBundle
+  ).replace(/\r\n/g, "\n");
+  const scriptInner = rawClientScript.slice("<script>".length, -"</script>".length);
+  const scriptSha256 = crypto.createHash("sha256").update(scriptInner, "utf8").digest("base64");
+  const cspContent = `default-src 'none'; script-src 'sha256-${scriptSha256}'; style-src 'unsafe-inline'; img-src data: https: http: blob: vscode-resource: vscode-webview-resource:; font-src data: https: vscode-resource: vscode-webview-resource:; object-src 'none'; base-uri 'none';`;
+
   return `<!DOCTYPE html>
 <html ${htmlTagAttrs}>
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta http-equiv="Content-Security-Policy" content="${cspContent}" />
   <title>${escapeHtmlText(metadata.title)} — MDO</title>
   ${renderViewerStylesheet({
     vscodeWebview: opts.vscodeWebview,
@@ -4028,7 +4046,7 @@ export function renderInteractiveHtml(rawSource, options = {}) {
   <div id="menu-backdrop" class="hidden mdo-backdrop"></div>
   <div id="decision-menu" role="dialog" aria-modal="false" class="hidden mdo-popover-surface"></div>
   <div id="option-hover-card" class="hidden mdo-popover-surface"></div>
-  ${renderClientScript({ rawSource, highlightReactiveDefault: opts.highlightReactiveDefault, vscodeWebview: opts.vscodeWebview, mcpAppMode: opts.mcpAppMode, activeFile: opts.activeFile, ...(opts.examples.length > 0 ? { examples: opts.examples } : {}) }, browserRuntimeBundle, mcpAppRuntimeBundle)}
+  ${rawClientScript}
 </body>
 </html>`;
 }
