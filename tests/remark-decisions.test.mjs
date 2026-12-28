@@ -523,3 +523,54 @@ test("HIGH-04: multiline <When> inside Markdown list items and blockquotes prese
   assert.match(compiled, /Quoted note for TypeScript\./);
 });
 
+test("remarkDecisions — MED-06: MDO tags inside HTML comments are skip zones", () => {
+  const doc = `---
+title: "Comments"
+version: "0.1.0"
+decisions:
+  lang:
+    label: "Lang"
+    status: "open"
+    selected: "ts"
+    options:
+      ts:
+        label: "TS"
+        pros: ["Types"]
+        cons: ["Build"]
+      go:
+        label: "Go"
+        pros: ["Fast"]
+        cons: ["Verbose"]
+---
+
+<!-- <Decision id="missing" /> -->
+
+<!--
+<When expr="lang == go">
+Old draft.
+-->
+
+Inline <!-- <Choice id="nope" /> --> text and <Decision id="lang" />.
+
+<When expr="lang == ts">
+Kept <!-- </When> --> inside.
+</When>
+`;
+  const { tree } = parseWithRemarkDecisions(doc);
+  const custom = [];
+  visit(tree, (node) => {
+    if (["decision", "choice", "when"].includes(node.type)) custom.push(node);
+  });
+  assert.deepEqual(
+    custom.map((n) => `${n.type}:${n.id ?? n.expression}`),
+    ["decision:lang", "when:lang == ts"]
+  );
+  const htmlValues = [];
+  visit(tree, "html", (node) => {
+    htmlValues.push(node.value);
+  });
+  assert.ok(htmlValues.some((v) => v.includes('<!-- <Decision id="missing" /> -->')));
+  assert.ok(htmlValues.some((v) => v.includes('<When expr="lang == go">')));
+  assert.ok(htmlValues.some((v) => v.includes('<!-- <Choice id="nope" /> -->')));
+  assert.ok(htmlValues.some((v) => v.includes("<!-- </When> -->")));
+});
