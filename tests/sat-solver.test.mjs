@@ -1922,3 +1922,54 @@ test("HIGH-09: resolveMdoSatState populates disabledOptions for infeasible optio
   ]);
   assert.deepEqual(resolved.disabledOptions.db, {});
 });
+
+test("MED-03: large DNF and chained <=> constraints compile to linear-size CNF via Tseitin variables", async () => {
+  const { compileMdoClauses: compile, countSatSolutions: count, solveSatAssignment: solve } = await import(
+    "../src/sat-solver.mjs"
+  );
+  /** @type {Record<string, { label: string }>} */
+  const opts = {};
+  for (let i = 0; i < 4; i += 1) opts[`o${i}`] = { label: `O${i}` };
+  /** @type {Record<string, any>} */
+  const decisions = {};
+  for (let i = 0; i < 12; i += 1) decisions[`d${i}`] = { label: `D${i}`, status: "open", selected: null, options: opts };
+
+  const dnf = Array.from(
+    { length: 16 },
+    (_, i) => `(d${i % 12} == o${i % 4} && d${(i + 1) % 12} == o${(i + 2) % 4} && d${(i + 3) % 12} == o${(i + 1) % 4})`
+  ).join(" || ");
+  const chain = Array.from({ length: 14 }, (_, i) => `d${i % 12} == o${i % 3}`).join(" <=> ");
+  for (const expr of [dnf, chain]) {
+    const t0 = Date.now();
+    const compiled = compile({ decisions, constraints: [expr] });
+    assert.ok(compiled.constraintRules.length < 1000, `expected linear-size CNF, got ${compiled.constraintRules.length}`);
+    assert.ok(Date.now() - t0 < 2000);
+    const all = [...compiled.domainClauses, ...compiled.constraintRules.map((r) => r.literals), ...compiled.pbRules];
+    assert.equal(solve(decisions, all, {}).satisfiable, true);
+  }
+
+  // Exactness: model count over decisions must match brute force even with Tseitin auxiliaries.
+  const vals = ["a", "b", "c"];
+  /** @type {Record<string, any>} */
+  const small = {};
+  for (let i = 0; i < 4; i += 1) {
+    small[`s${i}`] = { label: `S${i}`, status: "open", selected: null, options: { a: { label: "a" }, b: { label: "b" }, c: { label: "c" } } };
+  }
+  /** @type {Array<[number, number, string, number]>} */
+  const termSpecs = [];
+  for (let i = 0; i < 4; i += 1) for (let j = 0; j < 3; j += 1) termSpecs.push([i, (i + 1) % 4, vals[j], (i + 2) % 4]);
+  const smallExpr = termSpecs.map(([p, q, v, r]) => `(s${p} == a && s${q} != ${v} && s${r} == b)`).join(" || ");
+  let brute = 0;
+  for (let n = 0; n < 81; n += 1) {
+    const asg = [0, 1, 2, 3].map((k) => vals[Math.floor(n / 3 ** k) % 3]);
+    if (termSpecs.some(([p, q, v, r]) => asg[p] === "a" && asg[q] !== v && asg[r] === "b")) brute += 1;
+  }
+  const compiledSmall = compile({ decisions: small, constraints: [smallExpr] });
+  assert.ok(
+    compiledSmall.constraintRules.some((r) => r.literals.some((l) => typeof l.auxVar === "string" && l.auxVar.startsWith("__cnf_t:"))),
+    "expected Tseitin auxiliaries for a 12-term DNF"
+  );
+  const counted = count({ decisions: small, constraints: [smallExpr] });
+  assert.equal(counted.exact, true);
+  assert.equal(counted.count, brute);
+});
