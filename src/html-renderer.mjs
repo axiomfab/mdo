@@ -3264,7 +3264,7 @@ function renderClientScript(initialPayload, browserRuntimeBundle, mcpAppRuntimeB
         (payload.params && payload.params.styles && payload.params.styles.variables);
       if (vars && typeof vars === "object" && rootEl.style && typeof rootEl.style.setProperty === "function") {
         for (const [key, val] of Object.entries(vars)) {
-          if (typeof key === "string" && key.startsWith("--") && typeof val === "string") {
+          if (typeof key === "string" && /^--[a-zA-Z0-9_-]+$/.test(key) && typeof val === "string") {
             rootEl.style.setProperty(key, val);
           }
         }

@@ -167,8 +167,21 @@ function readJsonSafe(filePath) {
 function sanitizeCssValue(raw) {
   if (typeof raw !== "string") return "";
   const trimmed = raw.trim();
-  if (!trimmed || /[\r\n{};<>]/.test(trimmed)) return "";
+  // Reject declaration/rule breakouts, comment delimiters (which can swallow the closing
+  // `;`/`}` of the surrounding block), and backslash escapes that could encode those.
+  if (!trimmed || /[\r\n{};<>\\]/.test(trimmed) || /\/\*|\*\//.test(trimmed)) return "";
   return trimmed;
+}
+
+const CSS_CUSTOM_PROPERTY_NAME = /^--[a-zA-Z0-9_-]+$/;
+
+/**
+ * Returns `raw` when it is a string, otherwise "" (avoids `String(obj)` coercion of untrusted seeds).
+ * @param {unknown} raw
+ * @returns {string}
+ */
+function seedString(raw) {
+  return typeof raw === "string" ? raw : "";
 }
 
 /**
@@ -297,15 +310,15 @@ export function resolveAntigravityHostTheme(options = {}) {
   const defaultPri = isLight ? "#2F75C3" : "#2F71E3";
 
   const bg =
-    sanitizeCssValue(String(rawUserSeeds.background || "")) ||
+    sanitizeCssValue(seedString(rawUserSeeds.background)) ||
     (onyx ? onyx["--background"] : sanitizeCssValue(String(presetSeeds?.background || ""))) ||
     defaultBg;
   const fg =
-    sanitizeCssValue(String(rawUserSeeds.foregroundOverride || rawUserSeeds.foreground || "")) ||
+    sanitizeCssValue(seedString(rawUserSeeds.foregroundOverride) || seedString(rawUserSeeds.foreground)) ||
     (onyx ? onyx["--foreground"] : sanitizeCssValue(String(presetSeeds?.foregroundOverride || ""))) ||
     defaultFg;
   const primary =
-    sanitizeCssValue(String(rawUserSeeds.primary || "")) ||
+    sanitizeCssValue(seedString(rawUserSeeds.primary)) ||
     (onyx ? onyx["--primary"] : sanitizeCssValue(String(presetSeeds?.primary || ""))) ||
     defaultPri;
 
@@ -317,11 +330,13 @@ export function resolveAntigravityHostTheme(options = {}) {
   const { fontSizePx, fontScale } = normalizeHostFontSize(rawFontSize);
 
   const fontSans =
-    sanitizeCssValue(String(configData?.["font.family"] || configData?.fontFamily || "")) ||
+    sanitizeCssValue(seedString(configData?.["font.family"]) || seedString(configData?.fontFamily)) ||
     'system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
   const fontMono =
     sanitizeCssValue(
-      String(configData?.["editor.font.family"] || configData?.["editor.fontFamily"] || configData?.editorFontFamily || "")
+      seedString(configData?.["editor.font.family"]) ||
+        seedString(configData?.["editor.fontFamily"]) ||
+        seedString(configData?.editorFontFamily)
     ) || 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace';
 
   const cardPct = highContrast ? "8%" : "5%";
@@ -366,7 +381,7 @@ export function resolveAntigravityHostTheme(options = {}) {
 export function formatCssVariablesBlock(cssVariables) {
   if (!isPlainObject(cssVariables)) return "";
   return Object.entries(cssVariables)
-    .filter(([k, v]) => k.startsWith("--") && sanitizeCssValue(v))
+    .filter(([k, v]) => CSS_CUSTOM_PROPERTY_NAME.test(k) && sanitizeCssValue(v))
     .map(([k, v]) => `${k}: ${sanitizeCssValue(v)};`)
     .join(" ");
 }

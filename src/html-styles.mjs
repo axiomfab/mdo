@@ -47,7 +47,7 @@ export function validateMarkdownPreviewConfig(config) {
     if (typeof config.fontFamily !== "string" || !config.fontFamily.trim()) {
       throw new TypeError("CRITICAL: markdownPreviewConfig.fontFamily must be a non-empty string.");
     }
-    if (/[\r\n{};<>]/.test(config.fontFamily)) {
+    if (/[\r\n{};<>\\]/.test(config.fontFamily) || /\/\*|\*\//.test(config.fontFamily)) {
       throw new TypeError("CRITICAL: markdownPreviewConfig.fontFamily contains disallowed CSS characters.");
     }
     fontFamily = config.fontFamily.trim();
