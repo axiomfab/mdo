@@ -383,7 +383,32 @@ class MdoCustomEditorProvider {
       if (disposed || document.isUntitled || !document.isDirty || typeof document.save !== "function") {
         return;
       }
-      await document.save();
+      let saved;
+      try {
+        saved = await document.save();
+      } catch (err) {
+        reportSaveFailure(err);
+        return;
+      }
+      if (saved === false) {
+        reportSaveFailure(null);
+      }
+    };
+
+    /**
+     * Surfaces `document.save()` failures to the user instead of only logging them.
+     * The in-memory document keeps the edit (marked dirty), so the user can retry with Ctrl+S.
+     * @param {unknown} err
+     * @returns {void}
+     */
+    const reportSaveFailure = (err) => {
+      console.error("[mdo] failed to save document to disk:", err);
+      const detail = err instanceof Error && err.message ? `: ${err.message}` : ".";
+      if (typeof vscode.window?.showErrorMessage === "function") {
+        void Promise.resolve(
+          vscode.window.showErrorMessage(`MDO: Failed to save ${activeFileName || "document"} to disk${detail}`)
+        ).catch(() => {});
+      }
     };
 
     const scheduleDiskSave = () => {
@@ -486,11 +511,19 @@ class MdoCustomEditorProvider {
           pendingApplyCount += 1;
           try {
             lastWebviewSource = msg.content;
-            const applied = await vscode.workspace.applyEdit(edit);
+            let applied;
+            try {
+              applied = await vscode.workspace.applyEdit(edit);
+            } catch (err) {
+              lastWebviewSource = prevSource;
+              throw err;
+            }
             if (applied === false) {
               lastWebviewSource = prevSource;
               throw new Error("CRITICAL: VS Code rejected WorkspaceEdit for MDO document sync.");
             }
+            // Keep the echo-suppression baseline equal to what the document actually holds.
+            lastWebviewSource = document.getText();
             await persistDocumentToDisk();
           } finally {
             pendingApplyCount -= 1;
@@ -535,7 +568,7 @@ class MdoCustomEditorProvider {
       typeof vscode.workspace.createFileSystemWatcher === "function" &&
       typeof vscode.RelativePattern === "function"
     ) {
-      const pattern = new vscode.RelativePattern(path.dirname(fsPath), path.basename(fsPath));
+      const pattern = new vscode.RelativePattern(path.dirname(fsPath), escapeGlobPattern(path.basename(fsPath)));
       fileWatcher = vscode.workspace.createFileSystemWatcher(pattern);
       const handleDiskChange = async () => {
         if (disposed || pendingApplyCount > 0 || document.isDirty) {
@@ -581,6 +614,16 @@ class MdoCustomEditorProvider {
 }
 
 /**
+ * Escapes glob metacharacters so a literal file name can be used as a `RelativePattern` glob
+ * (e.g. `rfc-[draft].mdo` or `plan-{v2}.mdo`).
+ * @param {string} name
+ * @returns {string}
+ */
+function escapeGlobPattern(name) {
+  return String(name).replace(/[*?[\]{}]/g, (ch) => `[${ch}]`);
+}
+
+/**
  * Activates the MDO Custom Editor VS Code / Antigravity IDE extension.
  * @param {import("vscode").ExtensionContext} context
  * @param {typeof import("vscode")} [vscodeOverride]
@@ -599,7 +642,12 @@ function activate(context, vscodeOverride) {
   );
   context.subscriptions.push(
     vscode.commands.registerCommand("mdo.openSource", async (uri) => {
-      const target = uri || vscode.window.activeTextEditor?.document.uri;
+      // Custom editors never populate `activeTextEditor`; fall back to the active tab's input URI
+      // so the Command Palette invocation works while the MDO editor is focused.
+      const target =
+        uri ||
+        vscode.window.activeTextEditor?.document.uri ||
+        vscode.window.tabGroups?.activeTabGroup?.activeTab?.input?.uri;
       if (target) {
         await vscode.commands.executeCommand("vscode.openWith", target, "default");
       }
@@ -616,6 +664,7 @@ function deactivate() {}
 module.exports = {
   activate,
   deactivate,
+  escapeGlobPattern,
   loadMdoModules,
   readMarkdownPreviewConfig,
   renderErrorHtml,
