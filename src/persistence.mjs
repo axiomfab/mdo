@@ -1712,7 +1712,7 @@ export function spliceMaterializeDecisions(rawSource, options = {}) {
     }
   }
 
-  if (targetSet.size > 0) {
+  if (targetSet.size > 0 || isFullyMaterialized) {
     collectBodyMaterializationEdits(
       rawSource,
       tree.children,
