@@ -6542,3 +6542,30 @@ Use <Decision id="db" />.
   assert.doesNotMatch(md, /^Also strong JSON support\./m);
   assert.doesNotMatch(md, /^Revisit in Q3\./m);
 });
+
+test("LOW-02: runCli rejects unknown or misspelled flags per command", () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "mdo-cli-flags-"));
+  const mdoPath = path.join(tmpDir, "doc.mdo");
+  fs.writeFileSync(mdoPath, SAMPLE_MDO, "utf8");
+  const logs = [];
+  const out = { stdout: (m) => logs.push(m) };
+
+  assert.throws(() => runCli(["validate", mdoPath, "--strcit"], out), {
+    message: /CRITICAL: Unknown flag '--strcit' for command 'validate' \(allowed: --strict\)/,
+  });
+  assert.throws(() => runCli(["stats", mdoPath, "--strict"], out), {
+    message: /Unknown flag '--strict' for command 'stats'/,
+  });
+  assert.throws(() => runCli(["solve", mdoPath, "--samples=3"], out), {
+    message: /Unknown flag '--samples' for command 'solve'/,
+  });
+  assert.throws(() => runCli(["render-html", mdoPath, path.join(tmpDir, "o.html"), "--json"], out), {
+    message: /Unknown flag '--json' for command 'render-html' \(this command takes no flags\)/,
+  });
+  assert.equal(logs.length, 0);
+
+  // Known flags keep working
+  const res = runCli(["stats", mdoPath, "--json", "--max-count=10"], out);
+  assert.equal(res.command, "stats");
+  fs.rmSync(tmpDir, { recursive: true, force: true });
+});

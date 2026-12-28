@@ -38,6 +38,37 @@ import {
 const VALID_COMMANDS = new Set(["validate", "stats", "compile", "materialize", "render-html", "solve"]);
 
 /**
+ * Flags accepted by each command. Entries ending in `=` take an inline value (`--seed=7`).
+ * @type {Record<string, readonly string[]>}
+ */
+const COMMAND_FLAGS = {
+  validate: ["--strict"],
+  stats: ["--json", "--respect-locked", "--max-count="],
+  solve: ["--keep-selected", "--ignore-locked", "--json", "--sample=", "--seed="],
+  compile: ["--sample=", "--keep-selected", "--ignore-locked", "--seed=", "--allow-open"],
+  materialize: ["--ids="],
+  "render-html": [],
+};
+
+/**
+ * Rejects unknown or misspelled flags (e.g. `--strcit`) instead of silently ignoring them.
+ * @param {string} command
+ * @param {string[]} flags
+ * @returns {void}
+ */
+function assertKnownFlags(command, flags) {
+  const allowed = COMMAND_FLAGS[command] || [];
+  for (const flag of flags) {
+    const ok = allowed.some((spec) => (spec.endsWith("=") ? flag.startsWith(spec) : flag === spec));
+    if (!ok) {
+      const name = flag.includes("=") ? flag.slice(0, flag.indexOf("=")) : flag;
+      const hint = allowed.length > 0 ? ` (allowed: ${allowed.map((spec) => (spec.endsWith("=") ? `${spec}<value>` : spec)).join(", ")})` : " (this command takes no flags)";
+      throw new Error(`CRITICAL: Unknown flag '${name}' for command '${command}'${hint}.`);
+    }
+  }
+}
+
+/**
  * Collects all `<When expr="...">` guard entries with 1-based line numbers from a parsed mdast tree.
  * @param {import("mdast").Root} tree
  * @returns {Array<{ expression: string, line?: number }>}
@@ -180,6 +211,7 @@ export function runCli(argv, io = {}) {
 
   const flags = rest.filter((arg) => arg.startsWith("--"));
   const positional = rest.filter((arg) => !arg.startsWith("--"));
+  assertKnownFlags(command, flags);
 
   if (command === "validate") {
     const strict = flags.includes("--strict");
