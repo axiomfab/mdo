@@ -1311,6 +1311,7 @@ test("CRIT-01: prepareMcpImageHtml prevents String.prototype.replace $' attribut
     '<p class="mdo-prose-p"><img data-mdo-orig-src="a$\'b.png" data-mdo-image-loading="true" alt=" onerror=alert(1) src=x "></p>',
     "Alt text payload must remain strictly inside alt=\"...\" without breaking out into an onerror attribute"
   );
+});
 
 test("HIGH-02: MCP server strictly enforces realpath workspace containment across absolute paths, file:// URIs, dir args, symlinks, and mdo_read_image", async () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "mdo-mcp-high02-"));

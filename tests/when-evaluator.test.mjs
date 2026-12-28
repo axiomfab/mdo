@@ -1412,6 +1412,7 @@ test("HIGH-09: linear <Value> bounds honor cross-decision constraints and disabl
   const fixed = evaluateValueExpression("b.cost", meta, { a: "high" });
   assert.equal(fixed.min, 10);
   assert.equal(fixed.max, 20);
+});
 
 test("HIGH-10: non-linear <Value> bounds exclude combinations forbidden by global constraints", () => {
   const meta = validateMdoMetadata({

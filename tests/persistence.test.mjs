@@ -1163,7 +1163,7 @@ test("CRIT-03: spliceMaterializeDecisions cofactors explicit <Value> refs and el
   assert.match(finalMat.output, /Explicit sum: \$6\.00/);
   assert.match(finalMat.output, /Self-closing: \$6\.00/);
   assert.match(finalMat.output, /Macro bonus: 13/);
-
+});
 
 test("HIGH-07: persistence edits inline flow-map decisions in place without corrupting YAML", () => {
   const inlineDoc = [
