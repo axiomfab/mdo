@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * Zero-dependency Pseudo-Boolean (PB) & SAT constraint compiler and domain-consistent
  * DPLL+PB solver for .mdo and .opt.md.
@@ -35,7 +36,7 @@ const COMPARISON_TOKENS = {
 /**
  * Checks whether a value is a non-null plain object.
  * @param {unknown} value
- * @returns {value is Record<string, unknown>}
+ * @returns {value is Record<string, any>}
  */
 function satIsPlainObject(value) {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -331,7 +332,7 @@ export function isPermutationDecision(decisionDef) {
  * @returns {boolean}
  */
 export function isCyclicPermutation(decisionDef) {
-  return isPermutationDecision(decisionDef) && decisionDef.cyclic === true;
+  return isPermutationDecision(decisionDef) && /** @type {Record<string, any>} */ (decisionDef).cyclic === true;
 }
 
 /**
@@ -2013,6 +2014,7 @@ export function formatConstraintAst(ast, decisions) {
     "!=": "≠",
   };
 
+  /** @param {any} n */
   function isAtomicLinearNode(n) {
     return (
       n.type === "number" ||
@@ -3202,7 +3204,7 @@ export function compileAstConstraints(ast, auxPrefix = "__aux", decisions) {
 
 /**
  * Compiles top-level `constraints` and per-decision domain axioms into CNF clauses and PB rules.
- * @param {{ decisions: Record<string, any>, constraints?: string[] }} metadata
+ * @param {{ decisions: Record<string, any>, constraints?: string[], values?: Record<string, string> }} metadata
  * @returns {{ domainClauses: Array<Array<{ decisionId?: string, optionId?: string, auxVar?: string, negated: boolean }>>, constraintRules: Array<{ id: string, kind: "constraint", message: string, literals: Array<{ decisionId?: string, optionId?: string, auxVar?: string, negated: boolean }> }>, pbRules: Array<{ id: string, kind: "pb", message: string, expression: string, ast: Record<string, unknown>, involvedDecisions: string[], compiled: ReturnType<typeof compileAstConstraints> }> }}
  */
 export function compileMdoClauses(metadata) {
@@ -3304,7 +3306,7 @@ export function compileMdoClauses(metadata) {
 /**
  * Evaluates a literal (decision atom or auxiliary boolean) under partial assignments + viable domain masks.
  * @param {{ decisionId?: string, optionId?: string, auxVar?: string, negated: boolean }} lit
- * @param {Record<string, string | number | null>} selections
+ * @param {Record<string, string | number | string[] | null>} selections
  * @param {Record<string, boolean | null>} [aux={}]
  * @param {Record<string, string[]>} [viable]
  * @returns {boolean | null}
@@ -3363,11 +3365,11 @@ function evalSolverLiteral(lit, selections, aux = {}, viable) {
  * Evaluates a single `pb_le` constraint's `[minSum, maxSum]` bounds under current assignments,
  * viable one-hot option masks, and binary numeric `[loIdx, hiIdx]` intervals.
  * @param {ReturnType<typeof buildCompiledPbLe>} pbLe
- * @param {Record<string, string | number | null>} assigned
+ * @param {Record<string, string | number | string[] | null>} assigned
  * @param {Record<string, boolean | null>} aux
  * @param {Record<string, string[]>} viable
  * @param {Record<string, { loIdx: number, hiIdx: number }>} [numBounds={}]
- * @returns {{ minSum: number, maxSum: number, groupInfo: Array<{ decisionId: string, minOpt: number, optDeltas: Map<string, number> }>, binaryInfo: Array<{ decisionId: string, baseCoeff: number, minContrib: number }> }}
+ * @returns {{ minSum: number, maxSum: number, groupInfo: Array<{ decisionId: string, minOpt: number, baseDelta: number, optDeltaObj: Record<string, number> }>, binaryInfo: Array<{ decisionId: string, baseCoeff: number, minContrib: number }> }}
  */
 function computePbLeBounds(pbLe, assigned, aux, viable, numBounds = {}) {
   let minSum = pbLe.constant;
@@ -3596,7 +3598,7 @@ function syncBitsFromBounds(loIdx, hiIdx, bitCount, decId, aux) {
  * under a partial decision assignment using 3-valued PB interval bounds (`true | false | null`).
  * @param {Record<string, unknown>} ast
  * @param {Record<string, any>} decisions
- * @param {Record<string, string | number | null>} selections
+ * @param {Record<string, string | number | string[] | null>} selections
  * @returns {boolean | null}
  */
 export function evaluateConstraintAstKleene(ast, decisions, selections) {
@@ -3865,7 +3867,7 @@ function unpackConstraints(allConstraints) {
  * Builds the solver state initializer & propagation kernel over `decisions` and `allConstraints`.
  * @param {Record<string, Record<string, unknown>>} decisions
  * @param {Array<unknown>} allConstraints
- * @param {Record<string, string | number | null>} fixedSelections
+ * @param {Record<string, string | number | string[] | null>} fixedSelections
  */
 function preparePbSolverState(decisions, allConstraints, fixedSelections) {
   const decisionIds = Object.keys(decisions);
@@ -5034,7 +5036,7 @@ function computeFeasiblePermutationBounds(
  * @param {Record<string, Record<string, unknown>>} decisions
  * @param {Array<unknown>} allConstraints
  * @param {string} decisionId
- * @param {Record<string, string | number | null>} otherSelections
+ * @param {Record<string, string | number | string[] | null>} otherSelections
  * @returns {{ min: number, max: number, viableValues?: number[] } | null}
  */
 function computeFeasibleNumericBounds(decisions, allConstraints, decisionId, otherSelections) {
@@ -5155,7 +5157,7 @@ function computeFeasibleNumericBounds(decisions, allConstraints, decisionId, oth
 /**
  * Resolves effective selections, unit/PB/interval-propagated implications, feasible numeric & permutation bounds,
  * symmetric lock-aware conflicts, and option-level lookahead warnings using the unified PB + SAT model.
- * @param {{ decisions: Record<string, any>, constraints?: string[] }} metadata
+ * @param {{ decisions: Record<string, any>, constraints?: string[], values?: Record<string, string> }} metadata
  * @param {Record<string, string | number | string[] | null>} [overrides={}]
  * @returns {{ effectiveSelections: Record<string, string | number | string[] | null>, impliedSelections: Record<string, string | number | string[] | null>, impliedBy: Record<string, Array<{ sourceDecisionId: string, sourceOptionId: string, targetOptionId: string }>>, disabledOptions: Record<string, Record<string, Array<{ sourceDecisionId: string, sourceOptionId: string }>>>, numericBounds: Record<string, { min: number, max: number, viableValues?: number[] }>, permutationBounds: Record<string, { viablePositions: Record<string, number[]>, pinnedPositions: Record<string, number>, minPos: Record<string, number>, maxPos: Record<string, number>, suggestedOrder: string[] }>, conflicts: string[], decisionConflicts: Record<string, string[]>, isSatisfiable: boolean, validCompletion: Record<string, string | number | string[]> | null }}
  */
@@ -5259,8 +5261,8 @@ export function resolveMdoSatState(metadata, overrides = {}) {
       }
       if (!satisfied && unassigned.length === 1 && unassigned[0].decisionId && unassigned[0].optionId) {
         const targetLit = unassigned[0];
-        const targetId = targetLit.decisionId;
-        const targetOpt = targetLit.optionId;
+        const targetId = /** @type {string} */ (targetLit.decisionId);
+        const targetOpt = /** @type {string} */ (targetLit.optionId);
         if (!Object.prototype.hasOwnProperty.call(decisions, targetId)) {
           continue;
         }
@@ -5474,7 +5476,10 @@ export function resolveMdoSatState(metadata, overrides = {}) {
               const edge = parsePermEdgeAuxVar(l.auxVar);
               return edge ? edge.decisionId : null;
             })
-            .filter((id) => typeof id === "string" && Object.prototype.hasOwnProperty.call(decisions, id))
+            .filter(
+              /** @returns {id is string} */
+              (id) => typeof id === "string" && Object.prototype.hasOwnProperty.call(decisions, id)
+            )
         )
       );
       const openInvolved = involvedIds.filter((id) => decisions[id].status === "open");
@@ -5663,7 +5668,7 @@ export function explicitSelectionsFromResolved(resolved) {
 /**
  * Checks whether picking `candidateOptionId` (or numeric / permutation candidate value) for `decisionId` would conflict
  * with other currently selected decisions or leave the document unsatisfiable under CNF + PB constraints.
- * @param {{ decisions: Record<string, any>, constraints?: string[] }} metadata
+ * @param {{ decisions: Record<string, any>, constraints?: string[], values?: Record<string, string> }} metadata
  * @param {Record<string, string | number | string[] | null>} currentSelections
  * @param {string} decisionId
  * @param {string | number | string[]} candidateOptionId
@@ -5733,7 +5738,7 @@ export function evaluateOptionCandidate(metadata, currentSelections, decisionId,
 /**
  * Checks whether `decisionId` can be locked to `candidateOptionId` (or numeric / permutation value) without making
  * the PB + SAT constraint system unsatisfiable together with all already-locked decisions.
- * @param {{ decisions: Record<string, any>, constraints?: string[] }} metadata
+ * @param {{ decisions: Record<string, any>, constraints?: string[], values?: Record<string, string> }} metadata
  * @param {string} decisionId
  * @param {string | number | string[]} candidateOptionId
  * @returns {{ canLock: boolean, reason: string | null }}
@@ -5955,7 +5960,7 @@ function normalizeFixedSelectionsForSolver(decisions, fixedSelections) {
  * Checks unconditional (Phi-only, sigma = empty) viability of every decision option, numeric range,
  * permutation ordering, and `<When>` guard expression under global constraints alone.
  * Ignores `selected` and `status: locked` so human-locked pruning never triggers false positives.
- * @param {{ decisions: Record<string, any>, constraints?: string[] }} metadata
+ * @param {{ decisions: Record<string, any>, constraints?: string[], values?: Record<string, string> }} metadata
  * @param {Array<{ expression: string, line?: number }>} [whenGuards=[]]
  * @param {{ failFast?: boolean }} [options={}]
  * @returns {{
@@ -6274,7 +6279,7 @@ export function computeDesignSpaceCrossProduct(decisions) {
  * Counts exact SAT+PB feasible configurations `|S(Phi)|` (or `|S(Phi /\ fixedSelections)|`)
  * up to `maxCount` (default `100_000`), factoring out unconstrained decisions in O(1) and
  * projecting out auxiliary Tseitin variables so each distinct decision assignment is counted once.
- * @param {{ decisions: Record<string, any>, constraints?: string[] }} metadata
+ * @param {{ decisions: Record<string, any>, constraints?: string[], values?: Record<string, string> }} metadata
  * @param {{
  *   fixedSelections?: Record<string, string | number | boolean | string[] | null>,
  *   maxCount?: number
@@ -6538,7 +6543,7 @@ export function countSatSolutions(metadata, options = {}) {
  * Samples up to `count` distinct valid configurations from `S(Phi)` (or `S(Phi /\ fixedSelections)`)
  * using deterministic seeded diverse DPLL probing with systematic enumeration fallback so small spaces
  * always return all `min(count, |S|)` distinct solutions.
- * @param {{ decisions: Record<string, any>, constraints?: string[] }} metadata
+ * @param {{ decisions: Record<string, any>, constraints?: string[], values?: Record<string, string> }} metadata
  * @param {{
  *   count: number,
  *   fixedSelections?: Record<string, string | number | boolean | string[] | null>,
@@ -6705,7 +6710,7 @@ export function sampleSatAssignments(metadata, options) {
         /** @type {Record<string, string[]>} */
         const inactiveVals = {};
         for (const [id, defOrder] of Object.entries(inactivePermutations)) {
-          inactiveVals[id] = normalizedFixed[id] === null ? shuffleWithRng(defOrder, rng) : [...defOrder];
+          inactiveVals[id] = /** @type {Record<string, unknown>} */ (normalizedFixed)[id] === null ? shuffleWithRng(defOrder, rng) : [...defOrder];
         }
         found = materializeLeaf(localAssigned, inactiveVals);
         return true;
@@ -6749,7 +6754,8 @@ export function sampleSatAssignments(metadata, options) {
       return false;
     }
 
-    search(prepared.initAssigned, prepared.initViable, prepared.initAux, prepared.initNumBounds);
+    const preparedState = /** @type {NonNullable<typeof prepared>} */ (prepared);
+    search(preparedState.initAssigned, preparedState.initViable, preparedState.initAux, preparedState.initNumBounds);
     return found;
   }
 

@@ -212,11 +212,24 @@ export interface NumericConfidencePercentageEntry {
   percentage: number;
 }
 
+/**
+ * Selection value accepted from authors and callers (YAML `selected`, overrides, MCP/CLI input).
+ * Boolean decisions accept `true` / `false`, which validation normalizes to the option IDs
+ * `"true"` / `"false"`; validated and resolved state therefore never contains raw booleans.
+ */
+export type MdoSelectionInput = string | number | boolean | string[] | null;
+
+/**
+ * Normalized selection value after validation (`boolean` → `"true"` / `"false"`).
+ */
+export type MdoSelectionValue = string | number | string[] | null;
+
 export interface MdoDecisionConfig {
   label: string;
   type?: "select" | "boolean" | "integer" | "number" | "permutation";
   status: "open" | "locked";
-  selected: string | number | string[] | null;
+  /** Normalized selection; boolean decisions use the option IDs `"true"` / `"false"`. */
+  selected: MdoSelectionValue;
   rationale: string;
   confidence?: Record<string, number> | PermutationConfidenceEntry[] | NumericConfidenceEntry[];
   options?: Record<string, MdoOptionConfig>;
@@ -253,8 +266,9 @@ export interface ValidatedMdoMetadata {
 }
 
 export interface ResolvedDecisionState {
-  effectiveSelections: Record<string, string | number | string[] | null>;
-  impliedSelections: Record<string, string | number | string[] | null>;
+  /** Boolean decisions use the option IDs `"true"` / `"false"` (see {@link MdoSelectionValue}). */
+  effectiveSelections: Record<string, MdoSelectionValue>;
+  impliedSelections: Record<string, MdoSelectionValue>;
   impliedBy: Record<
     string,
     Array<{ sourceDecisionId: string; sourceOptionId: string; targetOptionId: string }>
@@ -268,7 +282,7 @@ export interface ResolvedDecisionState {
   conflicts: string[];
   decisionConflicts: Record<string, string[]>;
   isSatisfiable: boolean;
-  validCompletion: Record<string, string | number | string[]> | null;
+  validCompletion: Record<string, Exclude<MdoSelectionValue, null>> | null;
 }
 
 export interface SatLiteral {

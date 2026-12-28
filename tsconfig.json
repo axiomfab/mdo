@@ -23,6 +23,10 @@
     "src/when-evaluator.mjs",
     "src/browser-runtime-entry.mjs",
     "src/mcp-app-runtime-entry.mjs",
-    "src/mcp-server.mjs"
+    "src/mcp-server.mjs",
+    "src/file-loader.mjs",
+    "src/remark-math-safe.mjs",
+    "src/sat-solver.mjs",
+    "src/schema.mjs"
   ]
 }
