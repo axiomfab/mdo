@@ -24,6 +24,8 @@ import {
   evaluateWhenExpression,
   simplifyWhenExpression,
   simplifyNamedValueExpression,
+  simplifyValueExpression,
+  collectValueContributorDecisionIds,
   evaluateValueExpression,
 } from "./when-evaluator.mjs";
 
@@ -815,28 +817,36 @@ function collectBodyMaterializationEdits(
     }
 
     if (child.type === "value") {
+      const startOffset = child.position?.start?.offset;
+      const endOffset = child.position?.end?.offset;
+      if (typeof startOffset !== "number" || typeof endOffset !== "number") {
+        throw new Error(`CRITICAL: ValueNode '${child.expression}' is missing exact source offsets.`);
+      }
       const ev = evaluateValueExpression(
         child.expression,
         metadata,
         resolved.effectiveSelections,
         child.format !== undefined ? { format: child.format } : undefined
       );
-      const allRefsMaterialized =
-        isFullyMaterialized ||
-        (ev.referencedDecisions.length > 0 &&
-          ev.referencedDecisions.every((id) => targetSet.has(id)));
-      if (allRefsMaterialized) {
-        const startOffset = child.position?.start?.offset;
-        const endOffset = child.position?.end?.offset;
-        if (typeof startOffset !== "number" || typeof endOffset !== "number") {
-          throw new Error(`CRITICAL: ValueNode '${child.expression}' is missing exact source offsets.`);
-        }
+      const simp = isFullyMaterialized
+        ? { result: "resolved", expression: null }
+        : simplifyValueExpression(child.expression, metadata, fixedForMaterialization);
+
+      if (simp.result === "resolved") {
         if (ev.status !== "resolved" && !allowUndecided) {
           throw new Error(
             `CRITICAL: Cannot materialize <Value>${child.expression}</Value> while referenced decisions [${ev.pendingDecisions.join(", ")}] remain undecided.`
           );
         }
         bodyEdits.push({ startOffset, endOffset, newText: ev.formatted });
+        cursorFloor = Math.max(cursorFloor, endOffset);
+      } else if (simp.result === "expr" && typeof simp.expression === "string") {
+        const fmtAttr = child.format !== undefined ? ` format="${child.format}"` : "";
+        const isSelfClosing = typeof child.raw === "string" && child.raw.trimEnd().endsWith("/>");
+        const nextTag = isSelfClosing
+          ? `<Value expr="${simp.expression}"${fmtAttr} />`
+          : `<Value${fmtAttr}>${simp.expression}</Value>`;
+        bodyEdits.push({ startOffset, endOffset, newText: nextTag });
         cursorFloor = Math.max(cursorFloor, endOffset);
       }
       continue;
@@ -1615,7 +1625,7 @@ export function spliceMaterializeDecisions(rawSource, options = {}) {
       const nextValueEntries = [];
       for (const [valId, valExpr] of Object.entries(metadata.values)) {
         const valAst = parseNamedValueExpr(valExpr, metadata.decisions, metadata.values, valId);
-        const refs = collectConstraintDecisionIds(valAst);
+        const refs = collectValueContributorDecisionIds(valAst, metadata.decisions);
         const touchesTarget = refs.some((id) => targetSet.has(id));
         if (!touchesTarget) {
           nextValueEntries.push([valId, valExpr]);
