@@ -631,6 +631,97 @@ function buildOpeningPermutationItemNode(tag) {
  * @param {string} rawSource
  * @returns {ExpandedChild[]}
  */
+/**
+ * Builds a point/position remapper when CommonMark (`micromark`) stripped list-continuation
+ * spaces or blockquote prefixes (`> `) from lines 2+ of `child.value`, causing `child.value`
+ * to be shorter than `rawSource.slice(start.offset, end.offset)`.
+ * @param {string} childValue
+ * @param {UnistPosition} childPos
+ * @param {string} rawSource
+ * @returns {((pt: UnistPoint) => UnistPoint) | null}
+ */
+function buildLineOffsetRemapper(childValue, childPos, rawSource) {
+  const startOff = childPos.start?.offset;
+  const endOff = childPos.end?.offset;
+  if (
+    typeof startOff !== "number" ||
+    typeof endOff !== "number" ||
+    !rawSource ||
+    endOff > rawSource.length
+  ) {
+    return null;
+  }
+  const rawSlice = rawSource.slice(startOff, endOff);
+  if (rawSlice === childValue) {
+    return null;
+  }
+  const rawLines = rawSlice.split("\n");
+  const valLines = childValue.split("\n");
+  if (rawLines.length !== valLines.length) {
+    return null;
+  }
+  /** @type {number[]} */
+  const rawLineStartOffsets = new Array(rawLines.length);
+  /** @type {number[]} */
+  const rawLineStartCols = new Array(rawLines.length);
+  /** @type {number[]} */
+  const prefixLens = new Array(rawLines.length);
+
+  let runningOffset = startOff;
+  for (let i = 0; i < rawLines.length; i += 1) {
+    rawLineStartOffsets[i] = runningOffset;
+    rawLineStartCols[i] = i === 0 ? childPos.start.column : 1;
+    const rawNoCr = rawLines[i].endsWith("\r") ? rawLines[i].slice(0, -1) : rawLines[i];
+    const valNoCr = valLines[i].endsWith("\r") ? valLines[i].slice(0, -1) : valLines[i];
+    if (!rawNoCr.endsWith(valNoCr)) {
+      return null;
+    }
+    prefixLens[i] = rawNoCr.length - valNoCr.length;
+    runningOffset += rawLines[i].length + 1;
+  }
+
+  const baseLine = childPos.start.line;
+  const baseCol = childPos.start.column;
+  return (pt) => {
+    const lineIdx = pt.line - baseLine;
+    if (lineIdx < 0 || lineIdx >= rawLines.length) {
+      return pt;
+    }
+    const colInVal = lineIdx === 0 ? pt.column - baseCol : pt.column - 1;
+    return {
+      line: pt.line,
+      column: rawLineStartCols[lineIdx] + prefixLens[lineIdx] + colInVal,
+      offset: rawLineStartOffsets[lineIdx] + prefixLens[lineIdx] + colInVal,
+    };
+  };
+}
+
+/**
+ * Recursively applies a point remapper across an `mdast` node and its descendants.
+ * @param {MdastRootContent} node
+ * @param {(pt: UnistPoint) => UnistPoint} remapPoint
+ * @returns {void}
+ */
+function remapNodePositions(node, remapPoint) {
+  if (node.position) {
+    node.position = {
+      start: remapPoint(node.position.start),
+      end: remapPoint(node.position.end),
+    };
+  }
+  if ("children" in node && Array.isArray(node.children)) {
+    for (const child of node.children) {
+      remapNodePositions(/** @type {MdastRootContent} */ (child), remapPoint);
+    }
+  }
+}
+
+/**
+ * @param {MdastRootContent} child
+ * @param {boolean} isBlockContainer
+ * @param {string} rawSource
+ * @returns {ExpandedChild[]}
+ */
 function expandChildNode(child, isBlockContainer, rawSource) {
   if (child.type !== "html" && child.type !== "text") {
     return [child];
@@ -643,12 +734,19 @@ function expandChildNode(child, isBlockContainer, rawSource) {
   }
 
   const blockHtmlMode = isBlockContainer && child.type === "html";
+  const remapPoint = buildLineOffsetRemapper(child.value, child.position, rawSource);
   const segments = scanSegments(child.value, child.position.start, { blockHtmlMode });
   /** @type {ExpandedChild[]} */
   const expanded = [];
 
   for (const seg of segments) {
     if (seg.kind === "tag") {
+      if (remapPoint) {
+        seg.position = {
+          start: remapPoint(seg.position.start),
+          end: remapPoint(seg.position.end),
+        };
+      }
       expanded.push(seg);
       continue;
     }
@@ -659,14 +757,23 @@ function expandChildNode(child, isBlockContainer, rawSource) {
       const subTree = /** @type {MdastRoot} */ (subMarkdownProcessor.parse(seg.value));
       for (const subChild of subTree.children) {
         shiftNodePositions(subChild, seg.startPoint);
+        if (remapPoint) {
+          remapNodePositions(subChild, remapPoint);
+        }
         transformContainer(subChild, isChildBlockContainer(subChild.type), rawSource);
         expanded.push(subChild);
       }
     } else {
+      const nextPos = remapPoint
+        ? {
+            start: remapPoint(seg.position.start),
+            end: remapPoint(seg.position.end),
+          }
+        : seg.position;
       expanded.push({
         type: "text",
         value: seg.value,
-        position: seg.position,
+        position: nextPos,
       });
     }
   }

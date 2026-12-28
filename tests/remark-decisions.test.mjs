@@ -485,3 +485,41 @@ test("remarkDecisions — rejects malformed, nested, unclosed, and non-block <Pe
     message: /<Permutation> must be used as a block-level tag/,
   });
 });
+
+test("HIGH-04: multiline <When> inside Markdown list items and blockquotes preserves exact rawSource offsets and compiles cleanly", async () => {
+  const { compileToMarkdown } = await import("../src/compiler.mjs");
+  const doc = [
+    "---",
+    'title: "Nested List and Blockquote When"',
+    "decisions:",
+    "  lang:",
+    '    label: "Language"',
+    "    status: locked",
+    "    selected: ts",
+    "    options:",
+    "      ts:",
+    '        label: "TypeScript"',
+    "      go:",
+    '        label: "Go"',
+    "---",
+    "",
+    '- <When expr="lang == ts">',
+    '  Nested bullet detail for <Decision id="lang" />.',
+    "  </When>",
+    '- <When expr="lang == go">',
+    "  Hidden Go bullet.",
+    "  </When>",
+    "",
+    '> <When expr="lang == ts">',
+    '> Quoted note for <Choice id="lang" />.',
+    "> </When>",
+    "",
+  ].join("\n");
+
+  const compiled = compileToMarkdown(doc, { appendDecisionRecords: false });
+  assert.doesNotMatch(compiled, /hen>|\/>/);
+  assert.doesNotMatch(compiled, /Hidden Go bullet/);
+  assert.match(compiled, /Nested bullet detail for \*\*TypeScript\*\*\./);
+  assert.match(compiled, /Quoted note for TypeScript\./);
+});
+
